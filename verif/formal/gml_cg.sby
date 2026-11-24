@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 Harishankar Narayanan
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+#
+# The clock-gating template with the gml_icg latch model is equivalent to an enable flop
+# (gml_cg_env.sv): k-induction with multiclock on (clk2fflogic), so the latch and the gated
+# clock are modelled exactly. Run: sby -f gml_cg.sby
+
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 12
+cover: mode cover
+cover: depth 16
+multiclock on
+
+[engines]
+smtbmc yices
+
+[script]
+read_verilog -sv -formal gml_icg.sv gml_cg.sv gml_cg_env.sv
+prep -top gml_cg_env
+
+[files]
+../../rtl/common/gml_icg.sv
+../../rtl/common/gml_cg.sv
+gml_cg_env.sv

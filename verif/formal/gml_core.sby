@@ -1,0 +1,106 @@
+# SPDX-FileCopyrightText: 2026 Harishankar Narayanan
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+#
+# Unbounded proof (ABC PDR) for gml_core at T = 4 with minimal queues (FIFO depth 2, MAC queue 2):
+# any program, START / ABORT at any time, any gnt pattern and any memory latency
+# (gml_core_env.sv). Properties: an accumulate never targets the draining bank, no queue
+# (operand FIFOs, command queues, read tags) overflows or underflows, and a request without gnt
+# is held unchanged (OBI request stability). The accumulator form doesn't matter: the datapath
+# is outside the cone of these properties and is removed first.
+# Run: sby -f gml_core.sby split     (~6–12 min, every CI push: make formal)
+#      sby -f gml_core.sby split_bmc (split's setup to depth 16, a few minutes: the quick check
+#                                   while the RTL changes, make quick; split stays the proof)
+#      sby -f gml_core.sby shared    (1-80 min, varies widely, nightly CI: make formal-nightly)
+#      sby -f gml_core.sby ack       (shared port, WR_ACK = 1, write responses at any latency; nightly)
+#      sby -f gml_core.sby panel     (A panel buffer of 32 bytes = 4 vectors at T = 4; nightly)
+#      sby -f gml_core.sby epi_bmc   (TFLite epilogue, MODE[9]: the same invariants to depth 16, ~7 min; nightly)
+#      sby -f gml_core.sby epi       (the epilogue unbounded, with the walk; epi_nw without it)
+# The column walk (MODE[8]) is in every task but ack_split, which reads the RTL with
+# GML_FORMAL_NO_WALK (MODE[8] reserved): with it PDR did not converge in 90 min (was ~5).
+# The epilogue (MODE[9]) is only in the epi tasks; the others read the RTL with GML_FORMAL_NO_EPI
+# (MODE[9] reserved, and the read-tag FIFO without the parameter-read slots): with it split did
+# not converge in 60 min (was ~9). 4-bit B (MODE[11]) is only in the int4 tasks (split's setup
+# without GML_FORMAL_NO_INT4): with it split had not converged after 20 min.
+#      sby -f gml_core.sby int4      (4-bit B, unbounded)   sby -f gml_core.sby int4_bmc (depth 16)
+# The v1.1 deadlock rules (ERR_OPERAND when no progress is possible, SWAP_C with M or N = 0) are
+# only in deadlock_bmc (depth 16); the others read the RTL with GML_FORMAL_NO_DEADLOCK (the v1.0
+# rules): with them split had not converged after 20 min.
+# The MAC queue's registered heads (gml_fifo REG_HEADS) have a lemma tying them to the queue memory
+# (proved in gml_fifo.sby). PDR is sensitive to it both ways: split ~11 min without it, not
+# converged in 45 min with it; shared ~6.5 min with it, not converged in 60 min without. So
+# split, ack, ack_split and panel read the RTL with GML_FORMAL_NO_HEAD_LEMMA, the others keep it.
+
+[tasks]
+split
+shared
+ack
+ack_split
+panel
+epi
+epi_nw
+epi_bmc: bmc
+int4
+int4_bmc: bmc
+deadlock_bmc: bmc
+split_bmc: bmc
+
+[options]
+~bmc: mode prove
+bmc: mode bmc
+bmc: depth 16
+
+[engines]
+~bmc: abc pdr
+bmc: smtbmc yices
+
+[script]
+ack_split: verilog_defines -DGML_FORMAL_NO_WALK -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_NO_HEAD_LEMMA
+epi_nw:    verilog_defines -DGML_FORMAL_NO_WALK -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK
+epi:       verilog_defines -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK
+epi_bmc:   verilog_defines -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK
+split:     verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_NO_HEAD_LEMMA
+split_bmc: verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_NO_HEAD_LEMMA
+shared:    verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK
+ack:       verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_NO_HEAD_LEMMA
+panel:     verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_NO_HEAD_LEMMA
+int4:      verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_DEADLOCK
+int4_bmc:  verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_DEADLOCK
+deadlock_bmc: verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4
+read_verilog -sv -formal -DSYNTHESIS -DGML_FORMAL_CORE gml_pkg.sv gml_icg.sv gml_cg.sv gml_fifo.sv gml_frontend.sv gml_stream.sv gml_mac_array.sv gml_requant_pre.sv gml_requant_mul.sv gml_requant_sum.sv gml_requant_post.sv gml_requant_out.sv gml_drain.sv gml_core.sv gml_core_env.sv
+split:     chparam -set KERNEL 0 -set SHARED_PORT 0 gml_core_env
+split_bmc: chparam -set KERNEL 0 -set SHARED_PORT 0 gml_core_env
+shared:    chparam -set KERNEL 0 -set SHARED_PORT 1 gml_core_env
+ack:       chparam -set KERNEL 0 -set SHARED_PORT 1 -set WR_ACK 1 gml_core_env
+ack_split: chparam -set KERNEL 0 -set SHARED_PORT 0 -set WR_ACK 1 gml_core_env
+panel:     chparam -set KERNEL 0 -set PANEL_BYTES 32 gml_core_env
+epi:       chparam -set KERNEL 0 -set SHARED_PORT 0 gml_core_env
+epi_nw:    chparam -set KERNEL 0 -set SHARED_PORT 0 gml_core_env
+epi_bmc:   chparam -set KERNEL 0 -set SHARED_PORT 0 gml_core_env
+int4:      chparam -set KERNEL 0 -set SHARED_PORT 0 gml_core_env
+int4_bmc:  chparam -set KERNEL 0 -set SHARED_PORT 0 gml_core_env
+deadlock_bmc: chparam -set KERNEL 0 -set SHARED_PORT 0 gml_core_env
+prep -top gml_core_env
+flatten
+# keep only the input cone of the assertions and assumptions (drops the datapath)
+delete t:* t:$check %ci* %d
+opt_clean -purge
+# out-of-range part-select fill (x) becomes a free value, so the abc engine can take the model
+techmap t:$shiftx
+setundef -anyseq
+
+[files]
+../../rtl/core/gml_pkg.sv
+../../rtl/common/gml_icg.sv
+../../rtl/common/gml_cg.sv
+../../rtl/common/gml_fifo.sv
+../../rtl/core/gml_frontend.sv
+../../rtl/core/gml_stream.sv
+../../rtl/core/gml_mac_array.sv
+../../rtl/core/gml_requant_pre.sv
+../../rtl/core/gml_requant_mul.sv
+../../rtl/core/gml_requant_sum.sv
+../../rtl/core/gml_requant_post.sv
+../../rtl/core/gml_requant_out.sv
+../../rtl/core/gml_drain.sv
+../../rtl/core/gml_core.sv
+gml_core_env.sv

@@ -1,0 +1,28 @@
+// SPDX-FileCopyrightText: 2026 Harishankar Narayanan
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+//
+// Sipeed Tang Nano 20K (GW2AR-LV18QN88C8/I7), the pins the board designs use. Source: Sipeed's
+// TangNano-20K-example (led/blink_leds/src/blink_leds.cst, uart/src/top.cst): 27 MHz crystal on
+// pin 4, LEDs 15-20 (common anode: low lights), UART to the onboard BL616 USB bridge (uart_tx is
+// the FPGA's output, 69; uart_rx its input, 70), and the key on pin 88.
+
+IO_LOC "clk_i" 4;
+IO_PORT "clk_i" PULL_MODE=UP IO_TYPE=LVCMOS33;
+IO_LOC "key_i" 88;
+IO_PORT "key_i" PULL_MODE=UP IO_TYPE=LVCMOS33;
+IO_LOC "uart_rx_i" 70;
+IO_PORT "uart_rx_i" PULL_MODE=UP IO_TYPE=LVCMOS33;
+IO_LOC "uart_tx_o" 69;
+IO_PORT "uart_tx_o" IO_TYPE=LVCMOS33;
+IO_LOC "led_no[0]" 15;
+IO_PORT "led_no[0]" PULL_MODE=UP DRIVE=8 IO_TYPE=LVCMOS33;
+IO_LOC "led_no[1]" 16;
+IO_PORT "led_no[1]" PULL_MODE=UP DRIVE=8 IO_TYPE=LVCMOS33;
+IO_LOC "led_no[2]" 17;
+IO_PORT "led_no[2]" PULL_MODE=UP DRIVE=8 IO_TYPE=LVCMOS33;
+IO_LOC "led_no[3]" 18;
+IO_PORT "led_no[3]" PULL_MODE=UP DRIVE=8 IO_TYPE=LVCMOS33;
+IO_LOC "led_no[4]" 19;
+IO_PORT "led_no[4]" PULL_MODE=UP DRIVE=8 IO_TYPE=LVCMOS33;
+IO_LOC "led_no[5]" 20;
+IO_PORT "led_no[5]" PULL_MODE=UP DRIVE=8 IO_TYPE=LVCMOS33;

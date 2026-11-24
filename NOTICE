@@ -1,0 +1,10 @@
+Gemmlet matrix coprocessor
+Copyright 2026 Harishankar Narayanan
+
+Hardware (rtl/, verif/, flow/, fpga/) is licensed under the Solderpad Hardware License v2.1
+(LICENSE.hardware). Everything else is licensed under the Apache License 2.0 (LICENSE).
+
+Layouts produced by this repository's physical design flow (flow/) carry the author's signature,
+"codetiger.in", drawn in physical-only cells at the bottom centre of the core (flow/tcl/logo.tcl). It is
+part of the attribution of those layouts: redistributions and derived layouts should keep it, or
+keep this notice.

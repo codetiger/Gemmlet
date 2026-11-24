@@ -1,0 +1,270 @@
+<!-- SPDX-FileCopyrightText: 2026 Harishankar Narayanan -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Integrating the Gemmlet core into an SoC
+
+This is the integration contract for Gemmlet. The architecture and register map are in
+[`docs/specification.md`](specification.md) §6; the verification scope is in
+[`docs/verification.md`](verification.md). If something here conflicts with the RTL, the RTL wins and
+this page is the bug.
+
+## 1. What you are integrating
+
+`gml_top` contains the register port and the matrix core. It has two native memory ports and one
+32-bit register port. It does not include a bus adapter, an operand SRAM, a clock/reset controller,
+or a DFT wrapper.
+
+| Top | Use |
+| --- | --- |
+| `gml_top` | Native memory ports, register port exposed. Pair with your own bus bridge and tightly coupled SRAM. |
+| `gml_top_axil` | `gml_top` + AXI4-Lite register slave; memory ports stay native (SRAM). |
+| `gml_top_axi` | `gml_top` + AXI4-Lite registers + AXI4 memory master. Use for a bus-attached SoC. |
+| `gml_top_xif` | `gml_top` + CV-X-IF register access; memory ports stay native. Reference adapter. |
+
+The core is a coprocessor: the host writes a 50-byte program, starts it, and waits for `DONE` or the
+interrupt. There is no register file, no compiler, and no operating-system interface.
+
+## 2. Clock, reset and power
+
+- One clock domain. `clk_i` is the core clock; `rst_ni` is asynchronous and active low. Synchronize
+  reset release to `clk_i` in the SoC. In `gml_top_axi`, `gml_axi_mem` must be reset in the same
+  domain as the AXI interconnect; resetting `gml_axi_mem` alone while an AXI transaction is in flight
+  violates the AXI handshake rules.
+- `gml_core` is idle and has no transactions in flight when `STATUS.PENDING = 0` (`STATUS[4] = 0`,
+  which requires `BUSY = 0`, all read tags drained, all `WR_ACK` write responses returned, and
+  `ext_pending_i = 0`). If you want to gate the core clock externally, gate only when
+  `STATUS.PENDING = 0`, and split `gml_top` into `gml_regs` (always clocked) and `gml_core` (gated when
+  `PENDING = 0`); gating the whole `gml_top` also blocks register access. This split is not provided out of the box.
+- `CLK_GATE = 1` uses `rtl/common/gml_icg.sv`. It is a simulation/generic-synthesis model with no
+  test enable. For scan, replace it with the library ICG cell and connect the test enable to the
+  SoC scan-mode signal. `gml_cg` and the formal pattern check must be updated together.
+- The operand SRAM is outside `gml_top`. Its clock and power are your responsibility.
+
+## 3. Register port
+
+OBI-style: `reg_req_i`/`reg_gnt_o`, `reg_addr_i[11:0]`, `reg_we_i`, `reg_be_i[3:0]`,
+`reg_wdata_i[31:0]`, `reg_rvalid_o`, `reg_rdata_o[31:0]`, `irq_o`. `reg_gnt_o` is always 1 and read
+data returns one cycle after the request. The map is in [`docs/specification.md`](specification.md)
+§6.4 and the header of `rtl/core/gml_regs.sv`.
+
+Address decoding uses word index `reg_addr_i[11:2]` (`reg_addr_i[1:0]` is ignored). Reads of
+write-only (`CTRL`) or unmapped offsets return `0` without side effects; writes to read-only or
+unmapped offsets are ignored (`reg_be_i` is honored on `PROG` writes and require `reg_be_i[0]` on
+control/IRQ writes). In `gml_axil_regs`, `BRESP`/`RRESP` is `OKAY` (`2'b00`) by default; setting
+`CHECK_PROT = 1` rejects unprivileged (`AxPROT[0] == 0`) or non-secure (`AxPROT[1] == 1`) accesses
+with `SLVERR` (`2'b10`) without forwarding `reg_req_o`.
+
+Software sequence:
+
+1. Read `ID` (`0x000`); expect `0x474D_0001`.
+2. Read `HW_CONFIG` (`0x004`) to get T, FIFO depth, MAC queue depth, shared port and program-buffer
+   size, and `HW_CONFIG2` (`0x018`) for the features and build options (below). Do not hard-code
+   these.
+3. Write the program to `PROG` (`0x100`). Writes while `BUSY` are ignored.
+4. Write `CTRL.START` (`0x008`). `START` clears `STATUS` (and pulses `flush_o` to invalidate any
+   adapter read line buffer), but does **not** clear `IRQ_STATUS`; clear stale `IRQ_STATUS` bits
+   (`0x014`, W1C) before unmasking `IRQ_EN` if a previous run left them set.
+5. Poll `STATUS.DONE` or wait for `irq_o` (`IRQ_EN` bit 0).
+6. Read `STATUS.ERROR` and `STATUS[11:8]`; read `STATUS.BUS_ERR` separately.
+7. Read C only after `DONE`, `STATUS.PENDING = 0` (`STATUS[4] = 0`), and no error/bus error. With
+   `WR_ACK = 1`, `DONE` also means all core writes have their responses.
+
+`START` while `BUSY` or `PENDING` is ignored by the C driver (`GML_ERR_BUSY`). `ABORT` clears `BUSY`
+and pulses `flush_o`, but does not set `DONE`. After an error or `ABORT`, poll `STATUS.PENDING = 0`
+(`STATUS[4] = 0`) so all in-flight read tags, `WR_ACK` write responses, and adapter transactions
+have drained before starting a new run or reusing A/B/C memory. Performance counters (`PERF_*`,
+`0x020`–`0x030`) are 32-bit wrapping counters cleared at `START`.
+
+### Interrupts
+
+`irq_o = |(IRQ_STATUS & IRQ_EN)`. `IRQ_STATUS` is write-1-to-clear (hardware set wins over a
+same-cycle W1C on the same bit). Bits: 0 done, 1 error, 2 bus error (when `STATUS.ERROR` is set at
+the end of a run, both bit 1 and bit 0 latch). A typical handler reads `STATUS`, clears
+`IRQ_STATUS`, and wakes the waiting thread.
+
+### Capability discovery
+
+`HW_CONFIG` reports `T`, `FIFO_DEPTH`, `MACQ_DEPTH`, `SHARED_PORT` and `PROG_BYTES`. `HW_CONFIG2`
+reports the features (`[0]` column-major walk, `MODE[8]`; `[1]` TFLite epilogue, `MODE[9]`;
+`[2]` the epilogue's single rounding, `MODE[10]`; `[3]` 4-bit B, `MODE[11]`)
+and the build options `PERF` (`[4]`), `WR_ACK` (`[5]`), `ACC_FORM` (`[6]`, 1 = carry-save),
+`MAC_PIPE = 1` (`[7]`), `WR_OUT_MAX` (`[15:8]`), log2 `EPI_LANES` (`[19:16]`; 0 with `[2:1]` in a build without the epilogue, `EPI_LANES = 0`) and `PANEL_BYTES / W`
+(`[31:20]`). Int8 output (`MODE[2]`, with shift `MODE[7:3]`) is always present and is
+selected per run in the program's `MODE` register. `gml_probe` decodes both registers into
+`gml_info`. Still record the exact git tag/commit and synthesis parameter set in your SoC ROM or
+device tree, since `CLK_GATE`, queue depths other than the two reported and adapter parameters are
+not readable.
+
+## 4. Memory ports
+
+Both ports are W = 2T bytes wide (16 bytes at T = 8). They are OBI-style: a request is accepted when
+`req && gnt`, an ungranted request stays asserted unchanged (except when `CTRL.ABORT` or a fatal
+program error `STATUS.ERROR = 1` terminates the run, which drops an ungranted request on the next
+clock edge), and responses return in order.
+
+| Port | Required behavior |
+| --- | --- |
+| Read | Return `rd_rvalid_i`/`rd_rdata_i` in order, any number of cycles later (including the request cycle). The core never back-pressures `rvalid`; it only requests when the destination FIFO has room. |
+| Write | Accept `wr_req_o`/`wr_addr_o`/`wr_be_o`/`wr_wdata_o` when `gnt`. With `WR_ACK = 1`, return one `wr_done_i` per accepted write, in order. Byte enables must be honored. |
+
+`SHARED_PORT = 1` makes the core never request both ports in the same cycle, so a single-port SRAM
+can serve both. The cost is drain writes taking read cycles; 64³ drops from 99.2% to 79.8% in the
+model (88.7% with int8 output).
+
+### Address and layout rules
+
+- `A_BASE`, `B_BASE`, `C_BASE` and `C_LD` must be multiples of W. The core stops with `ERR_ALIGN`
+  otherwise.
+- C rows are padded to whole W-byte words. The host-side helpers are `gml_c_ld(n, W)` for int32 and
+  `gml_c_ld_int8(n, W)` for int8.
+- int32 C tile `(ti, tj)` starts at `C_BASE + T*ti*C_LD + 4*T*tj`. int8 starts at
+  `C_BASE + T*ti*C_LD + T*tj`.
+- In int8 mode a write is one W-byte word carrying one T-byte tile row in the low or high half. Odd
+  tile columns use the high half. The SRAM or bus bridge must honor `wr_be_o` starting at byte 0 or
+  byte T; it cannot assume strobes always start at the low byte.
+- With 4-bit B (`MODE[11]`, W4A8) the B panels are half the bytes (`gml_pack_b4`,
+  `gml_packed_b4_bytes`): two columns per byte, the even column in the low nibble. `B_BASE` and the
+  program do not change.
+- A, B and C must not overlap. The core assumes the host does not write them while `BUSY`.
+
+### Cache coherency and memory ordering
+
+The core is **not** coherent with a host data cache. Before `START`, flush the packed A/B/workspace
+from the host cache to the memory the core sees (or use uncached/TCM memory). After `DONE`, invalidate
+the C region before the host reads it. The C driver (`sw/gml.h`, `sw/gml.c`) provides two mechanisms:
+
+- **Memory barriers (`GML_WMB()` / `GML_RMB()`):** `gml_run()` issues `GML_WMB()` after loading `PROG`
+  and before writing `CTRL.START`, and `GML_RMB()` after observing `STATUS.DONE`. On RISC-V these
+  default to `fence ow, ow` and `fence ir, ir`; override them at compile time if your platform needs
+  specific bus fences.
+- **Cache maintenance hooks (`gml_set_cache_ops(clean_fn, inv_fn)`):** register platform callbacks once
+  at init; `gml_gemm_prepare()` then cleans the packed A/B buffers before `gml_run()`, and
+  `gml_gemm_finish()` invalidates the packed C buffer after `gml_run()` completes.
+
+On Chipyard, the tested path uses the AXI periphery/front bus; check the cacheability attributes of
+your address map.
+
+### Latency and FIFO sizing
+
+The operand FIFOs hide SRAM read latency, not cache misses. A FIFO of depth `FIFO_DEPTH` hides up to
+`L = FIFO_DEPTH - 1` cycles of SRAM read latency (`FIFO_DEPTH >= L + 1`, where model `mem_latency =
+L + 1` includes the 1-cycle operand FIFO write); depth 4 hides up to `L = 3`, depth 8 hides up to
+`L = 7`, and depth 16 hides up to `L = 15`. Choose `FIFO_DEPTH` from the memory's read latency plus
+the adapter's latency.
+
+Behind an interconnect, check what limits the transactions in flight before deepening the FIFOs.
+On the Chipyard Rocket SoC (`docs/benchmarks.md` §6) a 64³ GEMM ran at 24.0% with 4-beat
+read bursts, and deeper FIFOs changed nothing: with one AXI ID, rocket-chip let one transaction at a
+time into L2 (section 5, IDs), and the 8-byte front bus carried half the port's width. With an ID per
+line slot and per write (`WR_IDS = 4`) and the master on the 16-byte system bus it runs at 70.7%
+(DS-CNN's first 1×1 convolution at 77.0%), with 2–4 transactions in flight per direction and 11
+cycles from AR to the first R beat; `FIFO_DEPTH = 16` with 8 line slots then adds 3–6%. For a
+cached-memory SoC: read bursts of a cache line, `WR_IDS > 0` if the fabric serializes one ID, a bus
+at least as wide as the port (2T bytes) and, if A is reused across a tile row, the panel buffer.
+
+## 5. AXI4 master (`gml_top_axi`)
+
+The adapter is an AXI4 master with a W-byte data bus:
+
+- Reads: one aligned `BURST_BEATS`-beat INCR burst per line when `BURST_BEATS > 1`, or one single-beat
+  INCR per port word when `BURST_BEATS = 1` (default). Bursts are aligned to their own size, so
+  `BURST_BEATS × W ≤ 4 KiB` keeps a burst inside the AXI 4 KiB boundary. `gml_axi_mem` checks that
+  `BURST_BEATS` is a power of two, that `BURST_BEATS × W ≤ 4 KiB`, `ID_W ≥ 1`, `MAX_OUT ≥ 1`, that
+  `LINES` is a power of two of at least 2, and that `WR_IDS > 0` comes with `BURST_BEATS > 1` and
+  enough ID bits, at elaboration, and refuses to build otherwise.
+- **Burst over-read (`BURST_BEATS > 1`):** because bursts are aligned to `BURST_BEATS × W` bytes and
+  always fetch a full line, the last burst of an A or B panel can read up to
+  `(BURST_BEATS - 1) × W` bytes past the end of the packed operand buffer (or before its start if a
+  panel is not line-aligned). Ensure at least `(BURST_BEATS - 1) × W` bytes before and after the
+  operand buffers are mapped to normal readable memory (never a read-sensitive MMIO peripheral or an
+  unmapped decode hole that returns `DECERR`/`SLVERR`).
+- Writes: one single-beat INCR per drain write, with `WSTRB = wr_be_o`.
+- `RREADY` and `BREADY` are always 1; the core never back-pressures a response.
+- `ARREADY`, `AWREADY`/`WREADY` act as the core's `gnt`.
+
+**Signals.** The adapter drives `ARPROT`/`AWPROT`, `ARCACHE`/`AWCACHE`, `ARQOS`/`AWQOS` and
+`ARREGION`/`AWREGION` (region = 0) as constants. `AxUSER` is not exposed; tie it off in a wrapper if your
+fabric requires it. Set `ID_W`, `AXPROT`, `AXCACHE` and `AXQOS` for your address map.
+
+**IDs (`WR_IDS`).** With `WR_IDS = 0` (default) `ARID` = `AWID` = 0, `RID`/`BID` are ignored, and the
+slave must return R and B in order, as AXI requires for one ID. With `WR_IDS > 0` (needs
+`BURST_BEATS > 1`, `ID_W ≥ clog2(LINES + WR_IDS)`), read line slot `s` (of `LINES`) uses `ARID = s` and
+each write takes a free ID among `LINES .. LINES + WR_IDS - 1`, with at most one transaction in flight
+on any ID. The slave may then answer IDs in any order and interleave R beats of different IDs; the
+adapter routes each beat by `RID` to its line slot and still hands the core its reads in order. Writes
+on different IDs may complete in any order; the core does not write the same bytes twice in a run, and
+`FENCE` (and `DONE`) waits for every B. Use it where the fabric serializes the transactions of one
+ID. Chipyard/rocket-chip is such a fabric: `AXI4ToTL` makes one TileLink client per AXI ID, reads and
+writes together, and asks for FIFO order, and the `TLFIFOFixer` that cached memory needs for that
+order lets one transaction of the client into L2 at a time. With one ID Gemmlet's reads and
+writes then take turns (`bench/chipyard/gemmlet`, section 4 above). Each ID also needs a TileLink source
+(`maxFlight = 1` per ID in `bench/chipyard/gemmlet/Gemmlet.scala`).
+
+**Errors, ordering and reset.** An `RRESP`/`BRESP` error on a live core transaction sets
+`STATUS.BUS_ERR` and the run continues (orphan responses from an aborted run are drained without
+setting `BUS_ERR`). C must then be treated as invalid. The read line buffer (`BURST_BEATS > 1`) is
+automatically invalidated on `START` and `ABORT` (via `gml_top.flush_o`) and whenever the core issues
+a write to the same line, so back-to-back runs reusing the same buffer addresses never hit stale
+data; however, it is not coherent with concurrent writes from another master during a run. Reset
+`gml_axi_mem` in the same reset domain as the AXI interconnect.
+
+## 6. Parameter profiles and adapter parameters
+
+These are starting points, not measured PPA records. The reference PPA is the `t8_cpa` profile with
+`FIFO_DEPTH = 4`, `MACQ_DEPTH = 3`, `CLK_GATE = 1`, `ACC_FORM = ACC_CPA`, `PANEL_BYTES = 0`.
+
+| Profile | Target | Suggested parameters | Notes |
+| --- | --- | --- | --- |
+| MCU / tightly coupled SRAM | smallest area, low latency | `T=8`, `FIFO_DEPTH=4`, `MACQ_DEPTH=3`, `SHARED_PORT=1` if the SRAM has one port, `PANEL_BYTES=0`, `PERF=0` if counters are not needed | Reference PPA is close to this; shared port costs drain cycles. |
+| SoC / AXI, latency-tolerant | hide bus latency | `T=8`, `FIFO_DEPTH=8` or `16`, `MACQ_DEPTH=4`, `BURST_BEATS=4` (one 64-byte line), `WR_IDS=4` with `ID_W=3` where the fabric serializes one ID, `PANEL_BYTES=0`, `MAX_OUT=16` | No measured PPA yet. Measured on Chipyard: 70.7% on a 64³ GEMM with these settings on the system bus (section 4). |
+| Throughput / area | fewer bytes per MAC | `T=16` with a 256-bit port, `MAC_PIPE=2`, `ACC_FORM=ACC_CPA` | T=16 closes at 741 MHz on ASAP7 (747 MHz post-route), not 1 GHz; mobile/narrow shapes lose utilization. |
+| Panel-buffer experiment | GEMV / A-reuse | add `PANEL_BYTES=1024` or `4096` | Experimental: flops today, no PPA; verify your SRAM macro plan first. |
+
+For every profile, regenerate the model results and record the PPA with `flow/ppa.py`; do not quote a
+profile's energy or area from a different configuration.
+
+**Adapter top parameters** (in addition to the core parameters `T`, `FIFO_DEPTH`, `MACQ_DEPTH`,
+`SHARED_PORT`, `CLK_GATE`, `PERF`, `MAC_PIPE`, `ACC_FORM`, `PROG_BYTES`, `PANEL_BYTES`, `WR_ACK`,
+`WR_OUT_MAX`):
+
+| Top | Adapter-specific parameters | Notes |
+| --- | --- | --- |
+| `gml_top_axil` | `CHECK_PROT = 0` | Set `CHECK_PROT = 1` to reject unprivileged/non-secure AXI4-Lite accesses with `SLVERR`. |
+| `gml_top_axi` | `BURST_BEATS = 1`, `MAX_OUT = 16`, `ID_W = 1`, `LINES = 4`, `WR_IDS = 0`, `AXPROT = 3'b000`, `AXCACHE = 4'b0000`, `AXQOS = 4'b0000`, `CHECK_PROT = 0` | Forces `WR_ACK = 1` and `WR_OUT_MAX = MAX_OUT` on `gml_top`. `LINES` and `WR_IDS`: section 5. |
+| `gml_top_xif` | `X_ID_WIDTH = 4`, `X_HARTID_WIDTH = 1`, `OPCODE = 7'b0001011` (`custom-0`), `FUNCT7 = 7'b0000000` | Implements the OpenHW `core-v-xif` issue/commit/result subset (`core-v-xif` commit `8a46f9a`, pre-v1.0 draft). For CV32E40X or CVA6, map the flat ports (`x_issue_*`, `x_commit_*`, `x_result_*`) to `cv32e40x_if_xif` in a thin SV interface shim and tie `x_compressed_ready_o = 0`, `x_mem_valid_o = 0`. |
+
+## 7. Verification and bring-up
+
+- Run `make rtl-test` for the shipped parameters; add your configuration to `verif/test_rtl.py`.
+- Run the C driver's `gml_probe` and a small GEMM before a full workload.
+- Check `STATUS` for `ERROR`, `BUS_ERR` and the error code after every run.
+- Compare `PERF_READS`, `PERF_WRITES`, `PERF_BEATS` and `PERF_CYCLES` against the cycle model; they
+  are the cheapest bring-up signal.
+- If you add a bus adapter or change the ICG, add a formal or simulation test for it; the existing
+  proofs cover the shipped adapters, not your wrapper.
+
+## 8. Known limitations
+
+- int8 output is either shift-only (`MODE[9] = 0`) or TFLite's int8 output stage (`MODE[9]`:
+  per-channel bias, `M0` and shift, zero point and clamp, with TFLite's double rounding or, with
+  `MODE[10]`, single rounding). Other activations (sigmoid, tanh, ...) and per-tensor float scales are
+  left to the host.
+- The panel buffer (`PANEL_BYTES > 0`) is experimental and uses flip-flops (about `8 × PANEL_BYTES`;
+  the regression covers up to 2048 bytes, and nothing limits larger values).
+- `rtl/common/gml_icg.sv` is a simulation/generic-synthesis model with no DFT scan-enable (`SE`/`TE`)
+  pin; replace it with the foundry's technology ICG cell and wire `TE` for scan insertion (§2).
+- `AxUSER` is not exposed on `gml_top_axi`; tie it off in a wrapper if required.
+- Cached memory is supported for correctness; its speed depends on the SoC: on the Chipyard Rocket
+  SoC a 64³ GEMM runs at 70.7% with `WR_IDS = 4` on the system bus and 24.0% with one ID on the front
+  bus (section 4).
+- The optional input ports `ext_pending_i` (`gml_top*`) and `flush_i` (`gml_axi_mem`) have a default
+  value (`= 1'b0`) in their declarations. Some tools reject input port defaults (Verilator 5.022,
+  Chipyard 1.15.0's; Verilator 5.054 accepts them). For those, define `GML_NO_PORT_DEFAULTS`
+  (`+define+GML_NO_PORT_DEFAULTS`, or `` `define `` ahead of the sources) and connect the ports
+  (tie them to 0 for an SRAM); the RTL is otherwise unchanged. Lint with the define flags a port
+  left unconnected (`PINMISSING`). `bench/chipyard/gemmlet/Gemmlet.scala` uses it.
+- T=16 closes at 741 MHz on ASAP7 (747 MHz post-route); T=32 has no PPA record.
+- CV-X-IF (`gml_xif_regs`, `core-v-xif` `8a46f9a` subset) has not been validated on a real
+  CVA6/CV32E40X pipeline.
+- APB and RoCC adapters are not included.
+- There is no compiler; the host packs operands and writes the program.

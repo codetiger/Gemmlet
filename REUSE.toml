@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 Harishankar Narayanan
+# SPDX-License-Identifier: Apache-2.0
+version = 1
+
+[[annotations]]
+path = [
+    "rtl/files.f",
+    "flow/LAYOUT_LOCK.json",
+    "flow/records/**/*.json",
+]
+SPDX-FileCopyrightText = "2026 Harishankar Narayanan"
+SPDX-License-Identifier = "Apache-2.0 WITH SHL-2.1"
+
+[[annotations]]
+path = [
+    "*.md",
+    "docs/**/*.md",
+    "docs/figures/*",
+    "rtl/README.md",
+    "model/**/*.md",
+    "verif/README.md",
+    "flow/**/*.md",
+    "fpga/**/*.md",
+    "sw/README.md",
+    "ui/README.md",
+    "ui/data/*.js",
+    "bench/**/*.md",
+    "bench/**/*.csv",
+    ".gitignore",
+]
+SPDX-FileCopyrightText = "2026 Harishankar Narayanan"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+# Weights, quantization and reference tensors derived from MLCommons' MLPerf Tiny keyword-spotting
+# and image-classification models (kws_ref_model.tflite, pretrainedResnet_quant.tflite, Apache-2.0)
+# by bench/e2e/export.py
+path = ["bench/e2e/dscnn_golden.npz", "bench/e2e/resnet8_golden.npz"]
+SPDX-FileCopyrightText = ["2026 Harishankar Narayanan", "MLCommons"]
+SPDX-License-Identifier = "Apache-2.0"

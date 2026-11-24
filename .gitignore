@@ -1,0 +1,62 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
+
+# AMX benchmark binaries (built from bench/amx/*.c)
+bench/amx/amx_peak
+bench/amx/amx_gemm
+bench/amx/sgemm_sweep
+
+# RTL / flow outputs (later phases)
+obj_dir/
+sim_build/
+*.vcd
+*.fst
+*.saif
+*.log
+results.xml
+flow/**/runs/
+
+# Generated golden vectors
+build/
+dist/
+
+# Formal run directories
+verif/formal/gml_fifo/
+verif/formal/gml_fifo_*/
+verif/formal/gml_core/
+verif/formal/gml_core_*/
+verif/formal/gml_axil_regs/
+verif/formal/gml_axil_regs_*/
+verif/formal/gml_xif_regs/
+verif/formal/gml_xif_regs_*/
+verif/formal/gml_axi_mem/
+verif/formal/gml_axi_mem_*/
+verif/formal/gml_cg/
+verif/formal/gml_cg_*/
+verif/formal/gml_mac_array/
+verif/formal/gml_mac_array_*/
+verif/formal/gml_requant/
+verif/formal/gml_requant_*/
+
+# Private planning notes (roadmap, decision records, metrics, history): local only
+private/
+
+# C driver build outputs
+sw/*.o
+sw/*.a

@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 Harishankar Narayanan
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+#
+# Unbounded proof (k-induction) of gml_fifo: occupancy/pointer invariant, no overflow or underflow
+# under legal use, and ordering + data integrity of every entry. Run: sby -f gml_fifo.sby
+# Depths cover the instances in the core: 2 (stream commands), 3 (non power of two),
+# 4 (MAC commands), 8 (operand FIFOs) and 16 (read tags); r3/r4 with registered heads (REG_HEADS, the MAC
+# queue at its reference depth 3 and default 4). Clock gating off (CLK_GATE = 0, see gml_cg).
+
+[tasks]
+d2
+d3
+d4
+d8
+d16
+r3
+r4
+
+[options]
+mode prove
+depth 24
+
+[engines]
+smtbmc yices
+
+[script]
+read_verilog -sv -formal gml_icg.sv gml_cg.sv gml_fifo.sv
+d2:  chparam -set WIDTH 4 -set DEPTH 2 gml_fifo
+d3:  chparam -set WIDTH 4 -set DEPTH 3 gml_fifo
+d4:  chparam -set WIDTH 4 -set DEPTH 4 gml_fifo
+d8:  chparam -set WIDTH 4 -set DEPTH 8 gml_fifo
+d16: chparam -set WIDTH 4 -set DEPTH 16 gml_fifo
+r3:  chparam -set WIDTH 4 -set DEPTH 3 -set REG_HEADS 1 gml_fifo
+r4:  chparam -set WIDTH 4 -set DEPTH 4 -set REG_HEADS 1 gml_fifo
+prep -top gml_fifo
+# the pass-through clock gates (CLK_GATE = 0) must be flattened so the entries see clk_i
+flatten
+opt_clean
+
+[files]
+../../rtl/common/gml_icg.sv
+../../rtl/common/gml_cg.sv
+../../rtl/common/gml_fifo.sv
