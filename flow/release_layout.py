@@ -134,10 +134,13 @@ def main() -> int:
         sys.exit(f"[release-layout] build_ui_data.py failed with exit {rc}")
 
     # 4. Compute SHA-256 hashes of all locked silicon files
+    gm_dir = ROOT / "bench" / "chipyard" / "gemmini" / "records"
+    gm_records = sorted(p.relative_to(ROOT) for p in gm_dir.glob("*.json")) if gm_dir.exists() else []
     tracked_paths = [
         Path("flow/tcl/constraint.sdc"),
         Path("flow/tcl/io_constraints.tcl"),
         *sorted(p.relative_to(ROOT) for p in (ROOT / "flow" / "records").glob("*/*.json")),
+        *gm_records,
         Path("ui/data/chip_asap7.js"),
         Path("ui/data/chip_sky130hd.js"),
     ]

@@ -19,7 +19,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-HOST="${GML_REMOTE:-$(git -C "$ROOT" config --get gml.remote || true)}"
+HOST="${GML_REMOTE:-$(GIT_CONFIG_GLOBAL=/dev/null git -C "$ROOT" config --get gml.remote || true)}"
 [ -n "$HOST" ] || { echo "[remote] no host: set GML_REMOTE or git config --local gml.remote <host>" >&2; exit 2; }
 case "$ROOT" in "$HOME"/*) REL="${ROOT#"$HOME"/}" ;; *) echo "[remote] checkout must be under \$HOME" >&2; exit 2 ;; esac
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 "$HOST")

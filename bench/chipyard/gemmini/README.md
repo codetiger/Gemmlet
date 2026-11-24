@@ -17,6 +17,7 @@ Gemmini (UC Berkeley, a weight-stationary systolic array behind a RoCC interface
 | `ppa_gemmini.py`, `orfs/constraint.sdc` | That netlist through the reference ORFS flow with `flow/ppa.py`'s commit, platforms, clock, utilization, threads and seeds (`build/orfs_native/<platform>/gemmini8x8/`; another clock period gets `gemmini8x8_p<period>/`). |
 | `power_gemmini.py`, `orfs/power.tcl` | Activity-based power of the routed engine from the GEMM window's SAIF (flattened and scaled to the flow clock as `flow/power.py` does, every register annotated by its cell name), and the SRAM energy of the banks' accesses with `flow/results.py`'s OpenRAM macro. |
 | `blocks_gemmini.py` | Cell area and power of the routed engine per functional block (mesh, execute control, accumulator path, scratchpad, DMA, command and loop front end), attributed as `flow/blocks.py` does for `gml_top`. |
+| `collect_gemmini.py` | Condenses a finished native Gemmini ORFS + power run into `records/<platform>.json` (verified by `flow/check_lock.py`) and updates the same-flow comparison tables in `flow/results.md`. |
 
 `generate.sh` runs Chipyard (1.15.0, Gemmini at `8c3f992`) in an arm64 Ubuntu container set up by `bench/chipyard/setup.sh`: Chipyard ships conda environments for Linux only, and CIRCT has no Linux arm64 `firtool`, so the x64 `firtool` from Maven Central runs under Docker Desktop's Rosetta emulation. The first run takes about an hour and keeps about 12 GB in the Docker volume `gemmlet-chipyard`.
 

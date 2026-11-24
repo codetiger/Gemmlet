@@ -27,8 +27,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDS = ROOT / "flow" / "records"
+GEMMINI_RECORDS = ROOT / "bench" / "chipyard" / "gemmini" / "records"
 RESULTS = ROOT / "flow" / "results.md"
 LOCK_FILE = ROOT / "flow" / "LAYOUT_LOCK.json"
+
+# Canonical 4-shape PPA suite (`ppa` tag in bench/workloads/gemm.csv) shared by every configuration.
+# Additional operand/mode rows (*_relu, *_w4, *_epi, *_real) are shown individually and excluded from
+# cross-configuration geometric means so EPI_LANES=0 and EPI_LANES>0 builds stay directly comparable.
+SUITE_WORKLOADS = ("gemm64", "resnet8_conv32", "mbv1_pw8_16", "fcae_fc640_128")
 
 # Area of the PDK's smallest 2-input NAND (LEF SIZE), the gate equivalent for kGE.
 NAND2_UM2 = {
@@ -128,16 +134,41 @@ def sram_macro(platform):
                 leakage_w=float(re.search(r"(?m)^\s*cell_leakage_power\s*:\s*([\d.eE+-]+)", text).group(1)) * 1e-3)
 
 
-def sram_traffic(params, shape):
+def sram_traffic(config, params, wl_spec):
     """Read and write transactions of one workload, from the cycle model (the activity run checks
     the RTL's transactions against it)."""
     import numpy as np
     sys.path.insert(0, str(ROOT / "model"))
-    from activity import MODEL_FIELDS, model_params
+    from activity import HOSTS, TOPS, model_params
     from gemmlet.core import Params, run_gemm
-    m, n, k = shape
-    mp = model_params({k_: v for k_, v in params.items() if k_ in MODEL_FIELDS})
-    _, st = run_gemm(np.zeros((m, k), np.int8), np.zeros((k, n), np.int8), Params(**mp))
+    m, n, k = wl_spec["m"], wl_spec["n"], wl_spec["k"]
+    mp = model_params(params, config)
+    case_extra = HOSTS.get(TOPS.get(config, "gml_top"), ("native", {}, {}))[2]
+    w = dict(wl_spec, **case_extra)
+    has_epi = bool(w.get("epi"))
+    p = Params(
+        **mp,
+        mem_latency=w.get("lat", 2),
+        **({"out_bytes": 1, "out_shift": w["shift"]} if "shift" in w else {}),
+        **({"out_bytes": 1} if has_epi else {}),
+        **({"walk_cols": w["walk"]} if "walk" in w else {}),
+        **({"b_int4": True} if w.get("b") in ("s4", "u4") else {}),
+        **({"wr_resp_latency": w["wr_lat"]} if "wr_lat" in w else {}),
+    )
+    epi_arg = (
+        dict(
+            bias=np.zeros(n, np.int32),
+            m0=np.full(n, 1 << 30, np.int32),
+            shift=np.zeros(n, np.int32),
+            zp=0,
+            act_min=-128,
+            act_max=127,
+            rounding="single" if w.get("round1") else "double",
+        )
+        if has_epi
+        else None
+    )
+    _, st = run_gemm(np.zeros((m, k), np.int8), np.zeros((k, n), np.int8), p, epi=epi_arg)
     return st.read_vectors, st.write_vectors
 
 
@@ -163,9 +194,10 @@ def collect(platform, config, force=False):
         problems.append("rtl/ has uncommitted changes")
 
     mk = (run / "config.mk").read_text()
+    norm_mk = re.sub(r"\S+(?=/(?:rtl|flow)/)", str(ROOT), mk)
     exp_mk = config_mk(platform, config, reference_period(platform, config),
                        util=reference_util(platform, config), native=True)
-    if mk != exp_mk:
+    if norm_mk != exp_mk:
         problems.append("config.mk differs from reference settings")
 
     period = float(re.search(r"GML_CLK_PERIOD\s*=\s*(\S+)", mk).group(1))
@@ -201,7 +233,7 @@ def collect(platform, config, force=False):
         assert w_bits % sram["word_bits"] == 0
         sram["macros_per_port_word"] = w_bits // sram["word_bits"]
         for wl, p in power.items():
-            reads, writes = sram_traffic(CONFIGS[config], p["shape"])
+            reads, writes = sram_traffic(config, CONFIGS[config], WORKLOADS[wl])
             time_s = p["cycles"] * period * unit_ps * 1e-12
             e = ((reads + writes) * sram["access_pj"] * 1e-12 + sram["leakage_w"] * time_s) * sram["macros_per_port_word"]
             p["sram"] = dict(reads=reads, writes=writes, energy_j=e)
@@ -220,8 +252,8 @@ def collect(platform, config, force=False):
         repo_head=sh("git", "-C", str(ROOT), "rev-parse", "--short=7", "HEAD"),
         # collect's own outputs (other records, results.md) do not make the checkout dirty
         repo_dirty=bool(sh("git", "-C", str(ROOT), "status", "--porcelain", "--", ".",
-                           ":!flow/records", ":!flow/results.md")),
-        config_mk_sha256=hashlib.sha256(mk.encode()).hexdigest(),
+                           ":!flow/records", ":!flow/results.md", ":!bench/chipyard/gemmini/records")),
+        config_mk_sha256=hashlib.sha256(re.sub(r"\S+(?=/(?:rtl|flow)/)", ".", mk).encode()).hexdigest(),
         jobs=PLATFORMS[platform]["jobs"],
         platform=platform, config=config, params=CONFIGS[config],
         clock_period_ps=period * unit_ps, core_utilization_pct=util,
@@ -269,8 +301,10 @@ def geomean(xs):
 
 
 def suite(power):
-    """The workloads that enter geometric means: one per shape. *_relu repeats a shape with other
-    operand data and is shown on its own row."""
+    """The workloads that enter geometric means: the four canonical `ppa` shapes (uniform int8 -> int32).
+    Specialized operand/mode rows (*_relu, *_w4, *_epi, *_real) are shown on their own rows."""
+    if any(wl in SUITE_WORKLOADS for wl in power):
+        return {wl: p for wl, p in power.items() if wl in SUITE_WORKLOADS}
     return {wl: p for wl, p in power.items() if not wl.endswith("_relu")}
 
 
@@ -360,7 +394,7 @@ def platform_section(platform, recs, row_fill_pct=None):
                     continue
                 s_pj = p["sram"]["energy_j"] / p["useful_macs"] * 1e12
                 t_pj = p["pj_per_mac"] + s_pj
-                if not wl.endswith("_relu"):
+                if wl in suite(r["power"]):
                     tot.append(t_pj)
                 out.append(f"| {r['config']} | {wl} | {num(p['sram']['reads'])} | {num(p['sram']['writes'])} "
                            f"| {s_pj:.3f} | {p['pj_per_mac']:.3f} | {t_pj:.3f} | {2 / t_pj:.3f} |")
@@ -371,17 +405,18 @@ def platform_section(platform, recs, row_fill_pct=None):
     gated = [(c, k) for c in recs for k in recs
              if c["config"].endswith("_nocg") and k["config"] == c["config"][:-5]]
     if gated:
+        cols = [wl for wl in gated[0][1]["power"] if any(wl in c["power"] and wl in k["power"] for c, k in gated)]
         out += ["", "### Clock gating: gated against ungated (CLK_GATE = 0)", "",
                 "| Config | Cell area | Flops | Fmax | " + " | ".join(
-                    f"Power, {wl}" for wl in gated[0][1]["power"]) + " | Energy per MAC (geometric mean) |",
-                "| --- | --- | --- | --- |" + " --- |" * (len(gated[0][1]["power"]) + 1)]
+                    f"Power, {wl}" for wl in cols) + " | Energy per MAC (geometric mean) |",
+                "| --- | --- | --- | --- |" + " --- |" * (len(cols) + 1)]
         rel = lambda a, b: f"{(a / b - 1) * 100:+.1f}%"                              # noqa: E731
         pj = lambda r: geomean([p["pj_per_mac"] for p in suite(r["power"]).values()])      # noqa: E731
         for c, k in gated:
             out.append(f"| {k['config']} | {rel(k['cell_area_um2'], c['cell_area_um2'])} "
                        f"| {rel(k['flops'], c['flops'])} | {rel(k['fmax_hz'], c['fmax_hz'])} | "
                        + " | ".join(rel(k["power"][wl]["power_w"]["total"], c["power"][wl]["power_w"]["total"])
-                                    if wl in c["power"] else "–" for wl in k["power"])
+                                    if wl in c["power"] and wl in k["power"] else "–" for wl in cols)
                        + f" | {rel(pj(k), pj(c)) if c['power'] and k['power'] else '–'} |")
 
     pairs = [(c, k) for c in recs for k in recs
@@ -399,8 +434,85 @@ def platform_section(platform, recs, row_fill_pct=None):
     return out + [""]
 
 
+def gemmini_section(gm_recs, gml_recs):
+    """Same-flow comparison tables (engine-only, and engine + OpenRAM SRAM) from bench/chipyard/gemmini/records/."""
+    out = ["## Same-flow baseline comparison: Gemmlet vs. Gemmini (8×8)", "",
+           "Both designs synthesize, place, and route with the same OpenROAD-flow-scripts commit, PDK, "
+           "floorplan settings, seeds, and NAND2 gate equivalent (`bench/chipyard/gemmini/`). Both have "
+           "64 int8 MACs/cycle peak (8×8). Gemmini (`leanConfig`) keeps its 16 KB scratchpad and 8 KB "
+           "int32 accumulator in external black-box SRAM banks (`engine.py`) and outputs scaled int8 C; "
+           "Gemmlet keeps its 8×8 int32 accumulator in flip-flops inside the engine and runs the 64×64×64 "
+           "GEMM with its TFLite per-channel int8 epilogue (`gemm64_epi`, `EPI_LANES = 2`) for a "
+           "like-for-like int8-output comparison (`t8_epi2` native ports, `t8_axi` with AXI4-Lite + AXI4 "
+           "bus adapters).", ""]
+    for gm in gm_recs:
+        plat = gm["platform"]
+        peers = [r for r in gml_recs if r["platform"] == plat and r["config"] in ("t8_cpa", "t8_epi2", "t8_axi")]
+        order = {"t8_cpa": 0, "t8_epi2": 1, "t8_axi": 2}
+        peers.sort(key=lambda r: order.get(r["config"], 9))
+        out += [f"### {plat} — Engine only (64×64×64 GEMM)", "",
+                "| Design | Boundary & storage inside engine | Clock | Fmax (post-route) | Worst setup slack "
+                "| Cell area | kGE | Flops | 64³ cycles (util) | Engine power | Engine pJ/MAC | DRC |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        for r in peers:
+            d = derived(r)
+            wl_key = "gemm64_epi" if "gemm64_epi" in r["power"] else "gemm64"
+            p = r["power"][wl_key]
+            bdesc = {
+                "t8_cpa": "`gml_top` (native ports, int32 C; 8×8 int32 acc in flops)",
+                "t8_epi2": "`gml_top` (native ports, int8 epilogue; 8×8 int32 acc in flops)",
+                "t8_axi": "`gml_top_axi` (AXI4-Lite + AXI4 bus; int8 epilogue; 8×8 int32 acc in flops)",
+            }.get(r["config"], r["config"])
+            out.append(
+                f"| Gemmlet `{r['config']}` | {bdesc} | {num(1e6 / r['clock_period_ps'])} MHz "
+                f"| {num(r['fmax_hz'] / 1e6, 1)} MHz | {num(r['setup_ws_ps'])} ps "
+                f"| {area_str(r['cell_area_um2'])} | {num(d['kge'], 1)} | {num(r['flops'])} "
+                f"| {num(p['cycles'])} ({p['utilization'] * 100:.1f}%) "
+                f"| {p['power_w']['total'] * 1e3:.2f} mW | {p['pj_per_mac']:.3f} | {r['drc_errors']} |"
+            )
+        gm_kge = gm["cell_area_um2"] / gm["nand2_um2"] / 1e3
+        gp = gm["power"]["gemm64"]
+        out.append(
+            f"| Gemmini `{gm['config']}` | `Gemmini` (RoCC + TileLink DMA, int8 scale; 24 KB spad+acc in SRAM) "
+            f"| {num(1e6 / gm['clock_period_ps'], 1)} MHz | {num(gm['fmax_hz'] / 1e6, 1)} MHz "
+            f"| {num(gm['setup_ws_ps'])} ps | {area_str(gm['cell_area_um2'])} | {num(gm_kge, 1)} "
+            f"| {num(gm['flops'])} | {num(gp['gemm_cycles'])} ({gp['utilization_gemm'] * 100:.1f}%) "
+            f"| {gp['power_w']['total'] * 1e3:.2f} mW | {gp['pj_per_mac']:.3f} | {gm['drc_errors']} |"
+        )
+        if gm.get("sram") and "sram" in gp:
+            ms = gm["sram"]
+            out += ["", f"### {plat} — Engine + SRAM (`{ms['cell']}`, {ms['access_pj']:.1f} pJ/access)", "",
+                    "| Design | SRAM macros (macro area) | Macro accesses (64³) | SRAM pJ/MAC "
+                    "| Engine pJ/MAC | Engine + SRAM pJ/MAC | TOPS/W |",
+                    "| --- | --- | --- | --- | --- | --- | --- |"]
+            for r in peers:
+                wl_key = "gemm64_epi" if "gemm64_epi" in r["power"] else "gemm64"
+                p = r["power"][wl_key]
+                if not r.get("sram") or "sram" not in p:
+                    continue
+                rs = r["sram"]
+                n_mac = rs["macros_per_port_word"]
+                m_acc = (p["sram"]["reads"] + p["sram"]["writes"]) * n_mac
+                s_pj = p["sram"]["energy_j"] / p["useful_macs"] * 1e12
+                t_pj = p["pj_per_mac"] + s_pj
+                out.append(
+                    f"| Gemmlet `{r['config']}` ({wl_key}) | {n_mac} operand port slice ({area_str(rs['area_um2'] * n_mac)}) "
+                    f"| {num(m_acc)} | {s_pj:.3f} | {p['pj_per_mac']:.3f} | {t_pj:.3f} | {2 / t_pj:.3f} |"
+                )
+            gs = gp["sram"]
+            gt_pj = gp["pj_per_mac"] + gs["pj_per_mac"]
+            out.append(
+                f"| Gemmini `{gm['config']}` | {gs['macros']} spad + acc ({area_str(ms['area_um2'] * gs['macros'])}) "
+                f"| {num(gs['macro_accesses'])} | {gs['pj_per_mac']:.3f} | {gp['pj_per_mac']:.3f} "
+                f"| {gt_pj:.3f} | {2 / gt_pj:.3f} |"
+            )
+        out.append("")
+    return out
+
+
 def write_results():
     recs = [json.loads(f.read_text()) for f in sorted(RECORDS.glob("*/*.json"))]
+    gm_recs = [json.loads(f.read_text()) for f in sorted(GEMMINI_RECORDS.glob("*.json"))] if GEMMINI_RECORDS.exists() else []
     order = {"sky130hd": 0, "asap7": 1}
     recs.sort(key=lambda r: (order.get(r["platform"], 9), r["params"]["T"], r["config"]))
     lock_plats = {}
@@ -441,6 +553,8 @@ def write_results():
     for plat in dict.fromkeys(r["platform"] for r in recs):
         fill_pct = lock_plats.get(plat, {}).get("core_row_fill_pct")
         out += platform_section(plat, [r for r in recs if r["platform"] == plat], row_fill_pct=fill_pct)
+    if gm_recs:
+        out += gemmini_section(gm_recs, recs)
     RESULTS.write_text("\n".join(out).rstrip() + "\n")
     print(f"[results] wrote {RESULTS.relative_to(ROOT)} ({len(recs)} runs)")
 

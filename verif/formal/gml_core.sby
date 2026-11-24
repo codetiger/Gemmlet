@@ -26,9 +26,9 @@
 # only in deadlock_bmc (depth 16); the others read the RTL with GML_FORMAL_NO_DEADLOCK (the v1.0
 # rules): with them split had not converged after 20 min.
 # The MAC queue's registered heads (gml_fifo REG_HEADS) have a lemma tying them to the queue memory
-# (proved in gml_fifo.sby). PDR is sensitive to it both ways: split ~11 min without it, not
-# converged in 45 min with it; shared ~6.5 min with it, not converged in 60 min without. So
-# split, ack, ack_split and panel read the RTL with GML_FORMAL_NO_HEAD_LEMMA, the others keep it.
+# (proved in gml_fifo.sby). PDR is sensitive to it both ways: split (~19 min) and shared (~13 min)
+# converge with the lemma; ack (~12 min), ack_split (~4.6 min) and panel (~6.8 min) read the RTL
+# with GML_FORMAL_NO_HEAD_LEMMA.
 
 [tasks]
 split
@@ -58,8 +58,8 @@ ack_split: verilog_defines -DGML_FORMAL_NO_WALK -DGML_FORMAL_NO_EPI -DGML_FORMAL
 epi_nw:    verilog_defines -DGML_FORMAL_NO_WALK -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK
 epi:       verilog_defines -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK
 epi_bmc:   verilog_defines -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK
-split:     verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_NO_HEAD_LEMMA
-split_bmc: verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_NO_HEAD_LEMMA
+split:     verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK
+split_bmc: verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK
 shared:    verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK
 ack:       verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_NO_HEAD_LEMMA
 panel:     verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_NO_HEAD_LEMMA

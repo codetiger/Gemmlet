@@ -112,6 +112,12 @@ def verify_lock(check_git_base: str | None = None) -> list[str]:
     for extra in sorted(actual_records - locked_records):
         errors.append(f"Unlocked PPA record present on disk: {extra}")
 
+    gm_dir = ROOT / "bench" / "chipyard" / "gemmini" / "records"
+    actual_gm = {str(p.relative_to(ROOT)).replace("\\", "/") for p in gm_dir.glob("*.json")} if gm_dir.exists() else set()
+    locked_gm = {k for k in locked_files if k.startswith("bench/chipyard/gemmini/records/")}
+    for extra in sorted(actual_gm - locked_gm):
+        errors.append(f"Unlocked Gemmini PPA record present on disk: {extra}")
+
     # Check SHA-256 of every locked silicon file
     for rel_str, expected_sha in sorted(locked_files.items()):
         fpath = ROOT / rel_str

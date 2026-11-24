@@ -73,13 +73,15 @@ TOPS = {"t8_axi": "gml_top_axi"}
 # at a clock it really runs at (found with `ppa.py sweep`).
 PERIOD_OVERRIDE = {
     ("asap7", "t16_cpa"): 1350,
+    ("asap7", "t8_axi"):  1050,
 }
 UTIL_OVERRIDE = {}
-# Extra ORFS variables for one reference run, on top of the platform's `extra`. t8_axi, the most
-# congested build, loses 0.36-0.53 ns of setup slack in detailed route (sky130hd, after global
-# route), more than the platform's 0.5 ns repair margin covers, so its repair aims higher.
+# Extra ORFS variables for one reference run, on top of the platform's `extra`. t8_axi and t8_epi4,
+# the most congested T = 8 builds, lose 0.36-0.53 ns of setup slack in detailed route (sky130hd,
+# after global route), more than the platform's 0.5 ns repair margin covers, so their repair aims higher.
 EXTRA_OVERRIDE = {
-    ("sky130hd", "t8_axi"): {"SETUP_SLACK_MARGIN": 0.8},
+    ("sky130hd", "t8_axi"):  {"SETUP_SLACK_MARGIN": 0.8},
+    ("sky130hd", "t8_epi4"): {"SETUP_SLACK_MARGIN": 0.8},
 }
 
 # name: clock period (platform time unit), floorplan utilization (%), deterministic reference
