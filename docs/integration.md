@@ -216,8 +216,8 @@ These are starting points, not measured PPA records. The reference PPA is the `t
 | Profile | Target | Suggested parameters | Notes |
 | --- | --- | --- | --- |
 | MCU / tightly coupled SRAM | smallest area, low latency | `T=8`, `FIFO_DEPTH=4`, `MACQ_DEPTH=3`, `SHARED_PORT=1` if the SRAM has one port, `PANEL_BYTES=0`, `PERF=0` if counters are not needed | Reference PPA is close to this; shared port costs drain cycles. |
-| SoC / AXI, latency-tolerant | hide bus latency | `T=8`, `FIFO_DEPTH=8` or `16`, `MACQ_DEPTH=4`, `BURST_BEATS=4` (one 64-byte line), `WR_IDS=4` with `ID_W=3` where the fabric serializes one ID, `PANEL_BYTES=0`, `MAX_OUT=16` | No measured PPA yet. Measured on Chipyard: 70.7% on a 64³ GEMM with these settings on the system bus (section 4). |
-| Throughput / area | fewer bytes per MAC | `T=16` with a 256-bit port, `MAC_PIPE=2`, `ACC_FORM=ACC_CPA` | T=16 closes at 741 MHz on ASAP7 (747 MHz post-route), not 1 GHz; mobile/narrow shapes lose utilization. |
+| SoC / AXI, latency-tolerant | hide bus latency | `T=8`, `FIFO_DEPTH=8` or `16`, `MACQ_DEPTH=4`, `BURST_BEATS=4` (one 64-byte line), `WR_IDS=4` with `ID_W=3` where the fabric serializes one ID, `PANEL_BYTES=0`, `MAX_OUT=16` | Single-beat `t8_axi` (`EPI_LANES=2`, `FIFO_DEPTH=4`) is recorded in `flow/results.md` (0.875 mm² @ 102.8 MHz on sky130hd, 12,868 µm² @ 971.9 MHz on ASAP7). Measured on Chipyard: 70.7% on a 64³ GEMM with burst/multi-ID settings on the system bus (section 4). |
+| Throughput / area | fewer bytes per MAC | `T=16` with a 256-bit port, `MAC_PIPE=2`, `ACC_FORM=ACC_CPA` | T=16 closes at 741 MHz on ASAP7 (775 MHz post-route), not 1 GHz; mobile/narrow shapes lose utilization. |
 | Panel-buffer experiment | GEMV / A-reuse | add `PANEL_BYTES=1024` or `4096` | Experimental: flops today, no PPA; verify your SRAM macro plan first. |
 
 For every profile, regenerate the model results and record the PPA with `flow/ppa.py`; do not quote a
@@ -263,7 +263,7 @@ profile's energy or area from a different configuration.
   (`+define+GML_NO_PORT_DEFAULTS`, or `` `define `` ahead of the sources) and connect the ports
   (tie them to 0 for an SRAM); the RTL is otherwise unchanged. Lint with the define flags a port
   left unconnected (`PINMISSING`). `bench/chipyard/gemmlet/Gemmlet.scala` uses it.
-- T=16 closes at 741 MHz on ASAP7 (747 MHz post-route); T=32 has no PPA record.
+- T=16 closes at 741 MHz on ASAP7 (775 MHz post-route); T=32 has no PPA record.
 - CV-X-IF (`gml_xif_regs`, `core-v-xif` `8a46f9a` subset) has not been validated on a real
   CVA6/CV32E40X pipeline.
 - APB and RoCC adapters are not included.

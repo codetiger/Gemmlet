@@ -70,8 +70,8 @@ def main() -> int:
     errors: list[str] = []
 
     # 1. flip-flop counts
-    flops = {row["Flops"] for (p, h), rows in res.items() if h == "Area and timing" for row in rows}
     num = r"(\d{1,3}(?:,\d{3})+)"
+    flops = {row["Flops"] for rows in res.values() for row in rows if re.fullmatch(num, row.get("Flops", ""))}
     for rel in FLOP_FILES:
         text = (ROOT / rel).read_text()
         found = re.findall(num + r"\**\s+(?:flip-flops|FFs)\b", text)

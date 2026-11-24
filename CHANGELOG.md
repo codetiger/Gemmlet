@@ -9,6 +9,38 @@ All notable changes to the Gemmlet project. This format follows
 
 ## [Unreleased]
 
+## [v0.2.0] — 2026-11-24
+
+Single-commit (`792b073`) post-route PPA & real-operand power batch across all 15 Gemmlet reference
+and inference profiles, same-flow UC Berkeley Gemmini (`8×8 leanConfig`) physical-design comparison,
+and complete unbounded formal sign-off.
+
+### Added
+
+- **Expanded single-commit native ORFS & activity-power records (`flow/records/`, `flow/results.md`):**
+  - 15 post-route PPA records at one frozen RTL commit (`792b073`, zero DRC errors, positive setup
+    and hold slack on every run) across **sky130hd (100 MHz)** and **ASAP7 (1 GHz; 952 MHz on
+    `t8_axi`, 741 MHz on `t16_cpa`)**, adding the TFLite epilogue profiles (`t8_epi2`, `t8_epi4`)
+    and the AXI4-Lite + AXI4 bus-adapter top (`t8_axi`), plus real MLPerf Tiny quantized layer
+    workloads (`dscnn_conv_real`, `resnet8_conv32_real`) and 4-bit weight (`gemm64_w4`, W4A8) power
+    rows, managed by a resumable batch runner (`flow/batch.py`).
+- **Same-flow Gemmini 8×8 physical-design baseline (`bench/chipyard/gemmini/`):**
+  - Placed and routed `Gemmini8x8RocketConfig` (`leanConfig`, 64 int8 MACs/cycle) through the same
+    OpenROAD-flow-scripts commit (`d0e5b3c13`), sky130hd PDK, utilization, seeds, Verilator 5.054
+    SAIF capture, and OpenRAM `sky130_sram_1rw1r_128x256_8` macro model (`collect_gemmini.py` →
+    `bench/chipyard/gemmini/records/sky130hd.json`), publishing both engine-only and engine + SRAM
+    comparison tables in `flow/results.md` and `docs/benchmarks.md`.
+- **1:1 3D silicon layout & routing re-extraction (`ui/data/`, `flow/LAYOUT_LOCK.json`):**
+  - Re-extracted exact 1:1 DBU cell placement (`chip_asap7.js`, `chip_sky130hd.js`, 100.00% row
+    fill) and lossless routed metal/via bundles (`detail_asap7.js`, `detail_sky130hd.js`), locked
+    as `v0.2.0`.
+
+### Changed
+
+- **Core formal proof configuration (`verif/formal/gml_core.sby`):** enabled the `u_macq` FIFO head
+  lemma (proved in `gml_fifo.sby`) on `split` and `split_bmc`, converging the unbounded `split`
+  proof in ~19 minutes (`17/17` `make formal` and `make formal-nightly` suites passing).
+
 ## [v0.1.0] — 2026-11-24
 
 Initial open-source release of **Gemmlet**, a compact, Chisel-free int8/W4A8 outer-product matrix
@@ -72,5 +104,6 @@ coprocessor in parameterized SystemVerilog for RISC-V SoCs.
     integration documentation (`docs/`), and a browser-based RTL schematic, cycle dataflow, and
     1:1 WebGL 2.0 3D routed silicon explorer (`ui/`).
 
-[Unreleased]: https://github.com/codetiger/Gemmlet/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/codetiger/Gemmlet/compare/v0.2.0...HEAD
+[v0.2.0]: https://github.com/codetiger/Gemmlet/compare/v0.1.0...v0.2.0
 [v0.1.0]: https://github.com/codetiger/Gemmlet/releases/tag/v0.1.0

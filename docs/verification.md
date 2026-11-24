@@ -68,12 +68,12 @@ user wrapper or larger `BURST_BEATS` values (which are covered by simulation).
 
 ## 4. Physical design
 
-`flow/results.md` is generated from committed records in `flow/records/`. Each record names the RTL
+`flow/results.md` is generated from committed records in `flow/records/` (and `bench/chipyard/gemmini/records/`). Each record names the RTL
 baseline, ORFS commit, platform, utilization, clock, and that it was collected from a post-route run
 with activity-based power. `flow/check_lock.py` verifies the records and the locked 3D layouts. All
-nine records come from the same baseline RTL and a clean checkout, and the
-bundle is locked as `v0.1.0`; the gating and accumulator deltas are therefore same-RTL comparisons.
-Fmax counts every setup check, clock-gating checks included. T = 16 is recorded at 741 MHz (747 MHz
+15 Gemmlet records come from the same baseline RTL (`792b073`) and a clean checkout, and the
+bundle (including the sky130hd Gemmini 8×8 baseline) is locked as `v0.2.0`; the gating, epilogue, bus-adapter and accumulator deltas are therefore same-RTL comparisons.
+Fmax counts every setup check, clock-gating checks included. On ASAP7, `t8_axi` is recorded at 952 MHz (972 MHz post-route) and T = 16 at 741 MHz (775 MHz
 post-route); T = 32 has no PPA record.
 
 ## 5. What is not covered yet
@@ -94,7 +94,7 @@ post-route); T = 32 has no PPA record.
 - **Post-silicon ASIC.** There is no fabricated ASIC test chip (Tang Nano 20K FPGA board validation
   of `T = 4` over block RAM and SDRAM is in `fpga/README.md`, and the ECP5 out-of-context Yosys
   build is a synthesis-only resource sanity check).
-- **Same-flow comparison** against Gemmini/RVV is not complete.
+- **Same-flow RVV comparison** is not complete (the same-flow 8×8 Gemmini baseline on sky130hd is in `bench/chipyard/gemmini/` and `flow/results.md`).
 
 ## 6. How to reproduce
 

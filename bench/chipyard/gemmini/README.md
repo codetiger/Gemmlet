@@ -30,7 +30,27 @@ Gemmini keeps its operands and partial sums in 24 KB of SRAM inside the accelera
 - **Engine only:** cell area, Fmax and pJ/MAC of the logic, with Gemmini's memories as black-box macros. The table states where each design keeps its accumulators, because Gemmini's partial sums are in SRAM and Gemmlet's are in flops.
 - **Engine + SRAM:** each design's SRAM accesses charged with the same sky130 OpenRAM macro model that `flow/results.md` uses for Gemmlet's operand port (`sky130_sram_1rw1r_128x256_8`, tiled to the needed capacity and width).
 
-The physical-design harness is `engine.py` + `ppa_gemmini.py`, with `power_gemmini.py` and `blocks_gemmini.py` for power and the per-block split. The comparison tables follow once Gemmini has a run at a clock it closes (it misses sky130hd's 10 ns by 16.5 ns, in the accumulator scale unit) and `gml_top_axi` (`flow/ppa.py` configuration `t8_axi`) has its run for the bus-to-bus boundary.
+The physical-design harness is `engine.py` + `ppa_gemmini.py`, with `power_gemmini.py`, `blocks_gemmini.py` and `collect_gemmini.py` (`records/sky130hd.json`, rendered into `flow/results.md`). Gemmini's accumulator scale unit limits sky130hd timing, so `gemmini8x8_p30` runs at 30 ns (33.3 MHz target, **33.6 MHz** post-route Fmax, +217 ps setup slack, 0 DRC), compared against Gemmlet at 10 ns (100 MHz, RTL `792b073`):
+
+**Engine only (`sky130hd`, 64×64×64 GEMM, ORFS `d0e5b3c13`):**
+
+| Design | Boundary & storage inside engine | Clock / Fmax | Cell area (kGE) | Flops | 64³ cycles (util) | Engine power | Engine pJ/MAC | DRC |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Gemmlet `t8_cpa` | `gml_top` (native ports, int32 C; 8×8 int32 acc in flops) | 100 / 102.2 MHz | 0.689 mm² (183.5) | 8,646 | 4,236 (96.7%) | 101.39 mW | 16.384 | 0 |
+| Gemmlet `t8_epi2` | `gml_top` (native ports, int8 epilogue; acc in flops) | 100 / 100.5 MHz | 0.868 mm² (231.2) | 10,021 | 4,576 (89.5%) | 114.84 mW | 20.047 | 0 |
+| Gemmlet `t8_axi` | `gml_top_axi` (AXI4-Lite + AXI4, int8 epilogue; acc in flops) | 100 / 102.8 MHz | 0.875 mm² (233.0) | 10,384 | 4,758 (86.1%) | 113.98 mW | 20.688 | 0 |
+| Gemmini `gemmini8x8_p30` | `Gemmini` (RoCC + TileLink DMA, int8 scale; 24 KB SRAM external) | 33.3 / 33.6 MHz | 3.946 mm² (1,051.4) | 43,971 | 5,472 (74.9%) | 153.56 mW | 100.611 | 0 |
+
+**Engine + OpenRAM SRAM (`sky130_sram_1rw1r_128x256_8`, 179.1 pJ/access):**
+
+| Design | SRAM macros (macro area) | Macro accesses (64³) | SRAM pJ/MAC | Engine pJ/MAC | Engine + SRAM pJ/MAC | TOPS/W |
+| --- | --- | --- | --- | --- | --- | --- |
+| Gemmlet `t8_cpa` (`gemm64`) | 1 operand port slice (0.722 mm²) | 5,120 | 3.504 | 16.384 | 19.889 | 0.101 |
+| Gemmlet `t8_epi2` (`gemm64_epi`) | 1 operand port slice (0.722 mm²) | 4,928 | 3.374 | 20.047 | 23.421 | 0.085 |
+| Gemmlet `t8_axi` (`gemm64_epi`) | 1 operand port slice (0.722 mm²) | 4,928 | 3.374 | 20.688 | 24.062 | 0.083 |
+| Gemmini `gemmini8x8_p30` | 8 spad + acc (5.777 mm²) | 22,528 | 15.600 | 100.611 | 116.212 | 0.017 |
+
+**Per-block breakdown of `gemmini8x8_p30` (`blocks_gemmini.py`):** `frontend` (RoCC reservation station + CISC loop FSMs + im2col) 1.783 mm² (45.2% area, 14,225 flops, 14.8% power), `accumulator` (scale/norm/adders) 0.663 mm² (16.8% area, 6,493 flops, 14.9% power), `dma` + `tlb` 0.518 mm² (13.1% area, 11,255 flops, 12.5% power), `mesh` (the 8×8 systolic array itself) 0.370 mm² (9.4% area, 5,796 flops, 10.9% power), `scratchpad` control 0.167 mm² (4.2% area, 3,563 flops, 3.8% power), `clock_tree` 0.144 mm² (3.7% area, 37.4% power), `execute_ctl` + `counters` + `top_regs` + `io` + `physical` 0.301 mm².
 
 ## Run on the SoC (Nov 21, 2026)
 

@@ -1,0 +1,156 @@
+{
+  "flow": "native",
+  "orfs_commit": "d0e5b3c13",
+  "openroad": "f131605",
+  "yosys": "0.68+ a5af9d690",
+  "host": "macOS 27.2.1 arm64",
+  "design": "Gemmini8x8RocketConfig (leanConfig, 8x8 int8 mesh)",
+  "config": "gemmini8x8_p30",
+  "platform": "sky130hd",
+  "config_mk_sha256": "2da77b618cfdf17d94dbc778c08c13cc936207c134df25c83704298e76fff364",
+  "jobs": 6,
+  "clock_period_ps": 30000.0,
+  "core_utilization_pct": 55,
+  "cell_area_um2": 3946460.0,
+  "area_split_um2": {
+    "sequential": 1241600.0,
+    "logic": 2305158.5,
+    "clock tree": 156173.8,
+    "timing buffers": 110570,
+    "other": 132965.2
+  },
+  "core_area_um2": 6517140.0,
+  "placement_density": 0.605551,
+  "cells": 415501,
+  "flops": 43971,
+  "nand2_cell": "sky130_fd_sc_hd__nand2_1",
+  "nand2_um2": 3.7536,
+  "setup_ws_ps": 216.666,
+  "setup_tns_ps": 0.0,
+  "hold_ws_ps": 149.279,
+  "fmax_hz": 33575824.7,
+  "fmax_reg2reg_hz": 41217100.0,
+  "drc_errors": 0,
+  "power": {
+    "gemm64": {
+      "design": "Gemmini8x8 (leanConfig) engine",
+      "platform": "sky130hd",
+      "run": "gemmini8x8_p30",
+      "period_ps": 30000.0,
+      "saif": "build/gemmini/Gemmini8x8RocketConfig/gemmini_gemm_core.saif",
+      "core_period_ps": 2000.0,
+      "window_cycles": 5725,
+      "gemm_cycles": 5472,
+      "useful_macs": 262144,
+      "utilization_gemm": 0.7485380116959064,
+      "registers": 43971,
+      "registers_annotated": 43910,
+      "registers_unnamed": 52,
+      "registers_missing": 9,
+      "sta_registers_not_in_saif": 61,
+      "power_w": {
+        "internal": 0.1094296,
+        "switching": 0.04413316,
+        "leakage": 1.633146e-06,
+        "total": 0.1535643
+      },
+      "energy_j": 2.6374668525e-05,
+      "pj_per_mac": 100.61137590408325,
+      "sram": {
+        "cell": "sky130_sram_1rw1r_128x256_8",
+        "macros": 8,
+        "port_accesses": {
+          "acc_mems_0.R0_en": 2048,
+          "acc_mems_0.W0_en": 2048,
+          "acc_mems_1.R0_en": 2048,
+          "acc_mems_1.W0_en": 2048,
+          "spad_mems_0.RW0_en": 2304,
+          "spad_mems_1.RW0_en": 768,
+          "spad_mems_2.RW0_en": 2304,
+          "spad_mems_3.RW0_en": 768
+        },
+        "macro_accesses": 22528,
+        "energy_j": 4.089516032959999e-06,
+        "pj_per_mac": 15.600265628662108
+      },
+      "engine_plus_sram_pj_per_mac": 116.21164153274535
+    }
+  },
+  "sram": {
+    "cell": "sky130_sram_1rw1r_128x256_8",
+    "source": "OpenRAM liberty (sky130_sram_1rw1r_128x256_8_TT_1p8V_25C.lib)",
+    "word_bits": 128,
+    "kbytes": 4.0,
+    "area_um2": 722109.3570000001,
+    "access_pj": 179.09732,
+    "leakage_w": 3.9892e-05
+  },
+  "blocks": {
+    "mesh": {
+      "area_um2": 369941.05279981537,
+      "cells": 27222,
+      "regs": 5796,
+      "power_w": 0.01676970484420258
+    },
+    "execute_ctl": {
+      "area_um2": 67413.40479999661,
+      "cells": 4545,
+      "regs": 1434,
+      "power_w": 0.0024573539786552933
+    },
+    "accumulator": {
+      "area_um2": 662520.4096000177,
+      "cells": 69185,
+      "regs": 6493,
+      "power_w": 0.02286440011242977
+    },
+    "scratchpad": {
+      "area_um2": 167005.17119999035,
+      "cells": 9688,
+      "regs": 3563,
+      "power_w": 0.00581179931132381
+    },
+    "dma": {
+      "area_um2": 518409.6959997525,
+      "cells": 35085,
+      "regs": 11255,
+      "power_w": 0.019219511092182985
+    },
+    "frontend": {
+      "area_um2": 1783072.6080018843,
+      "cells": 153162,
+      "regs": 14225,
+      "power_w": 0.0227304582369074
+    },
+    "counters": {
+      "area_um2": 66740.25919999588,
+      "cells": 8044,
+      "regs": 1151,
+      "power_w": 0.001930846737438383
+    },
+    "top_regs": {
+      "area_um2": 3110.4832000000015,
+      "cells": 366,
+      "regs": 54,
+      "power_w": 0.00011732440444228205
+    },
+    "clock_tree": {
+      "area_um2": 144423.5135999963,
+      "cells": 8267,
+      "regs": 0,
+      "power_w": 0.057500008117968744
+    },
+    "io": {
+      "area_um2": 30863.350399999923,
+      "cells": 3327,
+      "regs": 0,
+      "power_w": 0.004183799627268141
+    },
+    "physical": {
+      "area_um2": 132965.2,
+      "cells": 0,
+      "regs": 0,
+      "power_w": -7.186236687491579e-08
+    }
+  }
+}

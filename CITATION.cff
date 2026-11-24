@@ -9,7 +9,7 @@ abstract: >-
   with variable-arity quadrant folding into a double-banked accumulator tile, runs autonomously
   from a 10-byte hardware-looped program with optional TFLite-exact per-channel int8 requantization,
   and is verified cycle-for-cycle against a bit-exact Python model and SymbiYosys formal proofs.
-version: "0.1.0"
+version: "0.2.0"
 date-released: "2026-11-24"
 license:
   - "Apache-2.0"
