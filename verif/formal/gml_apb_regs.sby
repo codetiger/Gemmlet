@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 Harishankar Narayanan
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+#
+# Unbounded proof (k-induction) of the APB3/APB4 register adapter (gml_apb_regs), with and without
+# CHECK_PROT, for any APB master and any OBI register port: PREADY only in ACCESS, PSLVERR only on
+# CHECK_PROT violations (which never reach reg_req_o), OBI request stability until reg_gnt_i, and
+# zero-wait-state completion when reg_gnt_i = 1 and reg_rvalid_i arrives the next cycle.
+# Run: sby -f gml_apb_regs.sby
+
+[tasks]
+prove
+prot
+cover
+
+[options]
+prove: mode prove
+prove: depth 8
+prot: mode prove
+prot: depth 8
+cover: mode cover
+cover: depth 12
+
+[engines]
+smtbmc yices
+
+[script]
+read_verilog -sv -formal gml_apb_regs.sv
+prot: chparam -set CHECK_PROT 1 gml_apb_regs
+prep -top gml_apb_regs
+
+[files]
+../../rtl/adapters/gml_apb_regs.sv

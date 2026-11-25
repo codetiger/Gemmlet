@@ -57,6 +57,7 @@ extern "C" {
 #define GML_REG_IRQ_EN      0x010u
 #define GML_REG_IRQ_STATUS  0x014u
 #define GML_REG_HW_CONFIG2  0x018u
+#define GML_REG_ADDR_HI     0x01Cu
 #define GML_REG_PERF_CYCLES 0x020u
 #define GML_REG_PERF_INSTRET 0x024u
 #define GML_REG_PERF_BEATS  0x028u
@@ -130,6 +131,7 @@ typedef struct {
     uint32_t panel_bytes;   // panel buffer size (spec 10.9), 0 = none
     uint32_t round1;        // MODE[10] epilogue single rounding (GML_ROUND_SINGLE)
     uint32_t b_int4;        // MODE[11] 4-bit B (W4A8, GML_MODE_B_INT4)
+    uint32_t addr_hi;       // HW_CONFIG[21]: 1 if GML_REG_ADDR_HI extends addresses above 4 GiB
 } gml_info;
 
 typedef struct {
@@ -169,8 +171,22 @@ typedef struct {
 typedef void (*gml_cache_op_fn)(const void *ptr, size_t len);
 void gml_set_cache_ops(gml_cache_op_fn clean, gml_cache_op_fn invalidate);
 
+// Optional wait callback for interrupt-driven execution (e.g. RISC-V `wfi` or RTOS semaphore):
+// when set, gml_run clears stale IRQ_STATUS, enables IRQ_EN (DONE | ERROR | BUS_ERR) before START,
+// and calls wait_fn(user) before checking STATUS instead of spin-polling over the bus. Return 0
+// when woken to inspect STATUS, or non-zero to abort with GML_ERR_TIMEOUT.
+typedef int (*gml_wait_fn)(void *user);
+void gml_set_wait_fn(gml_wait_fn wait_fn, void *user);
+
 // ---- device access (base = the register port's address in the host's address space) ----
 int gml_probe(volatile uint32_t *base, gml_info *info);
+// Programs ADDR_HI (upper 32 physical address bits when gml_info.addr_hi == 1). Returns GML_OK,
+// GML_ERR_BUSY if busy/pending, or GML_ERR_UNSUPPORTED if addr_hi != 0 on a 32-bit-only build.
+int gml_set_addr_hi(volatile uint32_t *base, const gml_info *info, uint32_t addr_hi);
+// Splits a 64-bit physical workspace address `ws_phys` (spanning `ws_bytes`) into ADDR_HI and the
+// 32-bit `ws_addr_lo` passed to gml_*_prepare/run; rejects a workspace crossing a 4 GiB boundary.
+int gml_set_ws_addr(volatile uint32_t *base, const gml_info *info, uint64_t ws_phys,
+                    size_t ws_bytes, uint32_t *ws_addr_lo);
 // Loads `prog` (len bytes), starts it and polls STATUS until DONE. max_polls = 0 polls forever.
 // Returns GML_OK or a gml_err code: the core's error code first, else GML_ERR_BUS for a bus error.
 int gml_run(volatile uint32_t *base, const gml_info *info, const uint8_t *prog, size_t len,

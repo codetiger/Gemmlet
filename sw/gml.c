@@ -25,14 +25,28 @@ static inline void gml_wr(uint32_t off, uint32_t v) {
 
 static gml_cache_op_fn g_cache_clean = NULL;
 static gml_cache_op_fn g_cache_invalidate = NULL;
+static gml_wait_fn g_wait_fn = NULL;
+static void *g_wait_user = NULL;
 
 void gml_set_cache_ops(gml_cache_op_fn clean, gml_cache_op_fn invalidate) {
     g_cache_clean = clean;
     g_cache_invalidate = invalidate;
 }
 
+void gml_set_wait_fn(gml_wait_fn wait_fn, void *user) {
+    g_wait_fn = wait_fn;
+    g_wait_user = user;
+}
+
 static int valid_tile(uint32_t t) {
     return t >= 4u && t <= 128u && (t & (t - 1u)) == 0u;
+}
+
+static unsigned tile_shift(uint32_t tile) {
+    unsigned s = 0u;
+    while ((1u << s) < tile)
+        s++;
+    return s;
 }
 
 static int valid_info(const gml_info *info) {
@@ -61,6 +75,7 @@ int gml_probe(volatile uint32_t *base, gml_info *info) {
     info->fifo_depth = (hw >> 8) & 0xFFu;
     info->macq_depth = (hw >> 16) & 0xFu;
     info->shared_port = (hw >> 20) & 0x1u;
+    info->addr_hi = (hw >> 21) & 0x1u;
     info->prog_bytes = 4u * ((hw >> 24) & 0xFFu);
     uint32_t hw2 = RD(base, GML_REG_HW_CONFIG2);
     info->walk_cols = hw2 & 0x1u;
@@ -77,6 +92,30 @@ int gml_probe(volatile uint32_t *base, gml_info *info) {
     return valid_info(info) ? GML_OK : GML_ERR_ARG;
 }
 
+int gml_set_addr_hi(volatile uint32_t *base, const gml_info *info, uint32_t addr_hi) {
+    if (!valid_info(info))
+        return GML_ERR_ARG;
+    if (!info->addr_hi)
+        return addr_hi == 0u ? GML_OK : GML_ERR_UNSUPPORTED;
+    if (RD(base, GML_REG_STATUS) & (GML_STATUS_BUSY | GML_STATUS_PENDING))
+        return GML_ERR_BUSY;
+    WR(base, GML_REG_ADDR_HI, addr_hi);
+    return GML_OK;
+}
+
+int gml_set_ws_addr(volatile uint32_t *base, const gml_info *info, uint64_t ws_phys,
+                    size_t ws_bytes, uint32_t *ws_addr_lo) {
+    if (!valid_info(info) || !ws_addr_lo || (uint64_t)ws_bytes > 0x100000000ull)
+        return GML_ERR_ARG;
+    uint32_t lo = (uint32_t)ws_phys;
+    if ((uint64_t)lo + (uint64_t)ws_bytes > 0x100000000ull)
+        return GML_ERR_ARG;
+    int rc = gml_set_addr_hi(base, info, (uint32_t)(ws_phys >> 32));
+    if (rc == GML_OK)
+        *ws_addr_lo = lo;
+    return rc;
+}
+
 int gml_run(volatile uint32_t *base, const gml_info *info, const uint8_t *prog, size_t len,
            uint32_t max_polls) {
     if (!valid_info(info) || (!prog && len > 0u))
@@ -85,6 +124,12 @@ int gml_run(volatile uint32_t *base, const gml_info *info, const uint8_t *prog, 
         return GML_ERR_PROG_SIZE;
     if (RD(base, GML_REG_STATUS) & (GML_STATUS_BUSY | GML_STATUS_PENDING))
         return GML_ERR_BUSY;
+    gml_wait_fn wait_fn = g_wait_fn;
+    void *wait_user = g_wait_user;
+    if (wait_fn) {
+        WR(base, GML_REG_IRQ_STATUS, 0x7u);
+        WR(base, GML_REG_IRQ_EN, 0x7u);
+    }
     for (size_t i = 0; i < info->prog_bytes; i += 4) { // whole buffer, little-endian, NOP-padded
         uint32_t w = 0;
         for (size_t j = 0; j < 4 && i + j < len; j++)
@@ -93,9 +138,18 @@ int gml_run(volatile uint32_t *base, const gml_info *info, const uint8_t *prog, 
     }
     GML_WMB();
     WR(base, GML_REG_CTRL, GML_CTRL_START);
+    int saw_done = 0;
     for (uint32_t n = 0; max_polls == 0 || n < max_polls; n++) {
+        if (wait_fn && !saw_done && wait_fn(wait_user) != 0)
+            break;
         uint32_t st = RD(base, GML_REG_STATUS);
+        if (st & GML_STATUS_DONE)
+            saw_done = 1;
         if ((st & GML_STATUS_DONE) && !(st & (GML_STATUS_BUSY | GML_STATUS_PENDING))) {
+            if (wait_fn) {
+                WR(base, GML_REG_IRQ_EN, 0u);
+                WR(base, GML_REG_IRQ_STATUS, 0x7u);
+            }
             GML_RMB();
             if (st & GML_STATUS_ERROR)
                 return (int)((st >> 8) & 0xFu);
@@ -107,6 +161,10 @@ int gml_run(volatile uint32_t *base, const gml_info *info, const uint8_t *prog, 
     for (uint32_t n = 0; n < abort_polls; n++) {
         if (!(RD(base, GML_REG_STATUS) & (GML_STATUS_BUSY | GML_STATUS_PENDING)))
             break;
+    }
+    if (wait_fn) {
+        WR(base, GML_REG_IRQ_EN, 0u);
+        WR(base, GML_REG_IRQ_STATUS, 0x7u);
     }
     return GML_ERR_TIMEOUT;
 }
@@ -130,16 +188,16 @@ uint32_t gml_kp(uint32_t k) {
 uint32_t gml_c_ld(uint32_t n, uint32_t port_bytes) {
     if (port_bytes == 0u || (port_bytes & (port_bytes - 1u)) != 0u)
         return 0u;
-    uint64_t b = (4ull * (uint64_t)n + (uint64_t)port_bytes - 1ull)
-                 / (uint64_t)port_bytes * (uint64_t)port_bytes;
+    uint64_t mask = (uint64_t)port_bytes - 1ull;
+    uint64_t b = (4ull * (uint64_t)n + mask) & ~mask;
     return b <= 0xFFFFFFFFull ? (uint32_t)b : 0u;
 }
 
 uint32_t gml_c_ld_int8(uint32_t n, uint32_t port_bytes) {
     if (port_bytes == 0u || (port_bytes & (port_bytes - 1u)) != 0u)
         return 0u;
-    uint64_t b = ((uint64_t)n + (uint64_t)port_bytes - 1ull)
-                 / (uint64_t)port_bytes * (uint64_t)port_bytes;
+    uint64_t mask = (uint64_t)port_bytes - 1ull;
+    uint64_t b = ((uint64_t)n + mask) & ~mask;
     return b <= 0xFFFFFFFFull ? (uint32_t)b : 0u;
 }
 
@@ -151,10 +209,12 @@ static uint64_t packed_bytes_u64(uint32_t len, uint32_t k, uint32_t tile) {
         return UINT64_MAX;
     if (len == 0u || k == 0u)
         return 0ull;
-    uint64_t full = (uint64_t)(len - 1u) / tile;
-    uint32_t rem = len - (uint32_t)(full * tile);
-    uint64_t total_w = full * tile + panel_width(rem, tile);
-    return total_w * (uint64_t)gml_kp(k);
+    uint32_t base = (len - 1u) & ~(tile - 1u);
+    uint32_t w_last = panel_width(len - base, tile);
+    uint32_t kpad = gml_kp(k);
+    if (base > 0xFFFFFFFFu - w_last)
+        return (uint64_t)kpad << 32;
+    return (uint64_t)(base + w_last) * (uint64_t)kpad;
 }
 
 static size_t packed_bytes(uint32_t len, uint32_t k, uint32_t tile) {
@@ -168,10 +228,37 @@ size_t gml_packed_a_bytes(uint32_t m, uint32_t k, uint32_t tile) { return packed
 size_t gml_packed_b_bytes(uint32_t k, uint32_t n, uint32_t tile) { return packed_bytes(n, k, tile); }
 
 // Panel of rows [p, p + w) of A, k-major: dst[kk * w + i] = A[p + i][kk], zero outside A.
-// The loops walk pointers (one multiply per row, not per byte): on a small in-order core such as
-// Rocket, a 64-bit multiply per byte costs more than the copy itself.
-// Little-endian 64-bit load and store of 8 bytes (any alignment; compilers turn these into one
-// load / store on little-endian targets).
+// The loops walk pointers and step counters (no 64-bit divisions or libgcc helpers on RV32).
+// Little-endian 32-bit and 64-bit loads/stores (any alignment; compilers fold these into single
+// unaligned or byte-funnel loads/stores).
+static uint32_t ld32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void st32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+// In-register transpose of a 4 x 4 byte block: r[i] byte j becomes r[j] byte i (two stages of
+// block swaps: 2 x 2, then 1 x 1; fits in four 32-bit RV32 GPRs with zero stack spills).
+static void transpose4(uint32_t r[4]) {
+    for (int i = 0; i < 2; i++) {
+        uint32_t t = ((r[i] >> 16) ^ r[i + 2]) & 0x0000FFFFu;
+        r[i] ^= t << 16;
+        r[i + 2] ^= t;
+    }
+    for (int i = 0; i < 4; i += 2) {
+        uint32_t t = ((r[i] >> 8) ^ r[i + 1]) & 0x00FF00FFu;
+        r[i] ^= t << 8;
+        r[i + 1] ^= t;
+    }
+}
+
+#if !defined(GML_FORCE_32BIT_SWAR) && (UINTPTR_MAX > 0xFFFFFFFFu)
+#define GML_HAS_SWAR64 1
 static uint64_t ld64(const uint8_t *p) {
     uint64_t v = 0;
     for (int b = 7; b >= 0; b--)
@@ -203,26 +290,45 @@ static void transpose8(uint64_t r[8]) {
         r[i + 1] ^= t;
     }
 }
+#else
+#define GML_HAS_SWAR64 0
+#endif
 
 void gml_pack_a(uint8_t *dst, const uint8_t *a, uint32_t m, uint32_t k, size_t lda, uint32_t tile) {
     if (!dst || (!a && m > 0u && k > 0u) || !valid_tile(tile) || k > 0xFFFFFFF8u)
         return;
     uint32_t kpad = gml_kp(k);
     for (uint64_t p = 0; p < (uint64_t)m; p += tile) {
-        uint32_t w = panel_width((uint32_t)((uint64_t)m - p), tile);
-        uint32_t rows = (uint64_t)m - p < w ? (uint32_t)((uint64_t)m - p) : w;
-        // Fast path: a full panel whose width is a multiple of 8 moves in 8 x 8 byte blocks
-        // (8 row loads, a register transpose, 8 stores) instead of one strided byte store per
-        // element; the k tail and the padding take the byte loop below.
-        uint32_t kfast = (rows == w && w % 8u == 0u) ? k & ~7u : 0u;
-        for (uint32_t i0 = 0; i0 < (kfast ? w : 0u); i0 += 8u) {
-            for (uint32_t k0 = 0; k0 < kfast; k0 += 8u) {
-                uint64_t r[8];
-                for (int i = 0; i < 8; i++)
-                    r[i] = ld64(a + (size_t)(p + i0 + (uint32_t)i) * lda + k0);
-                transpose8(r);
-                for (int j = 0; j < 8; j++)
-                    st64(dst + (size_t)(k0 + (uint32_t)j) * w + i0, r[j]);
+        uint32_t left = (uint32_t)((uint64_t)m - p);
+        uint32_t w = panel_width(left, tile);
+        uint32_t rows = left < w ? left : w;
+        uint32_t kfast = 0u;
+#if GML_HAS_SWAR64
+        if (rows == w && (w & 7u) == 0u) {
+            kfast = k & ~7u;
+            for (uint32_t i0 = 0; i0 < (kfast ? w : 0u); i0 += 8u) {
+                for (uint32_t k0 = 0; k0 < kfast; k0 += 8u) {
+                    uint64_t r[8];
+                    for (int i = 0; i < 8; i++)
+                        r[i] = ld64(a + (size_t)(p + i0 + (uint32_t)i) * lda + k0);
+                    transpose8(r);
+                    for (int j = 0; j < 8; j++)
+                        st64(dst + (size_t)(k0 + (uint32_t)j) * w + i0, r[j]);
+                }
+            }
+        } else
+#endif
+        if (rows == w && (w & 3u) == 0u) {
+            kfast = k & ~3u;
+            for (uint32_t i0 = 0; i0 < (kfast ? w : 0u); i0 += 4u) {
+                for (uint32_t k0 = 0; k0 < kfast; k0 += 4u) {
+                    uint32_t r[4];
+                    for (int i = 0; i < 4; i++)
+                        r[i] = ld32(a + (size_t)(p + i0 + (uint32_t)i) * lda + k0);
+                    transpose4(r);
+                    for (int j = 0; j < 4; j++)
+                        st32(dst + (size_t)(k0 + (uint32_t)j) * w + i0, r[j]);
+                }
             }
         }
         for (uint32_t i = 0; i < w; i++) {
@@ -240,57 +346,142 @@ void gml_pack_a(uint8_t *dst, const uint8_t *a, uint32_t m, uint32_t k, size_t l
     }
 }
 
-// One element of a convolution's A (gml_conv): input byte or the pad value.
-static uint8_t conv_at(const uint8_t *x, const gml_conv *g, uint64_t row, uint32_t kk) {
-    uint64_t oy = row / g->out_w, ox = row % g->out_w;
-    uint32_t ci = kk % g->c, t = kk / g->c, kx = t % g->kw, ky = t / g->kw;
-    int64_t iy = (int64_t)(oy * g->stride_h + ky) - (int64_t)g->pad_top;
-    int64_t ix = (int64_t)(ox * g->stride_w + kx) - (int64_t)g->pad_left;
-    if (iy < 0 || ix < 0 || iy >= (int64_t)g->h || ix >= (int64_t)g->w)
-        return (uint8_t)g->pad_value;
-    return x[((size_t)iy * g->w + (size_t)ix) * g->c + ci];
-}
-
 void gml_pack_a_conv(uint8_t *dst, const int8_t *xs, const gml_conv *g, uint32_t tile) {
     if (!dst || !g || !valid_tile(tile) || !g->c || !g->kh || !g->kw || !g->out_w)
         return;
     const uint8_t *x = (const uint8_t *)xs;
-    uint64_t m = (uint64_t)g->out_h * g->out_w, k64 = (uint64_t)g->kh * g->kw * g->c;
-    if (!x || k64 > 0xFFFFFFF8u)
+    uint64_t m = (uint64_t)g->out_h * (uint64_t)g->out_w;
+    uint64_t khw = (uint64_t)g->kh * (uint64_t)g->kw;
+    if (!x || khw > 0xFFFFFFFFull)
+        return;
+    uint64_t k64 = (uint64_t)(uint32_t)khw * (uint64_t)g->c;
+    if (k64 > 0xFFFFFFF8u)
         return;
     uint32_t k = (uint32_t)k64, kpad = gml_kp(k);
+    uint32_t pad4 = 0x01010101u * (uint32_t)(uint8_t)g->pad_value;
+#if GML_HAS_SWAR64
     uint64_t pad8 = 0x0101010101010101ull * (uint8_t)g->pad_value;
+#endif
+    uint32_t oy_p = 0u, ox_p = 0u;
     for (uint64_t p = 0; p < m; p += tile) {
-        uint32_t w = panel_width((uint32_t)(m - p), tile);
-        uint32_t rows = m - p < w ? (uint32_t)(m - p) : w;
-        if (rows == w && w % 8u == 0u && g->c % 8u == 0u) {
-            // Fast path: 8 pixels x 8 channels of one tap are 8 contiguous input bytes per pixel
-            // (one load, or the pad value), transposed into 8 panel words (k = kpad here).
+        uint32_t left = m - p > (uint64_t)tile ? tile : (uint32_t)(m - p);
+        uint32_t w = panel_width(left, tile);
+        uint32_t rows = left < w ? left : w;
+#if GML_HAS_SWAR64
+        if (rows == w && (w & 7u) == 0u && (g->c & 7u) == 0u) {
+            uint32_t oy0 = oy_p, ox0 = ox_p;
             for (uint32_t i0 = 0; i0 < w; i0 += 8u) {
+                uint32_t ky = 0u, kx = 0u, ci = 0u;
                 for (uint32_t k0 = 0; k0 < k; k0 += 8u) {
-                    uint32_t ci = k0 % g->c, t = k0 / g->c, kx = t % g->kw, ky = t / g->kw;
                     uint64_t r[8];
+                    uint32_t oy = oy0, ox = ox0;
                     for (int i = 0; i < 8; i++) {
-                        uint64_t row = p + i0 + (uint32_t)i, oy = row / g->out_w, ox = row % g->out_w;
-                        int64_t iy = (int64_t)(oy * g->stride_h + ky) - (int64_t)g->pad_top;
-                        int64_t ix = (int64_t)(ox * g->stride_w + kx) - (int64_t)g->pad_left;
+                        int64_t iy = (int64_t)((uint64_t)oy * (uint64_t)g->stride_h + ky) - (int64_t)g->pad_top;
+                        int64_t ix = (int64_t)((uint64_t)ox * (uint64_t)g->stride_w + kx) - (int64_t)g->pad_left;
                         r[i] = (iy < 0 || ix < 0 || iy >= (int64_t)g->h || ix >= (int64_t)g->w) ? pad8
                              : ld64(x + ((size_t)iy * g->w + (size_t)ix) * g->c + ci);
+                        if (++ox == g->out_w) {
+                            ox = 0u;
+                            oy++;
+                        }
                     }
                     transpose8(r);
                     for (int j = 0; j < 8; j++)
                         st64(dst + (size_t)(k0 + (uint32_t)j) * w + i0, r[j]);
+                    ci += 8u;
+                    if (ci == g->c) {
+                        ci = 0u;
+                        if (++kx == g->kw) {
+                            kx = 0u;
+                            ky++;
+                        }
+                    }
+                }
+                for (int s = 0; s < 8; s++) {
+                    if (++ox0 == g->out_w) {
+                        ox0 = 0u;
+                        oy0++;
+                    }
                 }
             }
+        } else
+#endif
+        if (rows == w && (w & 3u) == 0u && (g->c & 3u) == 0u) {
+            uint32_t oy0 = oy_p, ox0 = ox_p;
+            for (uint32_t i0 = 0; i0 < w; i0 += 4u) {
+                uint32_t ky = 0u, kx = 0u, ci = 0u;
+                for (uint32_t k0 = 0; k0 < k; k0 += 4u) {
+                    uint32_t r[4];
+                    uint32_t oy = oy0, ox = ox0;
+                    for (int i = 0; i < 4; i++) {
+                        int64_t iy = (int64_t)((uint64_t)oy * (uint64_t)g->stride_h + ky) - (int64_t)g->pad_top;
+                        int64_t ix = (int64_t)((uint64_t)ox * (uint64_t)g->stride_w + kx) - (int64_t)g->pad_left;
+                        r[i] = (iy < 0 || ix < 0 || iy >= (int64_t)g->h || ix >= (int64_t)g->w) ? pad4
+                             : ld32(x + ((size_t)iy * g->w + (size_t)ix) * g->c + ci);
+                        if (++ox == g->out_w) {
+                            ox = 0u;
+                            oy++;
+                        }
+                    }
+                    transpose4(r);
+                    for (int j = 0; j < 4; j++)
+                        st32(dst + (size_t)(k0 + (uint32_t)j) * w + i0, r[j]);
+                    ci += 4u;
+                    if (ci == g->c) {
+                        ci = 0u;
+                        if (++kx == g->kw) {
+                            kx = 0u;
+                            ky++;
+                        }
+                    }
+                }
+                for (int s = 0; s < 4; s++) {
+                    if (++ox0 == g->out_w) {
+                        ox0 = 0u;
+                        oy0++;
+                    }
+                }
+            }
+            // zero-pad k .. kpad when c is a multiple of 4 but k is not a multiple of 8
+            for (uint32_t kk = k; kk < kpad; kk++)
+                for (uint32_t i = 0; i < w; i++)
+                    dst[(size_t)kk * w + i] = 0u;
         } else {
+            uint32_t oy = oy_p, ox = ox_p;
             for (uint32_t i = 0; i < w; i++) {
                 uint8_t *d = dst + i;
-                uint32_t kk = 0;
-                if (i < rows)
-                    for (; kk < k; kk++, d += w)
-                        *d = conv_at(x, g, p + i, kk);
+                uint32_t kk = 0u;
+                if (i < rows) {
+                    uint32_t ky = 0u, kx = 0u, ci = 0u;
+                    int64_t by = (int64_t)((uint64_t)oy * (uint64_t)g->stride_h) - (int64_t)g->pad_top;
+                    int64_t bx = (int64_t)((uint64_t)ox * (uint64_t)g->stride_w) - (int64_t)g->pad_left;
+                    for (; kk < k; kk++, d += w) {
+                        int64_t iy = by + (int64_t)ky;
+                        int64_t ix = bx + (int64_t)kx;
+                        *d = (iy < 0 || ix < 0 || iy >= (int64_t)g->h || ix >= (int64_t)g->w)
+                           ? (uint8_t)g->pad_value
+                           : x[((size_t)iy * g->w + (size_t)ix) * g->c + ci];
+                        if (++ci == g->c) {
+                            ci = 0u;
+                            if (++kx == g->kw) {
+                                kx = 0u;
+                                ky++;
+                            }
+                        }
+                    }
+                    if (++ox == g->out_w) {
+                        ox = 0u;
+                        oy++;
+                    }
+                }
                 for (; kk < kpad; kk++, d += w)
                     *d = 0u;
+            }
+        }
+        for (uint32_t s = 0; s < left; s++) {
+            if (++ox_p == g->out_w) {
+                ox_p = 0u;
+                oy_p++;
             }
         }
         dst += (size_t)w * kpad;
@@ -377,8 +568,10 @@ size_t gml_gemm_program(uint8_t *out, size_t cap, const gml_gemm *g) {
 size_t gml_epi_table_bytes(uint32_t n, uint32_t tile) {
     if (!valid_tile(tile))
         return 0u;
-    uint64_t b = ((uint64_t)n + tile - 1u) / tile * GML_EPI_WORDS * 2u * tile;
-    return b <= 0xFFFFFFFFull ? (size_t)b : 0u;
+    unsigned s = tile_shift(tile);
+    uint32_t ntiles = (uint32_t)(((uint64_t)n + tile - 1u) >> s);
+    uint64_t b = (uint64_t)ntiles * (uint64_t)(GML_EPI_WORDS * 2u * tile);
+    return b <= 0xFFFFFFFFull && b <= (uint64_t)SIZE_MAX ? (size_t)b : 0u;
 }
 
 static void put32(uint8_t *p, uint32_t v) {
@@ -431,8 +624,9 @@ static int workspace_layout(uint32_t m, uint32_t n, uint32_t k, uint32_t tile, i
                             uint64_t *pa_out, uint64_t *pb_out, uint32_t *cld_out, uint64_t *tot_out) {
     if (!valid_tile(tile) || m == 0u || n == 0u)
         return 0;
-    uint32_t max_mn = 0xFFFFu * tile;
-    uint32_t max_k  = (0xFFFFFFFFu / tile) & ~7u;
+    unsigned s = tile_shift(tile);
+    uint32_t max_mn = 0xFFFFu << s;
+    uint32_t max_k  = (0xFFFFFFFFu >> s) & ~7u;
     if (m > max_mn || n > max_mn || k > max_k)
         return 0;
     uint32_t w = 2u * tile;
@@ -636,8 +830,12 @@ int gml_layer_prepare_input(const gml_gemm_plan *plan, uint8_t *ws, const gml_in
 
 int gml_layer_prepare_conv_input(const gml_gemm_plan *plan, uint8_t *ws, const gml_info *info,
                                 const int8_t *x, const gml_conv *g) {
-    if (!plan || !ws || !valid_info(info) || !g || !plan->prog_len || !g->c || !g->kh || !g->kw
-        || (uint64_t)g->out_h * g->out_w != plan->m || (uint64_t)g->kh * g->kw * g->c != plan->k)
+    if (!plan || !ws || !valid_info(info) || !g || !plan->prog_len || !g->c || !g->kh || !g->kw)
+        return GML_ERR_ARG;
+    uint64_t khw = (uint64_t)g->kh * (uint64_t)g->kw;
+    if (khw > 0xFFFFFFFFull
+        || (uint64_t)g->out_h * (uint64_t)g->out_w != plan->m
+        || (uint64_t)(uint32_t)khw * (uint64_t)g->c != plan->k)
         return GML_ERR_ARG;
     if (plan->k > 0u && plan->m > 0u && !x)
         return GML_ERR_ARG;

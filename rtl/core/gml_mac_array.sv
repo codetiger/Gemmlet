@@ -61,7 +61,12 @@ module gml_mac_array #(
     output logic [T*32-1:0]   rd_car_o,     // carry 0 in the CPA form (for the epilogue lanes)
     // product register status (drain must not read a bank with an accumulate still pending)
     output logic              prod_valid_o,
-    output logic              prod_bank_o
+    output logic              prod_bank_o,
+`ifndef GML_NO_PORT_DEFAULTS
+    input  logic              test_en_i = 1'b0
+`else
+    input  logic              test_en_i
+`endif
 );
 
   // ---------------------------------------------------------------- operand select + multiply
@@ -139,7 +144,7 @@ module gml_mac_array #(
     for (genvar q = 0; q < 4; q++) begin : g_preg
       logic               gclk;
       logic [H*H*PW-1:0]  pq;
-      gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i, .en_i(beat_i), .gclk_o(gclk));
+      gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i, .en_i(beat_i), .test_en_i, .gclk_o(gclk));
       always_ff @(posedge gclk) begin
         if (beat_i || CLK_GATE) pq <= prod_d[q*H*H*PW +: H*H*PW];
       end
@@ -190,8 +195,8 @@ module gml_mac_array #(
     assign dst[q] = (prf_q || q / 2 == 0) && (pcf_q || q % 2 == 0);
     assign we0[q] = acc0 && dst[q] && (MAC_PIPE == 1 || !clr0);
     assign we1[q] = acc1 && dst[q] && (MAC_PIPE == 1 || !clr1);
-    gml_cg #(.EN(CLK_GATE)) u_cg0 (.clk_i, .en_i(we0[q]), .gclk_o(gclk0[q]));
-    gml_cg #(.EN(CLK_GATE)) u_cg1 (.clk_i, .en_i(we1[q]), .gclk_o(gclk1[q]));
+    gml_cg #(.EN(CLK_GATE)) u_cg0 (.clk_i, .en_i(we0[q]), .test_en_i, .gclk_o(gclk0[q]));
+    gml_cg #(.EN(CLK_GATE)) u_cg1 (.clk_i, .en_i(we1[q]), .test_en_i, .gclk_o(gclk1[q]));
   end
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin

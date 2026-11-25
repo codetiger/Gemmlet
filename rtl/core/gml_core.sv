@@ -61,7 +61,12 @@ module gml_core #(
     output logic [W-1:0]            wr_be_o,
     output logic [VB-1:0]           wr_wdata_o,
     input  logic                    wr_gnt_i,
-    input  logic                    wr_done_i    // WR_ACK: one pulse per completed write, in order
+    input  logic                    wr_done_i,   // WR_ACK: one pulse per completed write, in order
+`ifndef GML_NO_PORT_DEFAULTS
+    input  logic                    test_en_i = 1'b0
+`else
+    input  logic                    test_en_i
+`endif
 );
   // ---------------------------------------------------------------- run control
   logic running_q, err_q;
@@ -83,7 +88,7 @@ module gml_core #(
 
   localparam bit EPI = EPI_LANES > 0;
   gml_frontend #(.T(T), .PROG_BYTES(PROG_BYTES), .CLK_GATE(CLK_GATE), .EPI(EPI)) u_fe (
-      .clk_i, .rst_ni, .start_i(clear), .cfg_clear_i(start), .run_i(running_q), .prog_i,
+      .clk_i, .rst_ni, .test_en_i, .start_i(clear), .cfg_clear_i(start), .run_i(running_q), .prog_i,
       .queues_idle_i(queues_idle),
       .macq_full_i(macq_full), .scmd_a_full_i(scmd_a_full), .scmd_b_full_i(scmd_b_full),
       .macq_push_o(macq_push), .macq_data_o(macq_in),
@@ -108,7 +113,7 @@ module gml_core #(
   logic [1:0]     macq_pop;
 
   gml_fifo #(.WIDTH(gml_pkg::MCMD_W), .DEPTH(MACQ_DEPTH), .CLK_GATE(CLK_GATE), .REG_HEADS(1'b1)) u_macq (
-      .clk_i, .rst_ni, .clear_i(clear),
+      .clk_i, .rst_ni, .clear_i(clear), .test_en_i,
       .push_i(macq_push), .data_i(macq_in), .pop_i(macq_pop),
       .head0_o(e0), .head1_o(e1), .next0_o(n0), .next1_o(n1), .count_o(macq_cnt));
   assign macq_full = (32'(macq_cnt) - 32'(macq_pop)) >= MACQ_DEPTH;
@@ -123,7 +128,7 @@ module gml_core #(
   if (EPI) begin : g_tcol
     /* verilator lint_off PINCONNECTEMPTY */  // the next heads are for REG_HEADS users
     gml_fifo #(.WIDTH(16), .DEPTH(MACQ_DEPTH), .CLK_GATE(CLK_GATE)) u_macq_tcol (
-        .clk_i, .rst_ni, .clear_i(clear),
+        .clk_i, .rst_ni, .clear_i(clear), .test_en_i,
         .push_i(macq_push), .data_i(macq_tcol), .pop_i(macq_pop),
         .head0_o(e0_tcol), .next0_o(), .next1_o(), .head1_o(e1_tcol), .count_o(tcol_cnt));
     /* verilator lint_on PINCONNECTEMPTY */
@@ -146,12 +151,12 @@ module gml_core #(
 
   /* verilator lint_off PINCONNECTEMPTY */  // the next heads are for REG_HEADS users
   gml_fifo #(.WIDTH(VB), .DEPTH(FIFO_DEPTH), .CLK_GATE(CLK_GATE)) u_qa (
-      .clk_i, .rst_ni, .clear_i(clear), .push_i(qa_push), .data_i(qa_data), .pop_i(qa_pop),
+      .clk_i, .rst_ni, .clear_i(clear), .test_en_i, .push_i(qa_push), .data_i(qa_data), .pop_i(qa_pop),
       .head0_o(qa0), .next0_o(), .next1_o(), .head1_o(qa1), .count_o(qa_cnt));
   /* verilator lint_on PINCONNECTEMPTY */
   /* verilator lint_off PINCONNECTEMPTY */  // the next heads are for REG_HEADS users
   gml_fifo #(.WIDTH(VB), .DEPTH(FIFO_DEPTH), .CLK_GATE(CLK_GATE)) u_qb (
-      .clk_i, .rst_ni, .clear_i(clear), .push_i(qb_push), .data_i(qb_data), .pop_i(qb_pop),
+      .clk_i, .rst_ni, .clear_i(clear), .test_en_i, .push_i(qb_push), .data_i(qb_data), .pop_i(qb_pop),
       .head0_o(qb0), .next0_o(), .next1_o(), .head1_o(qb1), .count_o(qb_cnt));
   /* verilator lint_on PINCONNECTEMPTY */
 
@@ -301,9 +306,9 @@ module gml_core #(
   assign opb_hi_en = mac_start && !sh_rf;
   assign opb_n     = b4 ? unpack4(b4_s1, mode[gml_pkg::MODE_B_SIGNED])
                         : {qb1[VB-1 : VB/2], sh_rf ? qb0[VB-1 : VB/2] : qb1[VB/2-1 : 0]};
-  gml_cg #(.EN(CLK_GATE)) u_cg_op (.clk_i, .en_i(mac_start), .gclk_o(gclk_op));
-  gml_cg #(.EN(CLK_GATE)) u_cg_opa_hi (.clk_i, .en_i(opa_hi_en), .gclk_o(gclk_opa_hi));
-  gml_cg #(.EN(CLK_GATE)) u_cg_opb_hi (.clk_i, .en_i(opb_hi_en), .gclk_o(gclk_opb_hi));
+  gml_cg #(.EN(CLK_GATE)) u_cg_op (.clk_i, .en_i(mac_start), .test_en_i, .gclk_o(gclk_op));
+  gml_cg #(.EN(CLK_GATE)) u_cg_opa_hi (.clk_i, .en_i(opa_hi_en), .test_en_i, .gclk_o(gclk_opa_hi));
+  gml_cg #(.EN(CLK_GATE)) u_cg_opb_hi (.clk_i, .en_i(opb_hi_en), .test_en_i, .gclk_o(gclk_opb_hi));
   always_ff @(posedge gclk_op) begin
     if (mac_start || CLK_GATE) begin
       opa_lo_q <= sh_cf ? qa0[VB-1 : VB/2] : qa1[VB/2-1 : 0];
@@ -323,7 +328,7 @@ module gml_core #(
   logic [T*32-1:0]  rd_val, rd_sum, rd_car;
 
   gml_mac_array #(.T(T), .ACC_FORM(ACC_FORM), .CLK_GATE(CLK_GATE), .MAC_PIPE(MAC_PIPE)) u_array (
-      .clk_i, .rst_ni,
+      .clk_i, .rst_ni, .test_en_i,
       .beat_i(beat), .rfull_i(beat_rf), .cfull_i(beat_cf),
       .bank_i(beat_bank), .a_i(beat_a), .b_i(beat_b),
       .a_signed_i(mode[gml_pkg::MODE_A_SIGNED]), .b_signed_i(mode[gml_pkg::MODE_B_SIGNED]),
@@ -422,7 +427,7 @@ module gml_core #(
       logic          we, gclk;
       logic [VB-1:0] q;
       assign we = epi_rvalid && 32'(fetch_got_q) == i;
-      gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i, .en_i(we), .gclk_o(gclk));
+      gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i, .en_i(we), .test_en_i, .gclk_o(gclk));
       always_ff @(posedge gclk) begin
         if (we || CLK_GATE) q <= rd_rdata_i;
       end
@@ -441,7 +446,7 @@ module gml_core #(
   // ---------------------------------------------------------------- drain
   logic wr_pending, wr_fire, drain_align_err;
   gml_drain #(.T(T), .CLK_GATE(CLK_GATE), .EPI_LANES(EPI_LANES)) u_drain (
-      .clk_i, .rst_ni, .clear_i(clear),
+      .clk_i, .rst_ni, .clear_i(clear), .test_en_i,
       .start_i(is_swap), .start_bank_i(active_q), .c_addr_i(e0.c_addr),
       .rows_i(e0.rows), .cols_i(e0.cols), .c_ld_i(c_ld),
       .c_base_err_i(c_base[$clog2(T):0] != '0),
@@ -505,7 +510,7 @@ module gml_core #(
   logic st_busy_a, st_busy_b, st_quiet;
   gml_stream #(.T(T), .FIFO_DEPTH(FIFO_DEPTH), .SCMD_DEPTH(SCMD_DEPTH), .SHARED_PORT(SHARED_PORT),
               .CLK_GATE(CLK_GATE), .EPI(EPI), .PANEL_BYTES(PANEL_BYTES)) u_stream (
-      .clk_i, .rst_ni, .clear_i(clear), .run_i(running_q), .swap_i(wc),
+      .clk_i, .rst_ni, .clear_i(clear), .test_en_i, .run_i(running_q), .swap_i(wc),
       .epi_req_i(fetch_left_q != '0), .epi_addr_i(fetch_addr_q), .epi_fire_o(epi_fire), .epi_rvalid_o(epi_rvalid),
       .scmd_a_push_i(st_a_push), .scmd_a_i(st_a_in),
       .scmd_b_push_i(st_b_push), .scmd_b_i(st_b_in),
@@ -595,7 +600,7 @@ module gml_core #(
   logic [31:0] pc_cyc_q, pc_ret_q, pc_beat_q, pc_rd_q, pc_wr_q;
   if (PERF) begin : g_perf
     logic gclk_perf;
-    gml_cg #(.EN(CLK_GATE)) u_cg_perf (.clk_i, .en_i(start || running_q), .gclk_o(gclk_perf));
+    gml_cg #(.EN(CLK_GATE)) u_cg_perf (.clk_i, .en_i(start || running_q), .test_en_i, .gclk_o(gclk_perf));
     always_ff @(posedge gclk_perf or negedge rst_ni) begin
       if (!rst_ni) begin
         pc_cyc_q <= '0; pc_ret_q <= '0; pc_beat_q <= '0; pc_rd_q <= '0; pc_wr_q <= '0;

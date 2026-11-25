@@ -3,11 +3,12 @@
 
 # Bare-metal driver
 
-`gml.h` / `gml.c`: a freestanding C99 driver for the Gemmlet register port (spec §6.4). No allocation and no libc, so it builds for any RISC-V (or other) bare-metal target. Build it with `make -C sw` (produces `libgml.a`), or vendor `gml.c` + `gml.h` and add the include path.
+`gml.h` / `gml.c`: a freestanding C99 driver for the Gemmlet register port (spec §6.4). No allocation, no libc, and no 64-bit `/` or `%` or `libgcc` helper calls on RV32I/IMC, so it links cleanly into any RV32 or RV64 bare-metal image (`-ffreestanding -nostdlib`). Host panel packing uses 64-bit `transpose8` on 64-bit targets and 32-bit SWAR `transpose4` on RV32 targets (and for `T = 4` / half-width panels). Build it with `make -C sw` (produces `libgml.a`), or vendor `gml.c` + `gml.h` and add the include path.
 
 | Function | Does |
 | --- | --- |
-| `gml_probe` | Checks `ID` and decodes `HW_CONFIG` (T, W, FIFO and MAC queue depth, shared port, program buffer size) and `HW_CONFIG2` (column walk, epilogue and its single rounding present, epilogue lanes, `PERF`, `WR_ACK`, `WR_OUT_MAX`, carry-save accumulator, `MAC_PIPE`, panel buffer size); returns `GML_ERR_ARG` for an invalid configuration. |
+| `gml_probe` | Checks `ID` and decodes `HW_CONFIG` (T, W, FIFO and MAC queue depth, shared port, `ADDR_HI` present, program buffer size) and `HW_CONFIG2` (column walk, epilogue and its single rounding present, epilogue lanes, `PERF`, `WR_ACK`, `WR_OUT_MAX`, carry-save accumulator, `MAC_PIPE`, panel buffer size, 4-bit B); returns `GML_ERR_ARG` for an invalid configuration. |
+| `gml_set_addr_hi`, `gml_set_ws_addr` | Sets `ADDR_HI` (`0x01C`) on cores built with `MEM_ADDR_W > 32` (`info.addr_hi = 1`), or splits a 64-bit physical workspace base + size across `ADDR_HI` and the 32-bit base offset (rejecting 4 GiB boundary crossings). |
 | `gml_pack_a`, `gml_pack_b`, `gml_packed_*_bytes` | Host packing (spec §5.3): A into column panels, B into row panels, k-major, K padded to a multiple of 8. int8 and uint8 pack the same way. |
 | `gml_c_ld` | int32 C row stride: 4n bytes rounded up to whole port words. |
 | `gml_c_ld_int8` | int8 C row stride: n bytes rounded up to whole port words. |
@@ -18,6 +19,7 @@
 | `gml_layer_prepare_input`, `gml_layer_output` | Steady-state inference with the weights packed once per model: after one `gml_layer_prepare` (or `_w4`), `gml_layer_prepare_input` packs only the next input's A into the same workspace (packed B, the epilogue table and the program stay), and `gml_layer_output` returns the int8 C in place in the workspace (row stride `plan.c_ld`), without the copy `gml_layer_finish` makes, so the next layer can read it as its A with `lda = plan.c_ld`. |
 | `gml_run` | Rejects starting if `STATUS.BUSY` or `STATUS.PENDING` is set (`GML_ERR_BUSY`). Otherwise loads a program into `PROG`, issues `GML_WMB()`, writes `START`, polls `STATUS` until `DONE` (and `PENDING == 0`), and issues `GML_RMB()`; returns the core's error code, else `GML_ERR_BUS` if a memory access got an error response (`STATUS.BUS_ERR`). On `max_polls` timeout (`0` polls forever), writes `ABORT` and drains `STATUS.PENDING == 0` before returning `GML_ERR_TIMEOUT`. |
 | `gml_set_cache_ops` | Registers optional platform cache-clean and cache-invalidate callbacks (`clean_fn(ptr, bytes)`, `inv_fn(ptr, bytes)`), invoked automatically by `gml_gemm_prepare` and `gml_gemm_finish`. |
+| `gml_set_wait_fn` | Registers an optional interrupt wait callback (`wait_fn(user)` for RISC-V `wfi` or an RTOS semaphore) used by `gml_run`: clears stale `IRQ_STATUS`, enables `IRQ_EN = 0x7` before `START`, invokes `wait_fn` until `DONE` (and `PENDING == 0`), and masks/clears IRQs on completion or timeout `ABORT`. |
 | `gml_read_perf` | The performance counters of the last run. |
 | `gml_gemm_workspace_bytes`, `gml_gemm_prepare`, `gml_gemm_finish`, `gml_gemm_run`, `gml_gemm_run_timeout` | The int32 GEMM API: C[m][n] = A[m][k] × B[k][n] in one call. The caller gives a workspace in core-visible memory (its CPU pointer and its address on the core's memory port); prepare packs A and B into it, cleans the cache if `gml_set_cache_ops` was configured, and builds the program; finish invalidates the C cache range and copies C out with the caller's row stride; `gml_gemm_run` does prepare, run (`GML_DEFAULT_MAX_POLLS`) and finish. `gml_gemm_run_timeout` takes `max_polls` (0 = forever); use it when a run must be bounded. |
 

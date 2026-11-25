@@ -16,6 +16,10 @@ rtl/core/gml_regs.sv
 rtl/core/gml_top.sv
 rtl/adapters/gml_axil_regs.sv
 rtl/adapters/gml_top_axil.sv
+rtl/adapters/gml_apb_regs.sv
+rtl/adapters/gml_top_apb.sv
+rtl/adapters/gml_obi_mem.sv
+rtl/adapters/gml_top_obi.sv
 rtl/adapters/gml_axi_mem.sv
 rtl/adapters/gml_top_axi.sv
 rtl/adapters/gml_xif_regs.sv

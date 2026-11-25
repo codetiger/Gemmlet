@@ -24,6 +24,11 @@
 module gml_xif_regs #(
     parameter int        X_ID_WIDTH     = 4,
     parameter int        X_HARTID_WIDTH = 1,
+    // CORE-V-XIF v1.0 X_ISSUE_REGISTER_SPLIT:
+    //   1 (default, CVA6 / pipelined RR): x_issue and x_register handshake independently.
+    //   0 (CV32E40X / synchronized ID-EX): x_issue and x_register are presented together in one
+    //     cycle, so issue_ready waits until the required source register operands are valid.
+    parameter bit        X_ISSUE_REGISTER_SPLIT = 1'b1,
     parameter logic [6:0] OPCODE        = 7'b0001011,   // custom-0
     parameter logic [6:0] FUNCT7        = 7'b0000000
 ) (
@@ -91,8 +96,13 @@ module gml_xif_regs #(
   assign ours  = x_issue_req_instr_i[6:0] == OPCODE && x_issue_req_instr_i[31:25] == FUNCT7
               && x_issue_req_instr_i[14:13] == 2'd0;
 
-  logic issue_fire, accept;
-  assign x_issue_ready_o              = state_q == S_IDLE;
+  logic issue_fire, accept, sync_rs_ok;
+  assign sync_rs_ok                   = !ours || (x_register_valid_i
+                                        && x_register_id_i == x_issue_req_id_i
+                                        && x_register_hartid_i == x_issue_req_hartid_i
+                                        && x_register_rs_valid_i[0]
+                                        && (is_rd || x_register_rs_valid_i[1]));
+  assign x_issue_ready_o              = (state_q == S_IDLE) && (X_ISSUE_REGISTER_SPLIT || sync_rs_ok);
   assign issue_fire                   = x_issue_valid_i && x_issue_ready_o;
   assign accept                       = ours;
   assign x_issue_resp_accept_o        = accept;
@@ -113,19 +123,24 @@ module gml_xif_regs #(
 
   // A register transaction for this instruction waits (ready low) until the operands it needs
   // are valid; any other one (an instruction not accepted here) is taken and ignored.
-  // CORE-V-XIF commit rules: commit_kill = 0 commits commit_id and all older instructions;
-  // commit_kill = 1 kills commit_id and all younger instructions (modular ID comparison).
+  // CORE-V-XIF commit rules:
+  //   * X_ISSUE_REGISTER_SPLIT = 1 (decoupled / multi-issue): commit_kill = 0 commits commit_id
+  //     and older IDs; commit_kill = 1 kills commit_id and younger IDs.
+  //   * X_ISSUE_REGISTER_SPLIT = 0 (CV32E40X synchronized ID/EX): every offloaded or rejected
+  //     instruction (including CSRs, which CV32E40X offers on XIF and kills in EX with
+  //     commit_kill = 1 without flushing ID) carries its own exact commit_id == cur_id.
   logic rs_ok, rs_mine, rs_fire, commit_fire, kill;
   logic [X_ID_WIDTH-1:0] commit_delta;
   logic                  commit_ge, commit_le, commit_match;
   assign rs_ok        = x_register_rs_valid_i[0] && (cur_rd || x_register_rs_valid_i[1]);
   assign rs_mine      = cur && !cur_rs && x_register_id_i == cur_id && x_register_hartid_i == cur_hart;
-  assign x_register_ready_o = !rs_mine || rs_ok;
-  assign rs_fire      = x_register_valid_i && rs_mine && rs_ok;
+  assign x_register_ready_o = X_ISSUE_REGISTER_SPLIT ? (!rs_mine || rs_ok) : x_issue_ready_o;
+  assign rs_fire      = x_register_valid_i && x_register_ready_o && rs_mine && rs_ok;
   assign commit_delta = x_commit_id_i - cur_id;
   assign commit_ge    = !commit_delta[X_ID_WIDTH-1];
   assign commit_le    = (commit_delta == '0) || commit_delta[X_ID_WIDTH-1];
-  assign commit_match = x_commit_kill_i ? commit_le : commit_ge;
+  assign commit_match = X_ISSUE_REGISTER_SPLIT ? (x_commit_kill_i ? commit_le : commit_ge)
+                                               : (x_commit_id_i == cur_id);
   assign commit_fire  = cur && !cur_commit && x_commit_valid_i
                      && x_commit_hartid_i == cur_hart && commit_match;
   assign kill         = commit_fire && x_commit_kill_i;
@@ -213,8 +228,13 @@ module gml_xif_regs #(
         for (int k = 0; k < N_IDS; k++) begin
           logic [X_ID_WIDTH-1:0] d;
           d = x_commit_id_i - X_ID_WIDTH'(k);
-          if (!x_commit_kill_i && !d[X_ID_WIDTH-1] && !f_kill_n[k]) f_comm_n[k] = 1'b1;
-          if (x_commit_kill_i && (d == '0 || d[X_ID_WIDTH-1]) && !f_comm_n[k]) f_kill_n[k] = 1'b1;
+          if (X_ISSUE_REGISTER_SPLIT) begin
+            if (!x_commit_kill_i && !d[X_ID_WIDTH-1] && !f_kill_n[k]) f_comm_n[k] = 1'b1;
+            if (x_commit_kill_i && (d == '0 || d[X_ID_WIDTH-1]) && !f_comm_n[k]) f_kill_n[k] = 1'b1;
+          end else if (x_commit_id_i == X_ID_WIDTH'(k)) begin
+            if (!x_commit_kill_i && !f_kill_n[k]) f_comm_n[k] = 1'b1;
+            if (x_commit_kill_i  && !f_comm_n[k]) f_kill_n[k] = 1'b1;
+          end
         end
       end
     end
@@ -224,7 +244,9 @@ module gml_xif_regs #(
   // is not later killed, and operands are not re-sent after they have been accepted.
   always_comb begin
     if (rst_ni && (open_q || (issue_fire && accept))) begin
-      if (f_comm_q[f_id]) assume (!(x_commit_valid_i && x_commit_hartid_i == f_hart && x_commit_kill_i));
+      if (f_comm_q[f_id])
+        assume (!(x_commit_valid_i && x_commit_hartid_i == f_hart && x_commit_kill_i
+                  && (X_ISSUE_REGISTER_SPLIT || x_commit_id_i == f_id)));
       if (f_rs_q[f_id])   assume (!(x_register_valid_i && x_register_hartid_i == f_hart && x_register_id_i == f_id));
     end
   end
@@ -291,6 +313,7 @@ module gml_xif_regs #(
       assert (!x_result_valid_o || (open_q && f_comm_q[f_id_q] && !f_kill_q[f_id_q] && f_rs_q[f_id_q]));
       assert (open_q == (state_q != S_IDLE));
       assert (!open_q || (id_q == f_id_q && hartid_q == f_hart_q && rd_q == f_rd_q));
+      assert (!open_q || X_ISSUE_REGISTER_SPLIT || have_rs_q);
       assert (!open_q || (have_rs_q == f_rs_q[f_id_q] && have_commit_q == f_comm_q[f_id_q] && !f_kill_q[f_id_q]));
       assert (!have_rs_q || (addr_q == f_addr_q && wdata_q == f_wdata_q));
       assert (obi_out_q == (state_q == S_RESP));
@@ -312,7 +335,7 @@ module gml_xif_regs #(
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused;
-  assign unused = ^{x_register_rs0_i[31:12], x_issue_req_instr_i[24:15]};
+  assign unused = ^{x_register_rs0_i[31:12], x_issue_req_instr_i[24:15], commit_ge, commit_le};
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule

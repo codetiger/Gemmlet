@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 Harishankar Narayanan
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+#
+# Unbounded proofs (ABC PDR) and reachability of gml_obi_mem (unified OBI memory master & width
+# downsizer):
+#   prove    native width (W = 4, OBI_DATA_W = 32, WR_RVALID = 1)
+#   narrow   2:1 downsized bus (W = 4, OBI_DATA_W = 16, WR_RVALID = 1)
+#   sram_wr  2:1 downsized bus without write responses (WR_RVALID = 0)
+#   cover    orphan read/write drain + bus error reachability on 2:1 narrow bus
+# Run: sby -f gml_obi_mem.sby
+
+[tasks]
+prove
+narrow
+sram_wr
+cover
+
+[options]
+prove: mode prove
+narrow: mode prove
+sram_wr: mode prove
+cover: mode cover
+cover: depth 18
+
+[engines]
+prove: abc pdr
+narrow: abc pdr
+sram_wr: abc pdr
+cover: smtbmc yices
+
+[script]
+read_verilog -sv -formal -DGML_FORMAL_CORE gml_icg.sv gml_cg.sv gml_fifo.sv gml_obi_mem.sv gml_obi_mem_env.sv
+narrow:  chparam -set OBI_DATA_W 16 gml_obi_mem_env
+sram_wr: chparam -set OBI_DATA_W 16 -set WR_RVALID 0 gml_obi_mem_env
+cover:   chparam -set OBI_DATA_W 16 gml_obi_mem_env
+prep -top gml_obi_mem_env
+flatten
+opt_clean
+techmap t:$shiftx
+setundef -anyseq
+
+[files]
+../../rtl/common/gml_icg.sv
+../../rtl/common/gml_cg.sv
+../../rtl/common/gml_fifo.sv
+../../rtl/adapters/gml_obi_mem.sv
+gml_obi_mem_env.sv

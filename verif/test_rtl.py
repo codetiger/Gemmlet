@@ -411,6 +411,48 @@ CONFIGS = {
         dict(tile=8),
         edge_cases(8, (9,))[::4] + [case(64, 64, 64), case(20, 24, 27, lat=3, stall=0.4)],
     ),
+    "t8_xif_sync": (
+        dict(T=8, X_ISSUE_REGISTER_SPLIT=0),
+        dict(tile=8),
+        edge_cases(8, (9,))[::6] + [case(64, 64, 64), case(20, 24, 27, lat=3, stall=0.4)],
+    ),
+    "t8_apb": (
+        dict(T=8),
+        dict(tile=8),
+        edge_cases(8, (9,))[::6] + [case(64, 64, 64), case(20, 24, 27, lat=3, stall=0.4)],
+    ),
+    "t8_apb_prot": (
+        dict(T=8, CHECK_PROT=1),
+        dict(tile=8, check_prot=True),
+        [case(64, 64, 64), case(20, 24, 27, lat=3, stall=0.4)],
+    ),
+    "t8_obi_32": (
+        dict(T=8, OBI_DATA_W=32, WR_RVALID=1),
+        dict(tile=8, wr_ack=True, wr_out_max=16),
+        [dict(c, wr_lat=2) for c in edge_cases(8, (9,))[::6]]
+        + [dict(case(32, 32, 16, lat=2), wr_lat=1),
+           dict(case(20, 24, 27, lat=3, stall=0.3), wr_lat=2, shift=6),
+           dict(case(20, 24, 27, lat=2), wr_lat=2, epi=True),
+           dict(case(20, 24, 27, lat=2), wr_lat=2, bus_err=2),
+           dict(case(20, 24, 27, lat=2), wr_lat=2, rresp_err=3),
+           dict(case(9, 9, 9, lat=2), wr_lat=1)],
+    ),
+    "t8_obi_64_sram": (
+        dict(T=8, OBI_DATA_W=64, WR_RVALID=0),
+        dict(tile=8, wr_ack=True, wr_out_max=16),
+        [dict(case(32, 32, 16, lat=2), wr_lat=1),
+         dict(case(20, 24, 27, lat=2, stall=0.3), wr_lat=1, epi=True),
+         dict(case(20, 24, 27, lat=2), wr_lat=1, rresp_err=1)],
+    ),
+    "t8_root_cg": (
+        dict(T=8, ROOT_CG=1),
+        dict(tile=8),
+        edge_cases(8, (9,))[::6]
+        + [case(64, 64, 64), case(20, 24, 27, lat=3, stall=0.4),
+           dict(case(20, 24, 27, lat=2, stall=0.3), epi=True),
+           dict(case(20, 24, 27), prog="opcode"), dict(case(20, 24, 27), prog="cfg_after_swap"),
+           case(20, 24, 27)],
+    ),
     "t8_write_ack": (
         dict(T=8, WR_ACK=1, WR_OUT_MAX=2),
         dict(tile=8, wr_ack=True, wr_out_max=2),
@@ -477,6 +519,41 @@ CONFIGS = {
          dict(case(5, 64, 40, lat=2), wr_lat=1), dict(case(28, 28, 24, lat=9, stall=0.3), wr_lat=5),
          dict(case(20, 24, 27, lat=2), wr_lat=2, bus_err=3), dict(case(20, 24, 27, lat=2), wr_lat=2, rresp_err=5)],
     ),
+    "t8_axi_wburst": (
+        dict(T=8, BURST_BEATS=4, WR_BURST_BEATS=4, ID_W=3, WR_IDS=4),
+        dict(tile=8, wr_ack=True, wr_out_max=16),
+        [dict(c, wr_lat=2) for c in edge_cases(8, (9,))[::6]]
+        + [dict(case(64, 64, 16, lat=4), wr_lat=2),
+           dict(case(16, 8, 16, lat=2), wr_lat=2),
+           dict(case(32, 16, 16, lat=3, stall=0.3), wr_lat=2, shift=5),
+           dict(case(20, 24, 27, lat=3, stall=0.3), wr_lat=2, epi=True),
+           dict(case(20, 24, 27, lat=2), wr_lat=2, bus_err=1),
+           dict(case(9, 9, 9, lat=2), wr_lat=1)],
+    ),
+    "t8_axi_narrow32": (
+        dict(T=8, AXI_DATA_W=32, BURST_BEATS=2, WR_BURST_BEATS=2),
+        dict(tile=8, wr_ack=True, wr_out_max=16),
+        [dict(c, wr_lat=2) for c in edge_cases(8, (9,))[::6]]
+        + [dict(case(32, 16, 16, lat=2), wr_lat=1),
+           dict(case(20, 24, 27, lat=3, stall=0.3), wr_lat=2, shift=6),
+           dict(case(20, 24, 27, lat=2), wr_lat=2, epi=True),
+           dict(case(20, 24, 27, lat=2), wr_lat=2, bus_err=1),
+           dict(case(20, 24, 27, lat=2), wr_lat=2, rresp_err=2),
+           dict(case(9, 9, 9, lat=2), wr_lat=1)],
+    ),
+    "t8_axi_narrow64_ids": (
+        dict(T=8, AXI_DATA_W=64, BURST_BEATS=4, WR_BURST_BEATS=2, ID_W=3, WR_IDS=4),
+        dict(tile=8, wr_ack=True, wr_out_max=16),
+        [dict(case(32, 32, 16, lat=4), wr_lat=2),
+         dict(case(20, 24, 27, lat=3, stall=0.3), wr_lat=2, epi=True),
+         dict(case(20, 24, 27, lat=2), wr_lat=2, rresp_err=2)],
+    ),
+    "t8_axi_addr64": (
+        dict(T=8, MEM_ADDR_W=48),
+        dict(tile=8, wr_ack=True, wr_out_max=16),
+        [dict(case(32, 32, 16, lat=2), wr_lat=2),
+         dict(case(20, 24, 27, lat=2, stall=0.3), wr_lat=2, epi=True)],
+    ),
     "t32": (
         dict(T=32),
         dict(tile=32),
@@ -501,9 +578,13 @@ CONFIGS = {
 
 # configurations whose top level is not gml_top (the testbench host driver follows it)
 TOPS = {"t8_axil": ("gml_top_axil", "axil"), "t8_axil_prot": ("gml_top_axil", "axil"),
-        "t8_axi": ("gml_top_axi", "axi"),
+        "t8_apb": ("gml_top_apb", "apb"), "t8_apb_prot": ("gml_top_apb", "apb"),
+        "t8_obi_32": ("gml_top_obi", "obi"), "t8_obi_64_sram": ("gml_top_obi", "obi_sram"),
+        "t8_axi": ("gml_top_axi", "axi"), "t8_axi_addr64": ("gml_top_axi", "axi_addr64"),
         "t8_axi_burst": ("gml_top_axi", "axi_burst"), "t8_axi_ids": ("gml_top_axi", "axi_ids"),
-        "t8_axi_ids8": ("gml_top_axi", "axi_ids"), "t8_xif": ("gml_top_xif", "xif")}
+        "t8_axi_ids8": ("gml_top_axi", "axi_ids"), "t8_axi_wburst": ("gml_top_axi", "axi_ids"),
+        "t8_axi_narrow32": ("gml_top_axi", "axi_narrow"), "t8_axi_narrow64_ids": ("gml_top_axi", "axi_ids"),
+        "t8_xif": ("gml_top_xif", "xif"), "t8_xif_sync": ("gml_top_xif", "xif_sync")}
 
 
 @pytest.mark.parametrize("name", list(CONFIGS))

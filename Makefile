@@ -10,7 +10,7 @@ YOSYS     ?= yosys
 SBY       ?= sby
 
 RTL       := $(shell cat rtl/files.f)
-LINT_CFGS := "" "-GCLK_GATE=0" "-GWR_ACK=1" "-GPANEL_BYTES=1024" "-GMAC_PIPE=1" "-GPERF=0" "-GT=4" "-GT=16" "-GT=32" "-GSHARED_PORT=1" "-GFIFO_DEPTH=2 -GMACQ_DEPTH=2" "-GACC_FORM=0" "-GEPI_LANES=4" "-GEPI_LANES=2"
+LINT_CFGS := "" "-GCLK_GATE=0" "-GROOT_CG=1" "-GMEM_ADDR_W=64" "-GWR_ACK=1" "-GPANEL_BYTES=1024" "-GMAC_PIPE=1" "-GPERF=0" "-GT=4" "-GT=16" "-GT=32" "-GSHARED_PORT=1" "-GFIFO_DEPTH=2 -GMACQ_DEPTH=2" "-GACC_FORM=0" "-GEPI_LANES=4" "-GEPI_LANES=2"
 ACC_FORMS := cpa:1 csa:0
 
 .PHONY: all model-test sw-test e2e-test model-results flow-results lock-check doc-check spdx-check rtl-lint rtl-test rtl-test-par quick quick-formal rtl-coverage formal formal-nightly synth-check fpga ui-data ui-serve dist clean
@@ -59,15 +59,20 @@ rtl-lint:
 	done
 	@echo "yosys elaborate PANEL_BYTES=1024"; $(YOSYS) -q -p "read_verilog -sv -DSYNTHESIS $(RTL); \
 	  chparam -set PANEL_BYTES 1024 gml_top; hierarchy -check -top gml_top; proc; check -assert"
-	@for t in gml_top_axil gml_top_axi gml_top_xif; do \
+	@for t in gml_top_axil gml_top_apb gml_top_obi gml_top_axi gml_top_xif; do \
 	  echo "verilator lint $$t"; $(VERILATOR) --lint-only -Wall -f rtl/files.f --top-module $$t || exit 1; \
 	  echo "yosys elaborate $$t"; $(YOSYS) -q -p "read_verilog -sv -DSYNTHESIS $(RTL); \
 	    hierarchy -check -top $$t; proc; check -assert" || exit 1; \
 	done
-	@for t in gml_top gml_top_axil gml_top_axi gml_top_xif; do \
+	@for t in gml_top gml_top_axil gml_top_apb gml_top_obi gml_top_axi gml_top_xif; do \
 	  echo "verilator lint $$t +define+GML_NO_PORT_DEFAULTS"; \
 	  $(VERILATOR) --lint-only -Wall +define+GML_NO_PORT_DEFAULTS -f rtl/files.f --top-module $$t || exit 1; \
 	done
+	@echo "verilator lint gml_top_axi -GAXI_DATA_W=32 -GWR_BURST_BEATS=4 -GMEM_ADDR_W=48"; $(VERILATOR) --lint-only -Wall -f rtl/files.f --top-module gml_top_axi -GAXI_DATA_W=32 -GWR_BURST_BEATS=4 -GMEM_ADDR_W=48 || exit 1
+	@echo "yosys elaborate gml_top_axi AXI_DATA_W=32 WR_BURST_BEATS=4 MEM_ADDR_W=48"; $(YOSYS) -q -p "read_verilog -sv -DSYNTHESIS $(RTL); \
+	  chparam -set AXI_DATA_W 32 -set WR_BURST_BEATS 4 -set MEM_ADDR_W 48 gml_top_axi; hierarchy -check -top gml_top_axi; proc; check -assert" || exit 1
+	@echo "verilator lint gml_top_xif -GX_ISSUE_REGISTER_SPLIT=0"; $(VERILATOR) --lint-only -Wall -f rtl/files.f --top-module gml_top_xif -GX_ISSUE_REGISTER_SPLIT=0 || exit 1
+	@echo "verilator lint gml_top_obi -GOBI_DATA_W=64 -GWR_RVALID=0"; $(VERILATOR) --lint-only -Wall -f rtl/files.f --top-module gml_top_obi -GOBI_DATA_W=64 -GWR_RVALID=0 || exit 1
 	@echo "verilator lint gml_top_axi -GBURST_BEATS=4"; $(VERILATOR) --lint-only -Wall -f rtl/files.f --top-module gml_top_axi -GBURST_BEATS=4 || exit 1
 	@echo "yosys elaborate gml_top_axi BURST_BEATS=4"; $(YOSYS) -q -p "read_verilog -sv -DSYNTHESIS $(RTL); \
 	  chparam -set BURST_BEATS 4 gml_top_axi; hierarchy -check -top gml_top_axi; proc; check -assert" || exit 1
@@ -109,7 +114,7 @@ rtl-coverage:
 # formal: clock-gating template (pattern check + gml_cg.sby), FIFO, AXI4-Lite and CV-X-IF adapters, AXI master (cover, burst BMC, unbounded prove/burst_prove, and the same with an ID per line slot and write: ids_cover, ids BMC, ids_prove; ~2.5 min), lazy accumulator clear (gml_mac_array.sby), epilogue lane equal to TFLite's output stage in both roundings (gml_requant.sby, ~1 min), core proof (split port). formal-nightly: csa1 lazy clear, core proofs for shared port, WR_ACK and panel buffer, AXI master burst read data at MAX_OUT = 1 (3-10 min each, PDR variance can exceed 30 min).
 formal:
 	$(PYTHON) verif/formal/check_cg_pattern.py
-	cd verif/formal && $(SBY) -f gml_cg.sby && $(SBY) -f gml_fifo.sby && $(SBY) -f gml_axil_regs.sby && $(SBY) -f gml_xif_regs.sby && $(SBY) -f gml_axi_mem.sby cover burst prove burst_prove ids_cover ids ids_prove && $(SBY) -f gml_mac_array.sby cpa2 cpa1 csa2 && $(SBY) -f gml_requant.sby pre post && $(SBY) -f gml_core.sby split
+	cd verif/formal && $(SBY) -f gml_cg.sby && $(SBY) -f gml_fifo.sby && $(SBY) -f gml_axil_regs.sby && $(SBY) -f gml_apb_regs.sby && $(SBY) -f gml_xif_regs.sby && $(SBY) -f gml_obi_mem.sby && $(SBY) -f gml_axi_mem.sby cover burst prove narrow_prove wburst_cover wburst_prove wburst_ids_prove burst_prove ids_cover ids ids_prove && $(SBY) -f gml_mac_array.sby cpa2 cpa1 csa2 && $(SBY) -f gml_requant.sby pre post && $(SBY) -f gml_core.sby split
 
 formal-nightly:
 	cd verif/formal && $(SBY) -f gml_mac_array.sby csa1 && $(SBY) -f gml_core.sby shared && $(SBY) -f gml_core.sby ack && $(SBY) -f gml_core.sby ack_split && $(SBY) -f gml_core.sby panel && $(SBY) -f gml_core.sby epi_bmc && $(SBY) -f gml_core.sby int4_bmc && $(SBY) -f gml_core.sby deadlock_bmc && $(SBY) -f gml_axi_mem.sby burst_data

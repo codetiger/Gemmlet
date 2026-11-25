@@ -31,7 +31,12 @@ module gml_fifo #(
     // they hold), for a user that registers a function of them; without REG_HEADS, the heads
     output logic [WIDTH-1:0] next0_o,
     output logic [WIDTH-1:0] next1_o,
-    output logic [CW-1:0]    count_o
+    output logic [CW-1:0]    count_o,
+`ifndef GML_NO_PORT_DEFAULTS
+    input  logic             test_en_i = 1'b0
+`else
+    input  logic             test_en_i
+`endif
 );
   localparam int PW = (DEPTH > 1) ? $clog2(DEPTH) : 1;
 
@@ -63,7 +68,7 @@ module gml_fifo #(
     // slot; with no pop or clear the next pointers are the current ones, so the push test uses
     // rd_q / rd1_q and the pointer increment stays off the gate's enable.
     assign hen   = !rst_ni || clear_i || (pop_i != 2'd0) || (push_i && (wr_q == rd_q || wr_q == rd1_q));
-    gml_cg #(.EN(GATE)) u_cg_h (.clk_i, .en_i(hen), .gclk_o(gclk_h));
+    gml_cg #(.EN(GATE)) u_cg_h (.clk_i, .en_i(hen), .test_en_i, .gclk_o(gclk_h));
     always_ff @(posedge gclk_h) begin
       if (hen || GATE) begin
         h0_q <= h0_n;
@@ -118,11 +123,18 @@ module gml_fifo #(
     logic             we, gclk;
     logic [WIDTH-1:0] q;
     assign we = push_i && !clear_i && 32'(wr_q) == i;
-    gml_cg #(.EN(GATE)) u_cg (.clk_i, .en_i(we), .gclk_o(gclk));
+    gml_cg #(.EN(GATE)) u_cg (.clk_i, .en_i(we), .test_en_i, .gclk_o(gclk));
     always_ff @(posedge gclk) begin
       if (we || GATE) q <= data_i;
     end
     assign mem_q[i] = q;
+  end
+
+  if (!REG_HEADS && !GATE) begin : g_unused_te
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_te;
+    assign unused_te = test_en_i;
+    /* verilator lint_on UNUSEDSIGNAL */
   end
 
 `ifndef SYNTHESIS

@@ -1,33 +1,29 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
 # SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 #
-# Formal proofs of the AXI4 memory master (gml_axi_mem, W = 4, 3 transactions in flight) for any
-# core request sequence that keeps OBI rules but may drop a waiting request, and any in-order AXI
-# slave (gml_axi_mem_env.sv): AXI VALID and payload held until READY, the core gets exactly its own
-# responses in order with the right data, wr_done only for its writes, and the internal tag / slot
-# / order FIFOs are never pushed when full or popped when empty.
-#   prove        unbounded (ABC PDR), BURST_BEATS = 1, every property (~20 s)
-#   cover        reachability: a dropped read and a dropped write complete, bus error, new epoch
-#   burst        BMC depth 10, BURST_BEATS = 2, every property including read data (~40 s)
-#   burst_prove  unbounded (ABC PDR), BURST_BEATS = 2, every property except the read-data
-#                equality (CHECK_RDATA = 0, ~20 s). At MAX_OUT = 3 the data equality is not
-#                inductive without strengthening invariants that tie the line slots and the order
-#                FIFO to the environment's queues; PDR does not converge on it in hours.
-#   burst_data   unbounded (ABC PDR), BURST_BEATS = 2, MAX_OUT = 1, every property including read
-#                data (~5 min, nightly): one core read in flight, with the 4-slot line buffer,
-#                hits, orphans, flush/epoch, write invalidation and error responses unrestricted.
-#                MAX_OUT > 1 for read data is covered to the `burst` depth.
-#   ids          BMC depth 10, BURST_BEATS = 2, LINES = 2, WR_IDS = 2 (ID_W = 2): an ID per line
-#                slot and per write, a slave that answers the IDs in any order with interleaved
-#                R beats; every property including read data
-#   ids_prove    unbounded (ABC PDR), the same configuration, every property except the read-data
-#                equality (as burst_prove)
-#   ids_cover    reachability: R and B out of issue order reach the core
+# Formal proofs of the AXI4 memory master (gml_axi_mem, W = 4, 3 transactions in flight):
+#   prove         unbounded (ABC PDR), BURST_BEATS = 1, native width, every property (~20 s)
+#   cover         reachability: orphan read/write drain, bus error, new epoch
+#   narrow_prove  unbounded (ABC PDR), AXI_DATA_W = 16 (2:1 downsized bus), every property including
+#                 read-data reassembly
+#   wburst_prove  unbounded (ABC PDR), WR_BURST_BEATS = 2 (coalesced multi-beat INCR write bursts),
+#                 every property including WLAST/AWLEN and wr_done credit drain
+#   wburst_cover  reachability of a full coalesced multi-beat AW/W burst + completion
+#   burst         BMC depth 10, BURST_BEATS = 2, every property including read data (~40 s)
+#   burst_prove   unbounded (ABC PDR), BURST_BEATS = 2, CHECK_RDATA = 0 (~20 s)
+#   burst_data    unbounded (ABC PDR), BURST_BEATS = 2, MAX_OUT = 1, including read data (nightly)
+#   ids           BMC depth 10, BURST_BEATS = 2, LINES = 2, WR_IDS = 2, including read data
+#   ids_prove     unbounded (ABC PDR), BURST_BEATS = 2, LINES = 2, WR_IDS = 2, CHECK_RDATA = 0
+#   ids_cover     reachability: R and B out of issue order reach the core
 # Run: sby -f gml_axi_mem.sby <task>
 
 [tasks]
 prove
 cover
+narrow_prove
+wburst_prove
+wburst_ids_prove
+wburst_cover
 burst
 burst_prove
 burst_data
@@ -39,6 +35,11 @@ ids_cover
 prove: mode prove
 cover: mode cover
 cover: depth 16
+narrow_prove: mode prove
+wburst_prove: mode prove
+wburst_ids_prove: mode prove
+wburst_cover: mode cover
+wburst_cover: depth 16
 burst: mode bmc
 burst: depth 10
 burst_prove: mode prove
@@ -52,6 +53,10 @@ ids_cover: depth 16
 [engines]
 prove: abc pdr
 cover: smtbmc yices
+narrow_prove: abc pdr
+wburst_prove: abc pdr
+wburst_ids_prove: abc pdr
+wburst_cover: smtbmc yices
 burst: smtbmc yices
 burst_prove: abc pdr
 burst_data: abc pdr
@@ -60,10 +65,11 @@ ids_prove: abc pdr
 ids_cover: smtbmc yices
 
 [script]
-# GML_FORMAL_CORE: the embedded FIFOs assert their legal use (as in gml_core.sby) instead of loading
-# gml_fifo's stand-alone proof, whose environment assumptions would constrain the adapter under test
-# and bound every trace to fewer than 28 pushes per FIFO. gml_fifo.sby proves the FIFO itself.
 read_verilog -sv -formal -DGML_FORMAL_CORE gml_icg.sv gml_cg.sv gml_fifo.sv gml_axi_mem.sv gml_axi_mem_env.sv
+narrow_prove: chparam -set AXI_DATA_W 16 gml_axi_mem_env
+wburst_prove: chparam -set WR_BURST_BEATS 2 gml_axi_mem_env
+wburst_ids_prove: chparam -set BURST_BEATS 2 -set WR_BURST_BEATS 2 -set LINES 2 -set WR_IDS 2 -set CHECK_RDATA 0 gml_axi_mem_env
+wburst_cover: chparam -set WR_BURST_BEATS 2 gml_axi_mem_env
 burst: chparam -set BURST_BEATS 2 gml_axi_mem_env
 burst_prove: chparam -set BURST_BEATS 2 -set CHECK_RDATA 0 gml_axi_mem_env
 burst_data: chparam -set BURST_BEATS 2 -set MAX_OUT 1 gml_axi_mem_env
@@ -73,7 +79,6 @@ ids_cover: chparam -set BURST_BEATS 2 -set LINES 2 -set WR_IDS 2 gml_axi_mem_env
 prep -top gml_axi_mem_env
 flatten
 opt_clean
-# out-of-range part-select fill (x) becomes a free value, so the abc engine can take the model
 techmap t:$shiftx
 setundef -anyseq
 

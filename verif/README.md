@@ -1,8 +1,8 @@
 # RTL verification
 
 ```
-make rtl-lint        # Verilator -Wall (12 parameter sets + 3 adapter tops + burst AXI + the tops under GML_NO_PORT_DEFAULTS) + Yosys elaboration
-make rtl-test        # cocotb + Verilator regression against the cycle model (3,603 cases in 50 configs + golden-vector $readmemh test + unit testbenches in verif/unit/, ~170 s)
+make rtl-lint        # Verilator -Wall (16 parameter sets + 5 adapter tops + burst/narrow AXI + all 6 tops under GML_NO_PORT_DEFAULTS) + Yosys elaboration
+make rtl-test        # cocotb + Verilator regression against the cycle model (3,677 cases in 60 configs + golden-vector $readmemh test + unit testbenches in verif/unit/, ~170 s)
 make rtl-coverage    # the same with Verilator line + toggle coverage, merged per file (build/rtl-cov/summary.md, ~10 min)
 make formal          # SymbiYosys: clock-gating, FIFO, AXI4-Lite & CV-X-IF proofs, AXI4 master (cover, burst BMC, unbounded prove/burst_prove, and ids_cover/ids/ids_prove with an ID per line slot and write), epilogue lane vs TFLite, both roundings (gml_requant), T=4 core split (typically 3–12 min, but PDR variance can exceed 30 min)
 make formal-nightly  # SymbiYosys: T=4 core (shared, ack, ack_split, panel) + lazy clear csa1 + AXI4 burst read data (burst_data) (3–10 min each)
@@ -61,17 +61,27 @@ Each configuration in `test_rtl.py` builds the DUT once (in `build/rtl/<name>/`)
 | `t8_no_clock_gating` | `CLK_GATE = 0` (plain enable flops) | 74 |
 | `t8_axil` | `gml_top_axil`: AXI4-Lite slave register adapter + host/IRQ contract | 11 |
 | `t8_axil_prot` | `gml_top_axil` with `CHECK_PROT = 1`: privileged secure accesses work, unprivileged or non-secure ones get `SLVERR` and do not reach the registers | 2 |
-| `t8_xif` | `gml_top_xif`: CV-X-IF coprocessor instruction adapter (speculative/killed copies, random order, batched commit/kill) | 11 |
+| `t8_apb` | `gml_top_apb`: AMBA APB3/APB4 slave register adapter (`PSTRB`, 0 wait states) + host/IRQ contract | 8 |
+| `t8_apb_prot` | `gml_top_apb` with `CHECK_PROT = 1`: unprivileged or non-secure `PPROT` gets `PSLVERR` | 2 |
+| `t8_obi_32` | `gml_top_obi` (`OBI_DATA_W = 32`, `WR_RVALID = 1`): 4:1 narrow OBI memory master + error/orphan checks | 12 |
+| `t8_obi_64_sram` | `gml_top_obi` (`OBI_DATA_W = 64`, `WR_RVALID = 0`): 2:1 narrow SRAM-style OBI memory master | 3 |
+| `t8_xif` | `gml_top_xif` (`X_ISSUE_REGISTER_SPLIT = 1`): CV-X-IF coprocessor instruction adapter (speculative/killed copies, random order, batched commit/kill) | 11 |
+| `t8_xif_sync` | `gml_top_xif` (`X_ISSUE_REGISTER_SPLIT = 0`): synchronized ID/EX CV-X-IF mode (`CV32E40X`) | 8 |
+| `t8_root_cg` | `gml_top` with `ROOT_CG = 1`: built-in idle root clock gate on `u_core` + `test_en_i` scan override | 12 |
 | `t8_write_ack` | `WR_ACK = 1`, `WR_OUT_MAX = 2` with variable write-response latency | 30 |
 | `t8_write_ack_shared` | `WR_ACK = 1`, `WR_OUT_MAX = 1`, `SHARED_PORT = 1` | 9 |
 | `t8_axi` | `gml_top_axi`: AXI4-Lite registers + AXI4 memory master, ready stalls, zero-latency (`lat = 1`), `SLVERR` → `STATUS.BUS_ERR` | 29 |
 | `t8_axi_burst` | `gml_top_axi` with `BURST_BEATS = 4` and `ID_W = 4`: read line buffer, aligned bursts, back-to-back address reuse, read-after-write line invalidation, eviction of a still-valid line, multi-beat `SLVERR`, orphan burst abort | 21 |
 | `t8_axi_ids` | `gml_top_axi` with `BURST_BEATS = 4`, `WR_IDS = 4`, `ID_W = 3` (an ID per line slot and per write) against a slave that returns bursts and B responses of different IDs out of order with interleaved R beats, and checks that no ID gets a second transaction in flight: the `t8_axi_burst` cases plus two larger seeds, and 4-bit B cases | 26 |
 | `t8_axi_ids8` | The same with `LINES = 8`, `WR_IDS = 8`, `FIFO_DEPTH = 16`, `MAX_OUT = 32`, latency up to 12 | 6 |
+| `t8_axi_wburst` | `gml_top_axi` with `BURST_BEATS = 4`, `WR_BURST_BEATS = 4`, `WR_IDS = 4`, `ID_W = 3`: coalesced multi-beat INCR write bursts + out-of-order IDs | 12 |
+| `t8_axi_narrow32` | `gml_top_axi` with `AXI_DATA_W = 32` (4:1 narrow bus), `BURST_BEATS = 2`, `WR_BURST_BEATS = 2` | 12 |
+| `t8_axi_narrow64_ids` | `gml_top_axi` with `AXI_DATA_W = 64` (2:1 narrow bus), `BURST_BEATS = 4`, `WR_BURST_BEATS = 2`, `WR_IDS = 4`, `ID_W = 3` | 3 |
+| `t8_axi_addr64` | `gml_top_axi` with `MEM_ADDR_W = 48`: `ADDR_HI` (`0x01C`) 64-bit physical address reach | 2 |
 | `t32` | `T = 32` (1024 MACs/cycle, 512-bit ports) | 81 |
 | `t16` | `T = 16` (256 MACs/cycle, 256-bit ports), with 4-bit B cases | 121 |
 | `t4` | `T = 4` (16 MACs/cycle, 64-bit ports) | 150 |
-| **Total** | **50 configurations** (+ `test_vectors_readmemh`) | **3,603** |
+| **Total** | **60 configurations** (+ `test_vectors_readmemh` + `verif/unit/`) | **3,677** |
 
 Stalled cases are cycle-exact too: the testbench draws its grants from the model's `GrantSource` with the case's seed (`docs/golden-vectors.md`). It also checks OBI request stability: every ungranted request reappears unchanged the next cycle (except on `ABORT` or fatal error stop).
 
@@ -95,7 +105,7 @@ Before solving, the script keeps only the input cone of the assertions and assum
 - **Unbounded coverage-guided program fuzzing.** `t8_fuzz`, `t8_fuzz_panel_shared` and `t4_fuzz` run seeded random valid and illegal programs (`programs.fuzz_program`), but there is no coverage-guided generator.
 - **Data correctness in formal.** `gml_core.sby` proves structural invariants, not the arithmetic result; data correctness comes from the cycle-exact differential regression. The exception is the epilogue lane (`gml_requant.sby`).
 - **T > 4 formal.** The unbounded core proof is at T = 4; T = 8/16/32 are covered by simulation only.
-- **Real silicon.** CV-X-IF has not run on a real CVA6/CV32E40X, and there is no post-silicon test.
+- **CV-X-IF on CVA6.** `gml_top_xif` is co-simulated against OpenHW `CV32E40X` RTL (`bench/xif/`) and formally proved, but has not yet run on `CVA6` RTL, and there is no fabricated ASIC silicon test.
 
 ## Adding a case
 

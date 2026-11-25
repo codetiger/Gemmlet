@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from gemmlet.core import GrantSource
+import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import FallingEdge, ReadOnly, RisingEdge
 
@@ -62,6 +63,8 @@ class GmlTb:
             s.value = 0
         if hasattr(d, "ext_pending_i"):
             d.ext_pending_i.value = 0
+        if hasattr(d, "test_en_i"):
+            d.test_en_i.value = 0
         d.rd_gnt_i.value = 1
         d.wr_gnt_i.value = 1
         d.rst_ni.value = 0
@@ -316,6 +319,7 @@ class GmlTbAxi(GmlTbAxil):
     an ID (reads and writes together)."""
 
     reorder = False
+    expect_addr_hi = 0
 
     def core_handle(self):
         return self.dut.u_gml.u_gml.u_core
@@ -330,6 +334,8 @@ class GmlTbAxi(GmlTbAxil):
         Clock(d.clk_i, 10, unit="ns").start()
         for s in self.host_inputs():
             s.value = 0
+        if hasattr(d, "test_en_i"):
+            d.test_en_i.value = 0
         if hasattr(d, "m_rid_i"):
             d.m_rid_i.value = 0
         if hasattr(d, "m_bid_i"):
@@ -348,9 +354,10 @@ class GmlTbAxi(GmlTbAxil):
         rresp_err = i: the i-th read beat's R response is SLVERR."""
         gnt = GrantSource(stall, seed)
         d, W, H = self.dut, self.W, self.T // 2
+        AB = len(d.m_wstrb_o)
         assert mem_latency >= 1 and wr_resp_latency is not None and wr_resp_latency >= 1
         sram_lat = mem_latency - 1
-        size = W.bit_length() - 1
+        size = AB.bit_length() - 1
         padded = prog + bytes(self.prog_bytes - len(prog))     # NOP-pad the whole buffer (as the model)
         for i in range(0, len(padded), 4):
             await self.reg_write(REG_PROG + i, int.from_bytes(padded[i:i + 4], "little"))
@@ -359,6 +366,12 @@ class GmlTbAxi(GmlTbAxil):
         core = self.core
         rec = RunRecord()
         r_due, b_due = [], []                  # (due, ID, beat word, last) and (due, ID), in issue order
+        aw_q, w_q = [], []                     # accepted AW bursts (addr, beats, awid) and W beats (data, be, last)
+        w_acc = bytearray()                    # reassembled bytes across narrow sub-beats for rec.writes
+        w_acc_be = 0
+        w_acc_addr = 0
+        w_sub_cnt = 0
+        ratio = W // AB
         rng = random.Random(seed * 7919 + 1)
 
         def pick(due, now):
@@ -375,7 +388,40 @@ class GmlTbAxi(GmlTbAxil):
             return rng.choice(ready) if ready else None
 
         def in_flight():
-            return {e[1] for e in r_due} | {e[1] for e in b_due}
+            return {e[1] for e in r_due} | {e[1] for e in b_due} | {e[2] for e in aw_q}
+
+        def drain_aw_w(now_absc, now_cyc):
+            nonlocal w_acc, w_acc_be, w_acc_addr, w_sub_cnt
+            while aw_q and len(w_q) >= aw_q[0][1]:
+                base_a, nbeats, awid = aw_q.pop(0)
+                assert (base_a & 0xFFF) + nbeats * AB <= 4096, f"cycle {now_cyc}: AW burst crosses 4 KiB ({base_a:#x}, {nbeats})"
+                for bi in range(nbeats):
+                    wdata, wstrb, wlast = w_q.pop(0)
+                    assert wlast == int(bi == nbeats - 1), f"cycle {now_cyc}: bad WLAST {wlast} on beat {bi}/{nbeats}"
+                    ba = base_a + bi * AB
+                    raw = wdata.to_bytes(AB, "little")
+                    assert ba % AB == 0 and 0 <= ba and ba + AB <= len(mem), f"bad wr_addr {ba:#x} (mem {len(mem):#x})"
+                    for j in range(AB):
+                        if (wstrb >> j) & 1:
+                            mem[ba + j] = raw[j]
+                    if w_sub_cnt == 0:
+                        w_acc = bytearray()
+                        w_acc_be = 0
+                        w_acc_addr = ba
+                    w_acc.extend(raw)
+                    w_acc_be |= wstrb << (w_sub_cnt * AB)
+                    w_sub_cnt += 1
+                    if w_sub_cnt == ratio:
+                        lo = (w_acc_be & -w_acc_be).bit_length() - 1 if w_acc_be else 0
+                        n = w_acc_be.bit_count()
+                        assert lo in (0, self.T) and w_acc_be == ((1 << n) - 1) << lo, f"non-contiguous byte enables {w_acc_be:#x}"
+                        rec.writes.append((now_cyc, w_acc_addr + lo, n, bytes(w_acc[lo:lo + n])))
+                        w_sub_cnt = 0
+                if self.reorder:
+                    b_due.append((now_absc + wr_resp_latency + rng.randrange(12), awid))
+                else:
+                    b_due.append((now_absc + wr_resp_latency, awid))
+
         n_r = n_b = 0
         absc, cyc, started = 0, -1, False
         held_ar = held_aw = held_w = None
@@ -384,8 +430,10 @@ class GmlTbAxi(GmlTbAxil):
             if busy:
                 started = True
                 cyc += 1
-            elif started:
+            elif started and not val(d.u_axi.pending_o):
                 break
+            elif started:
+                cyc += 1
             if not started and absc > 32:
                 raise TimeoutError("BUSY never rose after START")
             if cyc > max_cycles or absc > max_cycles + 200:
@@ -400,14 +448,15 @@ class GmlTbAxi(GmlTbAxil):
             for name, now, held in (("AR", ar, held_ar), ("AW", aw, held_aw), ("W", w, held_w)):
                 assert held is None or now == held, f"cycle {cyc}: {name} changed or dropped before READY"
             assert ar is None or (ar[2], ar[3]) == (size, 1), f"cycle {cyc}: bad AR size/burst {ar}"
-            assert aw is None or (aw[1], aw[2], aw[3]) == (0, size, 1), f"cycle {cyc}: not a 1-beat INCR AW"
-            assert w is None or w[2] == 1
+            assert aw is None or (aw[2], aw[3]) == (size, 1), f"cycle {cyc}: bad AW size/burst {aw}"
             held_ar = ar if ar and not rd_gnt else None
             held_aw = aw if aw and not wr_gnt else None
             held_w = w if w and not wr_gnt else None
             if ar and rd_gnt:
-                addr, beats = ar[0], ar[1] + 1
-                assert (addr % W == 0 or val(core.stream_align_err)) and 0 <= addr and addr + W <= len(mem), f"bad AR addr {addr:#x} (mem {len(mem):#x})"
+                full_addr, beats = ar[0], ar[1] + 1
+                assert (full_addr >> 32) == self.expect_addr_hi, f"bad AR addr_hi {full_addr:#x}"
+                addr = full_addr & 0xFFFF_FFFF
+                assert (addr % W == 0 or val(core.stream_align_err)) and 0 <= addr and addr + AB <= len(mem), f"bad AR addr {addr:#x} (mem {len(mem):#x})"
                 arid = val(d.m_arid_o)
                 if self.reorder:
                     assert arid not in in_flight(), f"cycle {cyc}: AR on ID {arid}, which has a transaction in flight"
@@ -415,32 +464,28 @@ class GmlTbAxi(GmlTbAxil):
                 else:
                     base_due = max(absc + sram_lat, r_due[-1][0] + 1 if r_due else 0)
                 for b in range(beats):
-                    ba = addr + b * W
-                    chunk = mem[ba:ba + W].tobytes()
-                    if len(chunk) < W:
-                        chunk += bytes(W - len(chunk))
+                    ba = addr + b * AB
+                    chunk = mem[ba:ba + AB].tobytes()
+                    if len(chunk) < AB:
+                        chunk += bytes(AB - len(chunk))
                     r_due.append((base_due + b, arid, int.from_bytes(chunk, "little"), int(b == beats - 1)))
-            if (ar and rd_gnt) if ar else val(core.rd_gnt_i):
-                raddr = val(core.rd_addr_o)
+            if (rd_gnt and val(d.u_axi.rd_req_i)) if ar else val(d.u_axi.rd_gnt_o):
+                raddr_full = val(d.u_axi.rd_addr_i)
+                assert (raddr_full >> 32) == self.expect_addr_hi, f"bad rd_addr_hi {raddr_full:#x}"
+                raddr = raddr_full & 0xFFFF_FFFF
                 assert (raddr % W == 0 or val(core.stream_align_err)) and 0 <= raddr and raddr + W <= len(mem), f"bad rd_addr {raddr:#x} (mem {len(mem):#x})"
                 rec.reads.append((cyc, raddr))
-            if (aw and wr_gnt) or (w and wr_gnt):
-                assert aw and w, f"cycle {cyc}: AW and W of a write accepted in different cycles"
-                addr, (data, be, _) = aw[0], w
-                raw = data.to_bytes(W, "little")
-                assert addr % W == 0 and 0 <= addr and addr + W <= len(mem), f"bad wr_addr {addr:#x} (mem {len(mem):#x})"
-                lo = (be & -be).bit_length() - 1 if be else 0
-                n = be.bit_count()
-                assert lo in (0, self.T) and be == ((1 << n) - 1) << lo, f"non-contiguous byte enables {be:#x}"
-                for j in range(lo, lo + n):
-                    mem[addr + j] = raw[j]
-                rec.writes.append((cyc, addr + lo, n, raw[lo:lo + n]))
+            if aw and wr_gnt:
+                full_waddr = aw[0]
+                assert (full_waddr >> 32) == self.expect_addr_hi, f"bad AW addr_hi {full_waddr:#x}"
                 awid = val(d.m_awid_o)
                 if self.reorder:
                     assert awid not in in_flight(), f"cycle {cyc}: AW on ID {awid}, which has a transaction in flight"
-                    b_due.append((absc + wr_resp_latency + rng.randrange(12), awid))
-                else:
-                    b_due.append((absc + wr_resp_latency, awid))
+                aw_q.append((full_waddr & 0xFFFF_FFFF, aw[1] + 1, awid))
+            if w and wr_gnt:
+                w_q.append(w)
+            if (aw and wr_gnt) or (w and wr_gnt):
+                drain_aw_w(absc, cyc)
             if val(core.mac_start):
                 rf, cf = val(core.beat_rf), val(core.beat_cf)
                 r, c = (self.T if rf else H), (self.T if cf else H)
@@ -470,9 +515,15 @@ class GmlTbAxi(GmlTbAxil):
             assert val(d.m_rready_o) and val(d.m_bready_o)
             await FallingEdge(d.clk_i)
             absc += 1
-        while r_due or b_due:                                  # in flight when the core stopped (error)
+        while r_due or b_due or aw_q:                          # in flight when the core stopped (error)
             if absc > max_cycles + 400:
                 raise TimeoutError("post-stop AXI drain did not finish")
+            d.m_arready_i.value = d.m_awready_i.value = d.m_wready_i.value = 1
+            if val(d.m_awvalid_o):
+                aw_q.append((val(d.m_awaddr_o) & 0xFFFF_FFFF, val(d.m_awlen_o) + 1, val(d.m_awid_o)))
+            if val(d.m_wvalid_o):
+                w_q.append((val(d.m_wdata_o), val(d.m_wstrb_o), val(d.m_wlast_o)))
+            drain_aw_w(absc, cyc)
             d.m_rresp_i.value = d.m_bresp_i.value = 0
             i = pick(r_due, absc)
             d.m_rvalid_i.value = int(i is not None)
@@ -490,7 +541,7 @@ class GmlTbAxi(GmlTbAxil):
         d.m_rvalid_i.value = d.m_bvalid_i.value = 0
         d.m_rresp_i.value = d.m_bresp_i.value = 0
         d.m_arready_i.value = d.m_awready_i.value = d.m_wready_i.value = 1
-        rec.cycles = cyc + 1
+        rec.cycles = val(core.perf_cycles_o) if val(core.perf_cycles_o) else (cyc + 1)
         rec.status = await self.reg_read(REG_STATUS)
         for k, a in REG_PERF.items():
             rec.perf[k] = await self.reg_read(a)
@@ -507,6 +558,7 @@ class GmlTbXif(GmlTb):
     issue's id and rd."""
 
     OPCODE = 0b0001011                                 # custom-0, funct7 = 0
+    sync_mode = False                                  # X_ISSUE_REGISTER_SPLIT = 0 (CV32E40X)
 
     def __init__(self, dut, tile: int, prog_bytes: int = PROG_BYTES):
         super().__init__(dut, tile, prog_bytes)
@@ -539,12 +591,55 @@ class GmlTbXif(GmlTb):
         ours = opcode is None
         xid = self.next_id
         self.next_id = (self.next_id + 1) % 16
-        reg_at, commit_at = (int(x) for x in self.rng.integers(0, 4, 2))
-        d.x_issue_valid_i.value, d.x_issue_req_instr_i.value = 1, self._instr(read, opcode)
-        d.x_issue_req_id_i.value, d.x_issue_req_hartid_i.value = xid, 0
-        d.x_result_ready_i.value = 0
-        reg_done = commit_done = False
-        t = 0
+        if self.sync_mode:
+            # CV32E40X synchronized issue+register: stall one cycle if rs2 is not yet valid on a write
+            d.x_issue_valid_i.value, d.x_issue_req_instr_i.value = 1, self._instr(read, opcode)
+            d.x_issue_req_id_i.value, d.x_issue_req_hartid_i.value = xid, 0
+            d.x_register_valid_i.value, d.x_register_id_i.value, d.x_register_hartid_i.value = 1, xid, 0
+            d.x_register_rs0_i.value, d.x_register_rs1_i.value = addr, data
+            d.x_result_ready_i.value = 0
+            if ours and not read:
+                d.x_register_rs_valid_i.value = 0b01
+                d.x_commit_valid_i.value = 0
+                await ReadOnly()
+                assert not val(d.x_issue_ready_o) and not val(d.x_register_ready_o), "accepted without rs2 valid"
+                await FallingEdge(d.clk_i)
+            d.x_register_rs_valid_i.value = 0b11
+            commit_at = int(self.rng.integers(0, 3))
+            d.x_commit_valid_i.value = int(commit_at == 0)
+            d.x_commit_id_i.value, d.x_commit_hartid_i.value, d.x_commit_kill_i.value = xid, 0, int(kill)
+            await ReadOnly()
+            assert val(d.x_issue_ready_o) and val(d.x_register_ready_o), "CV-X-IF sync issue not ready"
+            assert val(d.x_issue_resp_accept_o) == int(ours)
+            await FallingEdge(d.clk_i)
+            d.x_issue_valid_i.value = d.x_register_valid_i.value = 0
+            for t in range(1, commit_at + 1):
+                d.x_commit_valid_i.value = int(t == commit_at)
+                d.x_commit_id_i.value, d.x_commit_hartid_i.value, d.x_commit_kill_i.value = xid, 0, int(kill)
+                await ReadOnly()
+                access = val(xif.reg_req_o) and val(xif.reg_gnt_i)
+                assert not (access and (kill or not ours))
+                await FallingEdge(d.clk_i)
+                if access and at_access:
+                    d.x_commit_valid_i.value = 0
+                    d.x_result_ready_i.value = 1
+                    return 0
+            d.x_commit_valid_i.value = 0
+            if at_access and not kill and ours:
+                await ReadOnly()
+                access = val(xif.reg_req_o) and val(xif.reg_gnt_i)
+                await FallingEdge(d.clk_i)
+                d.x_result_ready_i.value = 1
+                return 0
+            reg_done = commit_done = True
+            t = commit_at + 1
+        else:
+            reg_at, commit_at = (int(x) for x in self.rng.integers(0, 4, 2))
+            d.x_issue_valid_i.value, d.x_issue_req_instr_i.value = 1, self._instr(read, opcode)
+            d.x_issue_req_id_i.value, d.x_issue_req_hartid_i.value = xid, 0
+            d.x_result_ready_i.value = 0
+            reg_done = commit_done = False
+            t = 0
         while not (reg_done and commit_done):
             if t > 0:
                 d.x_issue_valid_i.value = 0
@@ -615,3 +710,224 @@ class GmlTbXif(GmlTb):
 
     async def reg_read(self, addr: int) -> int:
         return await self._op(True, addr)
+
+
+class GmlTbApb(GmlTb):
+    """Drives gml_top_apb: registers reached through AMBA APB3/APB4 (PSEL/PENABLE/PREADY, PSTRB,
+    PPROT). Checks 0-wait-state completion and PSLVERR rejection under CHECK_PROT = 1."""
+
+    PROT = 0b001
+
+    def core_handle(self):
+        return self.dut.u_gml.u_core
+
+    def host_inputs(self):
+        d = self.dut
+        return (d.s_psel_i, d.s_penable_i, d.s_paddr_i, d.s_pwrite_i, d.s_pwdata_i,
+                d.s_pstrb_i, d.s_pprot_i)
+
+    async def _finish_start_apb(self):
+        d = self.dut
+        d.s_penable_i.value = 1
+        await ReadOnly()
+        assert val(d.s_pready_o) == 1 and val(d.s_pslverr_o) == 0
+        await FallingEdge(d.clk_i)
+        d.s_psel_i.value = d.s_penable_i.value = 0
+
+    async def reg_write(self, addr: int, data: int, be: int = 0xF, prot: int | None = None, expect_err: int = 0):
+        d = self.dut
+        if val(d.s_psel_i):
+            await FallingEdge(d.clk_i)
+        d.s_psel_i.value, d.s_penable_i.value = 1, 0
+        d.s_paddr_i.value, d.s_pwrite_i.value, d.s_pwdata_i.value = addr, 1, data
+        d.s_pstrb_i.value = be
+        d.s_pprot_i.value = self.PROT if prot is None else prot
+        await ReadOnly()
+        assert val(d.s_pready_o) == 0, "PREADY high during SETUP"
+        await FallingEdge(d.clk_i)
+        d.s_penable_i.value = 1
+        for _ in range(16):
+            await ReadOnly()
+            rdy, err = val(d.s_pready_o), val(d.s_pslverr_o)
+            await FallingEdge(d.clk_i)
+            if rdy:
+                assert err == expect_err, f"PSLVERR {err}, expected {expect_err}"
+                d.s_psel_i.value = d.s_penable_i.value = 0
+                return
+        raise TimeoutError("APB write hung")
+
+    async def start_cmd(self):
+        d = self.dut
+        if val(d.s_psel_i):
+            await FallingEdge(d.clk_i)
+        d.s_psel_i.value, d.s_penable_i.value = 1, 0
+        d.s_paddr_i.value, d.s_pwrite_i.value, d.s_pwdata_i.value = REG_CTRL, 1, 1
+        d.s_pstrb_i.value, d.s_pprot_i.value = 0xF, self.PROT
+        await FallingEdge(d.clk_i)
+        cocotb.start_soon(self._finish_start_apb())
+
+    async def reg_read(self, addr: int, prot: int | None = None, expect_err: int = 0) -> int:
+        d = self.dut
+        if val(d.s_psel_i):
+            await FallingEdge(d.clk_i)
+        d.s_psel_i.value, d.s_penable_i.value = 1, 0
+        d.s_paddr_i.value, d.s_pwrite_i.value, d.s_pstrb_i.value = addr, 0, 0
+        d.s_pprot_i.value = self.PROT if prot is None else prot
+        await ReadOnly()
+        assert val(d.s_pready_o) == 0, "PREADY high during SETUP"
+        await FallingEdge(d.clk_i)
+        d.s_penable_i.value = 1
+        for _ in range(16):
+            await ReadOnly()
+            rdy, data, err = val(d.s_pready_o), val(d.s_prdata_o), val(d.s_pslverr_o)
+            await FallingEdge(d.clk_i)
+            if rdy:
+                assert err == expect_err, f"PSLVERR {err}, expected {expect_err}"
+                d.s_psel_i.value = d.s_penable_i.value = 0
+                return data
+        raise TimeoutError("APB read hung")
+
+
+class GmlTbObi(GmlTb):
+    """Drives gml_top_obi: native 32-bit OBI register slave + unified OBI_DATA_W-bit OBI memory
+    master (gml_obi_mem, with WR_RVALID = 1 or 0)."""
+
+    wr_rvalid = True
+
+    def core_handle(self):
+        return self.dut.u_gml.u_core
+
+    def host_inputs(self):
+        d = self.dut
+        return (d.reg_req_i, d.reg_we_i, d.reg_addr_i, d.reg_be_i, d.reg_wdata_i,
+                d.m_rvalid_i, d.m_rdata_i, d.m_err_i)
+
+    async def start(self):
+        d = self.dut
+        Clock(d.clk_i, 10, unit="ns").start()
+        for s in self.host_inputs():
+            s.value = 0
+        if hasattr(d, "test_en_i"):
+            d.test_en_i.value = 0
+        d.m_gnt_i.value = 1
+        d.rst_ni.value = 0
+        for _ in range(3):
+            await RisingEdge(d.clk_i)
+        await FallingEdge(d.clk_i)
+        d.rst_ni.value = 1
+
+    async def run(self, mem, prog, mem_latency, max_cycles=2_000_000, stall=0.0, seed=0,
+                  wr_resp_latency=None, bus_err=None, rresp_err=None):
+        gnt = GrantSource(stall, seed)
+        d, W, H = self.dut, self.W, self.T // 2
+        OB = len(d.m_be_o)
+        ratio = W // OB
+        sram_lat = max(mem_latency - 1, 1)
+        w_lat = max(wr_resp_latency or 1, 1)
+        padded = prog + bytes(self.prog_bytes - len(prog))
+        for i in range(0, len(padded), 4):
+            await self.reg_write(REG_PROG + i, int.from_bytes(padded[i:i + 4], "little"))
+        await self.start_cmd()
+
+        core = self.core
+        rec = RunRecord()
+        resp_due = []                          # (due_absc, word_int, is_wr)
+        w_acc = bytearray()
+        w_acc_be = 0
+        w_acc_addr = 0
+        w_sub_cnt = 0
+        n_r = n_w = 0
+        absc, cyc, started = 0, -1, False
+        held_m = None
+        while True:
+            busy = val(core.busy_o)
+            if busy:
+                started = True
+                cyc += 1
+            elif started and not val(d.u_obi.pending_o):
+                break
+            elif started:
+                cyc += 1
+            if not started and absc > 32:
+                raise TimeoutError("BUSY never rose after START")
+            if cyc > max_cycles or absc > max_cycles + 400:
+                raise TimeoutError("OBI core did not finish")
+            mg, _ = (int(g) for g in gnt.next()) if busy else (1, 1)
+            d.m_gnt_i.value = mg
+            mreq = val(d.m_req_o)
+            mcur = (val(d.m_addr_o), val(d.m_we_o), val(d.m_be_o), val(d.m_wdata_o)) if mreq else None
+            assert held_m is None or mcur == held_m, f"cycle {cyc}: OBI master request changed before gnt"
+            held_m = mcur if mcur and not mg else None
+
+            if mcur and mg and not mcur[1] and val(d.u_obi.cur_sub) == 0 and not val(d.u_obi.cur_orph):
+                rec.reads.append((cyc, val(d.u_obi.rd_addr_i)))
+
+            if mcur and mg:
+                maddr, mwe, mbe, mwdata = mcur
+                assert maddr % OB == 0 and 0 <= maddr and maddr + OB <= len(mem), f"bad m_addr {maddr:#x}"
+                if not mwe:
+                    chunk = mem[maddr:maddr + OB].tobytes()
+                    due = max(absc + sram_lat, resp_due[-1][0] + 1 if resp_due else 0)
+                    resp_due.append((due, int.from_bytes(chunk, "little"), False))
+                else:
+                    raw = mwdata.to_bytes(OB, "little")
+                    for j in range(OB):
+                        if (mbe >> j) & 1:
+                            mem[maddr + j] = raw[j]
+                    if w_sub_cnt == 0:
+                        w_acc = bytearray()
+                        w_acc_be = 0
+                        w_acc_addr = maddr
+                    w_acc.extend(raw)
+                    w_acc_be |= mbe << (w_sub_cnt * OB)
+                    w_sub_cnt += 1
+                    if w_sub_cnt == ratio:
+                        lo = (w_acc_be & -w_acc_be).bit_length() - 1 if w_acc_be else 0
+                        n = w_acc_be.bit_count()
+                        assert lo in (0, self.T) and w_acc_be == ((1 << n) - 1) << lo
+                        rec.writes.append((cyc, w_acc_addr + lo, n, bytes(w_acc[lo:lo + n])))
+                        w_sub_cnt = 0
+                    if self.wr_rvalid:
+                        due = max(absc + w_lat, resp_due[-1][0] + 1 if resp_due else 0)
+                        resp_due.append((due, 0, True))
+
+            if val(core.mac_start):
+                rf, cf = val(core.beat_rf), val(core.beat_cf)
+                r, c = (self.T if rf else H), (self.T if cf else H)
+                rec.mac_starts.append((cyc, f"{r}x{c}x{self.T * self.T // (r * c)}"))
+
+            d.m_err_i.value = 0
+            if resp_due and resp_due[0][0] <= absc:
+                _, rword, is_wr = resp_due.pop(0)
+                d.m_rvalid_i.value = 1
+                d.m_rdata_i.value = rword
+                if not is_wr:
+                    if rresp_err is not None and n_r == rresp_err:
+                        d.m_err_i.value = 1
+                    n_r += 1
+                else:
+                    if bus_err is not None and n_w == bus_err:
+                        d.m_err_i.value = 1
+                    n_w += 1
+            else:
+                d.m_rvalid_i.value = 0
+            await FallingEdge(d.clk_i)
+            absc += 1
+
+        while resp_due:
+            d.m_err_i.value = 0
+            if resp_due[0][0] <= absc:
+                _, rword, _ = resp_due.pop(0)
+                d.m_rvalid_i.value = 1
+                d.m_rdata_i.value = rword
+            else:
+                d.m_rvalid_i.value = 0
+            await FallingEdge(d.clk_i)
+            absc += 1
+        d.m_rvalid_i.value = d.m_err_i.value = 0
+        d.m_gnt_i.value = 1
+        rec.cycles = val(core.perf_cycles_o) if val(core.perf_cycles_o) else (cyc + 1)
+        rec.status = await self.reg_read(REG_STATUS)
+        for k, a in REG_PERF.items():
+            rec.perf[k] = await self.reg_read(a)
+        return rec

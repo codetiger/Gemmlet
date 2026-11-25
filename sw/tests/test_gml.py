@@ -36,7 +36,7 @@ class Info(ctypes.Structure):
     _fields_ = [(f, ctypes.c_uint32) for f in
                 ("tile", "port_bytes", "fifo_depth", "macq_depth", "shared_port", "prog_bytes",
                  "walk_cols", "epilogue", "epi_lanes", "perf", "wr_ack", "wr_out_max", "acc_csa",
-                 "mac_pipe", "panel_bytes", "round1", "b_int4")]
+                 "mac_pipe", "panel_bytes", "round1", "b_int4", "addr_hi")]
 
 
 class Requant(ctypes.Structure):
@@ -541,4 +541,130 @@ def test_layer_api_needs_the_epilogue(lib):
     bad = Requant(rq.bias, rq.m0, rq.shift, 0, -128, 127, 2)                   # unknown rounding
     assert lib.gml_layer_prepare(ctypes.byref(plan), ptr(ws), 0, ctypes.byref(info), ptr(a), 8, ptr(a), 8,
                                 8, 8, 8, ctypes.byref(bad)) == 19
+
+
+@pytest.mark.parametrize("tile", [4, 8, 16, 32])
+def test_rv32_swar32_packing_parity(tmp_path_factory, tile):
+    """Force the 32-bit SWAR transpose4 path (-DGML_FORCE_32BIT_SWAR, used on RV32) across all tile
+    sizes, including full/partial panels and fused im2col convolutions (c % 4 == 0 and c % 4 != 0)."""
+    if CC is None:
+        pytest.skip("no C compiler")
+    out = tmp_path_factory.mktemp("gml32") / "libgml32.so"
+    subprocess.run([CC, *FLAGS, "-DGML_FORCE_32BIT_SWAR", "-shared", "-fPIC",
+                    "-o", str(out), str(ROOT / "sw" / "gml.c")], check=True)
+    so32 = ctypes.CDLL(str(out))
+    u8p = ctypes.POINTER(ctypes.c_uint8)
+    so32.gml_pack_a.argtypes = [u8p, u8p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_size_t, ctypes.c_uint32]
+    so32.gml_pack_a_conv.argtypes = [u8p, u8p, ctypes.POINTER(TqConv), ctypes.c_uint32]
+    rng = np.random.default_rng(700 + tile)
+    for m in (tile // 2, tile, 2 * tile, 2 * tile + tile // 2, 3 * tile + 1):
+        for k in (1, 3, 4, 5, 8, 12, 19, 32):
+            a = rng.integers(0, 256, (m, k)).astype(np.uint8)
+            pyref = pack_a(a.view(np.int8), kp(k), tile)
+            dst = np.full(len(pyref), 0xAA, np.uint8)
+            so32.gml_pack_a(ptr(dst), ptr(a), m, k, k, tile)
+            assert np.array_equal(dst, pyref), (tile, m, k)
+    for (h, w, c, kh, kw, s) in ((7, 6, 4, 3, 3, 1), (8, 5, 12, 3, 3, 2), (6, 6, 3, 3, 3, 1), (5, 7, 8, 1, 1, 1)):
+        ho, wo = -(-h // s), -(-w // s)
+        ph, pw = max((ho - 1) * s + kh - h, 0) // 2, max((wo - 1) * s + kw - w, 0) // 2
+        x = rng.integers(-128, 128, (h, w, c)).astype(np.int8)
+        zp = int(rng.integers(-128, 128))
+        pyref = pack_a(im2col(x, kh, kw, s, s, ph, pw, ho, wo, zp), kp(kh * kw * c), tile)
+        g = TqConv(h, w, c, kh, kw, s, s, ph, pw, ho, wo, zp)
+        dst = np.full(len(pyref), 0xAA, np.uint8)
+        so32.gml_pack_a_conv(ptr(dst), ptr(np.ascontiguousarray(x).view(np.uint8)), ctypes.byref(g), tile)
+        assert np.array_equal(dst, pyref), (tile, h, w, c, kh, kw, s)
+
+
+def _find_rv_clang():
+    for cand in (shutil.which("clang"), "/opt/homebrew/opt/llvm/bin/clang"):
+        if cand and Path(cand).is_file():
+            res = subprocess.run([cand, "--print-targets"], capture_output=True, text=True)
+            if "riscv32" in res.stdout and "riscv64" in res.stdout:
+                return cand
+    return None
+
+
+def test_riscv_freestanding_zero_libgcc(tmp_path):
+    """Cross-compile sw/gml.c (both MMIO and -DGML_XIF) for RV32IMC and RV64IMC with -ffreestanding
+    -fno-builtin and verify zero external symbol references (no __udivdi3, __umoddi3, __muldi3, or libc)."""
+    rv_cc = _find_rv_clang()
+    if rv_cc is None:
+        pytest.skip("no clang with riscv32/riscv64 target support")
+    nm = shutil.which("llvm-nm") or "/opt/homebrew/opt/llvm/bin/llvm-nm"
+    if not Path(nm).is_file():
+        nm = shutil.which("nm")
+    for target, march, mabi in (("riscv32-unknown-elf", "rv32imc", "ilp32"),
+                                ("riscv64-unknown-elf", "rv64imc", "lp64")):
+        for xif in (False, True):
+            obj = tmp_path / f"gml_{march}{'_xif' if xif else ''}.o"
+            cmd = [rv_cc, f"--target={target}", f"-march={march}", f"-mabi={mabi}",
+                   *FLAGS, "-ffreestanding", "-fno-builtin",
+                   *(["-DGML_XIF"] if xif else []),
+                   "-c", "-o", str(obj), str(ROOT / "sw" / "gml.c")]
+            subprocess.run(cmd, check=True)
+            if nm:
+                undef = subprocess.check_output([nm, "-u", str(obj)], text=True).strip()
+                assert undef == "", f"unexpected undefined runtime symbols in {obj.name}:\n{undef}"
+
+
+def test_wait_fn_and_addr_hi(lib):
+    """Checks interrupt-driven wait_fn callback lifecycle and 64-bit ADDR_HI / ws_phys helpers."""
+    WAIT_CB = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)
+    lib.gml_set_wait_fn.argtypes = [WAIT_CB, ctypes.c_void_p]
+    lib.gml_set_addr_hi.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(Info), ctypes.c_uint32]
+    lib.gml_set_addr_hi.restype = ctypes.c_int
+    lib.gml_set_ws_addr.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(Info), ctypes.c_uint64,
+                                    ctypes.c_size_t, ctypes.POINTER(ctypes.c_uint32)]
+    lib.gml_set_ws_addr.restype = ctypes.c_int
+
+    regs = (ctypes.c_uint32 * 256)()
+    regs[0] = 0x474D0001
+    # 32-bit-only build (HW_CONFIG[21] = 0)
+    regs[1] = (16 << 24) | (3 << 16) | (4 << 8) | 8
+    info = Info()
+    assert lib.gml_probe(regs, ctypes.byref(info)) == 0 and info.addr_hi == 0
+    assert lib.gml_set_addr_hi(regs, ctypes.byref(info), 0) == 0
+    assert lib.gml_set_addr_hi(regs, ctypes.byref(info), 1) == 22              # GML_ERR_UNSUPPORTED
+    lo = ctypes.c_uint32(0xDEAD)
+    assert lib.gml_set_ws_addr(regs, ctypes.byref(info), 0x1_0000_0000, 4096, ctypes.byref(lo)) == 22
+
+    # 64-bit-capable build (HW_CONFIG[21] = 1)
+    regs[1] |= (1 << 21)
+    assert lib.gml_probe(regs, ctypes.byref(info)) == 0 and info.addr_hi == 1
+    assert lib.gml_set_ws_addr(regs, ctypes.byref(info), 0x0000_0002_8000_1000, 4096, ctypes.byref(lo)) == 0
+    assert regs[0x01C // 4] == 2 and lo.value == 0x8000_1000
+    # Rejects workspace crossing a 4 GiB boundary
+    assert lib.gml_set_ws_addr(regs, ctypes.byref(info), 0x0000_0002_FFFF_F800, 4096, ctypes.byref(lo)) == 19
+    # Rejects ADDR_HI write while BUSY
+    regs[3] = 0x1
+    assert lib.gml_set_addr_hi(regs, ctypes.byref(info), 5) == 21              # GML_ERR_BUSY
+    regs[3] = 0x0
+
+    # Interrupt-driven wait_fn: verifies IRQ_EN armed before START, wait_fn wakes into DONE, and IRQ cleared
+    _, prog, _ = build_gemm(np.zeros((8, 8), np.int8), np.zeros((8, 8), np.int8))
+    p = np.frombuffer(prog, np.uint8).copy()
+    waits = []
+
+    def on_wait(_user):
+        waits.append((regs[0x010 // 4], regs[0x008 // 4]))
+        regs[3] = 0x2                                                          # hardware sets STATUS.DONE
+        regs[0x014 // 4] = 0x1                                                 # IRQ_STATUS.DONE
+        return 0
+
+    cb_ok = WAIT_CB(on_wait)
+    cb_to = WAIT_CB(lambda _u: 1)                                              # immediate wait timeout
+    try:
+        lib.gml_set_wait_fn(cb_ok, None)
+        assert lib.gml_run(regs, ctypes.byref(info), ptr(p), len(p), 4) == 0
+        assert waits == [(0x7, 0x1)]                                           # IRQ_EN=0x7, START=1 before wait
+        assert regs[0x010 // 4] == 0 and regs[0x014 // 4] == 0x7               # IRQ_EN cleared & W1C issued
+
+        regs[3] = 0x0
+        lib.gml_set_wait_fn(cb_to, None)
+        assert lib.gml_run(regs, ctypes.byref(info), ptr(p), len(p), 4) == 18  # GML_ERR_TIMEOUT
+        assert regs[0x008 // 4] == 0x2 and regs[0x010 // 4] == 0               # ABORT issued & IRQ_EN cleared
+    finally:
+        lib.gml_set_wait_fn(WAIT_CB(0), None)
+
 

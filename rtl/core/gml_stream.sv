@@ -106,7 +106,12 @@ module gml_stream #(
     output logic          scmd_idle_o,     // stream command queues empty after this cycle's pops
     output logic          pending_o,       // reads in flight, stale reads dropping, or panel replay valid
     output logic          drop_busy_o,     // waiting for stale reads from a prior aborted run
-    output logic          align_err_o
+    output logic          align_err_o,
+`ifndef GML_NO_PORT_DEFAULTS
+    input  logic          test_en_i = 1'b0
+`else
+    input  logic          test_en_i
+`endif
 );
   // ---------------------------------------------------------------- command queues
   gml_pkg::scmd_t ha, hb, unused_a1, unused_b1;
@@ -115,13 +120,13 @@ module gml_stream #(
 
   /* verilator lint_off PINCONNECTEMPTY */  // the next heads are for REG_HEADS users
   gml_fifo #(.WIDTH(gml_pkg::SCMD_W), .DEPTH(SCMD_DEPTH), .CLK_GATE(CLK_GATE)) u_scmd_a (
-      .clk_i, .rst_ni, .clear_i,
+      .clk_i, .rst_ni, .clear_i, .test_en_i,
       .push_i(scmd_a_push_i), .data_i(scmd_a_i), .pop_i({1'b0, load_a}),
       .head0_o(ha), .next0_o(), .next1_o(), .head1_o(unused_a1), .count_o(cnt_a));
   /* verilator lint_on PINCONNECTEMPTY */
   /* verilator lint_off PINCONNECTEMPTY */  // the next heads are for REG_HEADS users
   gml_fifo #(.WIDTH(gml_pkg::SCMD_W), .DEPTH(SCMD_DEPTH), .CLK_GATE(CLK_GATE)) u_scmd_b (
-      .clk_i, .rst_ni, .clear_i,
+      .clk_i, .rst_ni, .clear_i, .test_en_i,
       .push_i(scmd_b_push_i), .data_i(scmd_b_i), .pop_i({1'b0, load_b}),
       .head0_o(hb), .next0_o(), .next1_o(), .head1_o(unused_b1), .count_o(cnt_b));
   /* verilator lint_on PINCONNECTEMPTY */
@@ -252,7 +257,7 @@ module gml_stream #(
   assign tag    = tag_v[0];
   /* verilator lint_off PINCONNECTEMPTY */  // the next heads are for REG_HEADS users
   gml_fifo #(.WIDTH(TGW), .DEPTH(MAXINF)) u_tag (
-      .clk_i, .rst_ni, .clear_i,
+      .clk_i, .rst_ni, .clear_i, .test_en_i,
       .push_i(rd_fire_o && !(bypass && rd_rvalid_i)), .data_i(tag_in),
       .pop_i({1'b0, rd_rvalid_i && !bypass && !drop}),
       .head0_o(tag_head), .next0_o(), .next1_o(), .head1_o(unused_tag1), .count_o(tag_cnt));
@@ -282,14 +287,14 @@ module gml_stream #(
       logic we, gclk;
       logic [VB-1:0] q;
       assign we = wr_en && 32'(pwr_idx) == i;
-      gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i, .en_i(we), .gclk_o(gclk));
+      gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i, .en_i(we), .test_en_i, .gclk_o(gclk));
       always_ff @(posedge gclk) begin
         if (we || CLK_GATE) q <= rd_rdata_i;
       end
       assign pmem[i] = q;
     end
     logic gclk_rd;
-    gml_cg #(.EN(CLK_GATE)) u_cg_rd (.clk_i, .en_i(pb_fire), .gclk_o(gclk_rd));
+    gml_cg #(.EN(CLK_GATE)) u_cg_rd (.clk_i, .en_i(pb_fire), .test_en_i, .gclk_o(gclk_rd));
     always_ff @(posedge gclk_rd) begin
       if (pb_fire || CLK_GATE) pb_data_q <= pmem[act_a_q ? prd_idx_q : '0];
     end

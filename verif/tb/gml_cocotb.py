@@ -32,7 +32,7 @@ from gemmlet.programs import NOT_A_PRODUCT, edge_program, fuzz_program  # noqa: 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bench" / "e2e"))
 
-from gml_tb import REG_CTRL, REG_PROG, REG_STATUS, GmlTb, GmlTbAxi, GmlTbAxil, GmlTbXif, val  # noqa: E402
+from gml_tb import REG_CTRL, REG_PROG, REG_STATUS, GmlTb, GmlTbApb, GmlTbAxi, GmlTbAxil, GmlTbObi, GmlTbXif, val  # noqa: E402
 
 DT = {"s8": np.int8, "u8": np.uint8, "s4": np.int8, "u4": np.uint8}    # s4 / u4: 4-bit B (MODE[11])
 RANGE = {"s8": (-128, 128), "u8": (0, 256), "s4": (-8, 8), "u4": (0, 16)}
@@ -132,8 +132,9 @@ def first_diff(xs, ys):
 
 
 def hw_config2(rtl: dict, host: str) -> int:
-    """HW_CONFIG2 (spec 6.4) for these RTL parameters; gml_top_axi builds the core with WR_ACK = 1."""
-    t, axi = rtl.get("T", 8), host in ("axi", "axi_burst", "axi_ids")
+    """HW_CONFIG2 (spec 6.4) for these RTL parameters; gml_top_axi / gml_top_obi build with WR_ACK = 1."""
+    t = rtl.get("T", 8)
+    axi = host in ("axi", "axi_burst", "axi_ids", "axi_narrow", "axi_addr64", "obi", "obi_sram")
     wr_out = rtl.get("WR_OUT_MAX", rtl.get("MAX_OUT", 16) if axi else 15)
     lanes = rtl.get("EPI_LANES", 0)               # 0: no epilogue (MODE[9], MODE[10] reserved)
     return (0b1001 | (0b0110 if lanes else 0) | rtl.get("PERF", 1) << 4 | (1 if axi else rtl.get("WR_ACK", 0)) << 5
@@ -149,13 +150,21 @@ async def check_host_contract(tb, dut, params, host, perf_off: bool, check_prot:
     assert ((hw >> 8) & 0xFF) == params.get("fifo_depth", 8)
     assert ((hw >> 16) & 0xF) == params.get("mac_queue_depth", 4)
     assert ((hw >> 20) & 0x1) == int(params.get("shared_port", False))
+    rtl_cfg = json.loads(os.environ.get("GML_RTL_PARAMS", "{}"))
+    assert ((hw >> 21) & 0x1) == int(rtl_cfg.get("MEM_ADDR_W", 32) > 32)
     assert ((hw >> 24) & 0xFF) * 4 == params.get("prog_bytes", 64)
     hw2 = await tb.reg_read(0x018)
-    want2 = hw_config2(json.loads(os.environ.get("GML_RTL_PARAMS", "{}")), host)
+    want2 = hw_config2(rtl_cfg, host)
     assert hw2 == want2, f"HW_CONFIG2 {hw2:#010x}, expected {want2:#010x}"
-    if host != "xif":
+    if host not in ("xif", "xif_sync"):
         assert await tb.reg_read(0x000 + 2) == 0x474D_0001
         assert await tb.reg_read(0x004 + 1) == hw
+    if rtl_cfg.get("MEM_ADDR_W", 32) > 32:
+        await tb.reg_write(0x01C, 0x2345)
+        assert await tb.reg_read(0x01C) == 0x2345
+        tb.expect_addr_hi = 0x2345
+    else:
+        assert await tb.reg_read(0x01C) == 0x0
 
     await tb.reg_write(0x010, 0x0)
     await tb.reg_write(0x014, 0x3)
@@ -211,13 +220,17 @@ async def check_host_contract(tb, dut, params, host, perf_off: bool, check_prot:
         assert await tb.reg_read(0x010) == 0x0
 
     if check_prot:
-        # CHECK_PROT = 1: an unprivileged (AxPROT[0] = 0) or non-secure (AxPROT[1] = 1) access gets
-        # SLVERR and never reaches the registers; a privileged secure one works as before
+        # CHECK_PROT = 1: an unprivileged (PROT[0] = 0) or non-secure (PROT[1] = 1) access gets
+        # SLVERR / PSLVERR and never reaches the registers; a privileged secure one works as before
         await tb.reg_write(0x010, 0x1)
         for prot in (0b000, 0b011, 0b010):
-            await tb._write_addr(0x010, 0x2, 0xF, prot=prot)
-            await tb._write_resp(expect=2)
-            assert await tb.reg_read(0x010, prot=prot, expect=2) == 0
+            if host == "apb":
+                await tb.reg_write(0x010, 0x2, 0xF, prot=prot, expect_err=1)
+                assert await tb.reg_read(0x010, prot=prot, expect_err=1) == 0
+            else:
+                await tb._write_addr(0x010, 0x2, 0xF, prot=prot)
+                await tb._write_resp(expect=2)
+                assert await tb.reg_read(0x010, prot=prot, expect=2) == 0
         assert await tb.reg_read(0x010) == 0x1
         await tb.reg_write(0x010, 0x0)
 
@@ -273,17 +286,18 @@ async def check_burst_special(tb, dut, params):
             break
         await FallingEdge(dut.clk_i)
     assert val(dut.m_arvalid_o), "expected AR valid before ABORT"
+    ar_beats = val(dut.m_arlen_o) + 1
     dut.m_rid_i.value = val(dut.m_arid_o)                  # the orphan burst's ID
     await tb.reg_write(REG_CTRL, 2)
     dut.m_arready_i.value = 1
     await FallingEdge(dut.clk_i)
     st = await tb.reg_read(REG_STATUS)
     assert (st & 0x1) == 0 and (st & 0x10) != 0, f"expected BUSY=0, PENDING=1 after ABORT, got {st:#x}"
-    for b in range(4):
+    for b in range(ar_beats):
         dut.m_rvalid_i.value = 1
         dut.m_rdata_i.value = 0xDEADBEEF
         dut.m_rresp_i.value = 2
-        dut.m_rlast_i.value = int(b == 3)
+        dut.m_rlast_i.value = int(b == ar_beats - 1)
         await FallingEdge(dut.clk_i)
     dut.m_rvalid_i.value = 0
     dut.m_rresp_i.value = 0
@@ -301,15 +315,22 @@ async def gemm_cases(dut):
     cases = json.loads(os.environ["GML_CASES"])
     host = os.environ.get("GML_HOST", "native")
     case_filter = os.environ.get("GML_CASE")
-    burst = host in ("axi_burst", "axi_ids")
-    tb = {"axil": GmlTbAxil, "axi": GmlTbAxi, "axi_burst": GmlTbAxi, "axi_ids": GmlTbAxi, "xif": GmlTbXif}.get(
+    burst = host in ("axi_burst", "axi_ids", "axi_narrow", "obi", "obi_sram")
+    tb = {"axil": GmlTbAxil, "apb": GmlTbApb, "obi": GmlTbObi, "obi_sram": GmlTbObi,
+          "axi": GmlTbAxi, "axi_burst": GmlTbAxi, "axi_ids": GmlTbAxi,
+          "axi_narrow": GmlTbAxi, "axi_addr64": GmlTbAxi,
+          "xif": GmlTbXif, "xif_sync": GmlTbXif}.get(
         host, GmlTb
     )(dut, params["tile"], params.get("prog_bytes", 64))
     tb.reorder = host == "axi_ids"
+    if host == "xif_sync":
+        tb.sync_mode = True
+    if host == "obi_sram":
+        tb.wr_rvalid = False
     await tb.start()
     if not case_filter:
         await check_host_contract(tb, dut, params, host, perf_off, check_prot)
-        if burst:
+        if host in ("axi_burst", "axi_ids"):
             await check_burst_special(tb, dut, params)
     failures = []
     for case in cases:
@@ -334,7 +355,7 @@ async def gemm_cases(dut):
         if case_filter and case_filter not in name:
             continue
         try:
-            rec = await tb.run(mem, prog, case["lat"], max_cycles=2 * s.cycles + 200,
+            rec = await tb.run(mem, prog, case["lat"], max_cycles=(8 if burst else 2) * s.cycles + 400,
                                stall=stall, seed=case["seed"],
                                wr_resp_latency=p.wr_resp_latency if p.wr_ack else None,
                                **({"bus_err": case["bus_err"]} if "bus_err" in case else {}),
@@ -364,8 +385,10 @@ async def gemm_cases(dut):
             errs.append("final memory differs from model")
         if burst:
             b0 = layout["b_base"]
+            e0 = layout.get("epi_base")
             checks = (("reads A", [a for _, a in rec.reads if a < b0], [a for _, a in ev["rd"] if a < b0]),
-                      ("reads B", [a for _, a in rec.reads if a >= b0], [a for _, a in ev["rd"] if a >= b0]),
+                      ("reads B", [a for _, a in rec.reads if a >= b0 and (e0 is None or a < e0)],
+                       [a for _, a in ev["rd"] if a >= b0 and (e0 is None or a < e0)]),
                       ("writes", [w[1:] for w in rec.writes], [w[1:] for w in ev["wr"]]),
                       ("mac starts", [m for _, m in rec.mac_starts], [m for _, m in ev["start"]]))
         else:

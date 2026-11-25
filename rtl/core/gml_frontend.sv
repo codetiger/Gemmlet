@@ -54,7 +54,12 @@ module gml_frontend #(
     output logic                    stall_o,         // front end stalled (CFG, full MAC or stream command queue)
     output logic                    retire_o,        // an instruction retired this cycle
     output logic                    error_o,         // pulse: illegal program
-    output logic [3:0]              err_code_o
+    output logic [3:0]              err_code_o,
+`ifndef GML_NO_PORT_DEFAULTS
+    input  logic                    test_en_i = 1'b0
+`else
+    input  logic                    test_en_i
+`endif
 );
   // ---------------------------------------------------------------- state
   logic [PCW-1:0] pc_q;
@@ -496,7 +501,7 @@ module gml_frontend #(
   // The NUM_CFG gates hang off one gate open for any CFG write or clear (each enable implies it),
   // so their clock pins see only those cycles.
   logic gclk_cfg;
-  gml_cg #(.EN(CLK_GATE)) u_cg_cfg (.clk_i, .en_i(cfg_clear_i || cfg_we), .gclk_o(gclk_cfg));
+  gml_cg #(.EN(CLK_GATE)) u_cg_cfg (.clk_i, .en_i(cfg_clear_i || cfg_we), .test_en_i, .gclk_o(gclk_cfg));
   // Bits OP_CFG never accepts as 1 (ERR_CFG_VAL above) hold 0 from reset, so they are not built:
   // K < 2^(32 - L2T), M and N < 2^(16 + L2T), MODE below its reserved bits (and without MODE[9],
   // MODE[10] in a build without the epilogue), EPI_OUT[31:24]. CFG readback is unchanged.
@@ -513,7 +518,7 @@ module gml_frontend #(
     logic        we, gclk;
     logic [31:0] q;
     assign we = cfg_clear_i || (cfg_we && 32'(arg) == i);
-    gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i(gclk_cfg), .en_i(we), .gclk_o(gclk));
+    gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i(gclk_cfg), .en_i(we), .test_en_i, .gclk_o(gclk));
     always_ff @(posedge gclk or negedge rst_ni) begin
       if (!rst_ni)              q <= '0;
       else if (we || CLK_GATE)  q <= cfg_clear_i ? '0 : imm & LIVE;

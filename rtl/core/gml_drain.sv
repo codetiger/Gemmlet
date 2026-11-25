@@ -66,7 +66,12 @@ module gml_drain #(
     output logic            clear_bank_sel_o,
     output logic            active_o,
     output logic            active_next_o,
-    output logic            align_err_o
+    output logic            align_err_o,
+`ifndef GML_NO_PORT_DEFAULTS
+    input  logic            test_en_i = 1'b0
+`else
+    input  logic            test_en_i
+`endif
 );
   localparam int RCW = L2T + 1;
   /* verilator lint_off UNUSEDSIGNAL */
@@ -256,7 +261,7 @@ module gml_drain #(
     end
 
     logic gclk_e1, gclk_e2, gclk_e3, gclk_e4, gclk_eb;
-    gml_cg #(.EN(CLK_GATE)) u_cg_e1 (.clk_i, .en_i(e_enter), .gclk_o(gclk_e1));
+    gml_cg #(.EN(CLK_GATE)) u_cg_e1 (.clk_i, .en_i(e_enter), .test_en_i, .gclk_o(gclk_e1));
     always_ff @(posedge gclk_e1) begin
       if (e_enter || CLK_GATE) begin
         s1_xs_q     <= s1_xs_n;
@@ -264,7 +269,7 @@ module gml_drain #(
         s1_right_q  <= s1_right_n;
       end
     end
-    gml_cg #(.EN(CLK_GATE)) u_cg_e2 (.clk_i, .en_i(pv_q[0] && !frz), .gclk_o(gclk_e2));
+    gml_cg #(.EN(CLK_GATE)) u_cg_e2 (.clk_i, .en_i(pv_q[0] && !frz), .test_en_i, .gclk_o(gclk_e2));
     always_ff @(posedge gclk_e2) begin
       if ((pv_q[0] && !frz) || CLK_GATE) begin
         s2_hh_q     <= s2_hh_n;
@@ -276,7 +281,7 @@ module gml_drain #(
         s2_right_q  <= s1_right_q;
       end
     end
-    gml_cg #(.EN(CLK_GATE)) u_cg_e3 (.clk_i, .en_i(pv_q[1] && !frz), .gclk_o(gclk_e3));
+    gml_cg #(.EN(CLK_GATE)) u_cg_e3 (.clk_i, .en_i(pv_q[1] && !frz), .test_en_i, .gclk_o(gclk_e3));
     always_ff @(posedge gclk_e3) begin
       if ((pv_q[1] && !frz) || CLK_GATE) begin
         s3_x_q      <= s3_x_n;
@@ -285,14 +290,14 @@ module gml_drain #(
         s3_right_q  <= s2_right_q;
       end
     end
-    gml_cg #(.EN(CLK_GATE)) u_cg_e4 (.clk_i, .en_i(pv_q[2] && !frz), .gclk_o(gclk_e4));
+    gml_cg #(.EN(CLK_GATE)) u_cg_e4 (.clk_i, .en_i(pv_q[2] && !frz), .test_en_i, .gclk_o(gclk_e4));
     always_ff @(posedge gclk_e4) begin
       if ((pv_q[2] && !frz) || CLK_GATE) begin
         s4_sh_q <= s4_sh_n;
         s4_up_q <= s4_up_n;
       end
     end
-    gml_cg #(.EN(CLK_GATE)) u_cg_eb (.clk_i, .en_i(pv_q[3] && !frz), .gclk_o(gclk_eb));
+    gml_cg #(.EN(CLK_GATE)) u_cg_eb (.clk_i, .en_i(pv_q[3] && !frz), .test_en_i, .gclk_o(gclk_eb));
     always_ff @(posedge gclk_eb) begin
       if ((pv_q[3] && !frz) || CLK_GATE) begin
         for (int g = 0; g < G; g++)
@@ -420,7 +425,7 @@ module gml_drain #(
 
   // staged word: written when a word is produced, read only while stg_v_q
   logic gclk_stg;
-  gml_cg #(.EN(CLK_GATE)) u_cg_stg (.clk_i, .en_i(produce), .gclk_o(gclk_stg));
+  gml_cg #(.EN(CLK_GATE)) u_cg_stg (.clk_i, .en_i(produce), .test_en_i, .gclk_o(gclk_stg));
   always_ff @(posedge gclk_stg) begin
     if (produce || CLK_GATE) begin
       stg_addr_q <= (paddr & ~(out_int8 ? 32'(T) : 32'd0)) + (phalf ? 32'(W) : 32'd0);

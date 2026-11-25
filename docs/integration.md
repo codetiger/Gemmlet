@@ -18,8 +18,10 @@ or a DFT wrapper.
 | --- | --- |
 | `gml_top` | Native memory ports, register port exposed. Pair with your own bus bridge and tightly coupled SRAM. |
 | `gml_top_axil` | `gml_top` + AXI4-Lite register slave; memory ports stay native (SRAM). |
-| `gml_top_axi` | `gml_top` + AXI4-Lite registers + AXI4 memory master. Use for a bus-attached SoC. |
-| `gml_top_xif` | `gml_top` + CV-X-IF register access; memory ports stay native. Reference adapter. |
+| `gml_top_apb` | `gml_top` + AMBA APB3/APB4 register slave (`PSTRB`, `PPROT`, 0 wait states); memory ports stay native (SRAM). |
+| `gml_top_obi` | `gml_top` + native 32-bit OBI register slave + unified `OBI_DATA_W`-bit OBI v1.x memory master (`gml_obi_mem`, e.g. 32 or 64-bit for CV32E40P/X, Ibex, PULP). |
+| `gml_top_axi` | `gml_top` + AXI4-Lite registers + AXI4 memory master (`AXI_DATA_W` = 32, 64 or `2T×8` bits; `MEM_ADDR_W` = 32..64; read line bursts and coalesced write bursts). Use for a bus-attached SoC. |
+| `gml_top_xif` | `gml_top` + ratified CORE-V-XIF v1.0 register access (`X_ISSUE_REGISTER_SPLIT = 1` for CVA6, `0` for CV32E40X); memory ports native or paired with `gml_obi_mem` (`bench/xif/`). |
 
 The core is a coprocessor: the host writes a 50-byte program, starts it, and waits for `DONE` or the
 interrupt. There is no register file, no compiler, and no operating-system interface.
@@ -27,17 +29,19 @@ interrupt. There is no register file, no compiler, and no operating-system inter
 ## 2. Clock, reset and power
 
 - One clock domain. `clk_i` is the core clock; `rst_ni` is asynchronous and active low. Synchronize
-  reset release to `clk_i` in the SoC. In `gml_top_axi`, `gml_axi_mem` must be reset in the same
-  domain as the AXI interconnect; resetting `gml_axi_mem` alone while an AXI transaction is in flight
-  violates the AXI handshake rules.
-- `gml_core` is idle and has no transactions in flight when `STATUS.PENDING = 0` (`STATUS[4] = 0`,
-  which requires `BUSY = 0`, all read tags drained, all `WR_ACK` write responses returned, and
-  `ext_pending_i = 0`). If you want to gate the core clock externally, gate only when
-  `STATUS.PENDING = 0`, and split `gml_top` into `gml_regs` (always clocked) and `gml_core` (gated when
-  `PENDING = 0`); gating the whole `gml_top` also blocks register access. This split is not provided out of the box.
-- `CLK_GATE = 1` uses `rtl/common/gml_icg.sv`. It is a simulation/generic-synthesis model with no
-  test enable. For scan, replace it with the library ICG cell and connect the test enable to the
-  SoC scan-mode signal. `gml_cg` and the formal pattern check must be updated together.
+  reset release to `clk_i` in the SoC. In `gml_top_axi` / `gml_top_obi`, the memory master must be
+  reset in the same domain as the interconnect; resetting it alone while a transaction is in flight
+  violates the bus handshake rules.
+- **Built-in root clock gating (`ROOT_CG = 1`).** Setting `ROOT_CG = 1` on `gml_top*` instantiates an
+  internal root clock gate (`u_cg_core`) that shuts off `gml_core`'s clock once idle (`!busy &&
+  !core_pending && !start && !abort && !done` plus a 5-cycle post-idle hold) while keeping `gml_regs`
+  clocked for zero-latency register access. `STATUS.PENDING = 0` (`STATUS[4] = 0`) marks full core +
+  adapter quiescence.
+- **DFT scan-enable (`test_en_i`).** Optional `test_en_i` (defaults to `0` unless `GML_NO_PORT_DEFAULTS`
+  is defined) is threaded through `gml_top*` and every `gml_cg` / `gml_icg` cell (`en_i || test_en_i`
+  in simulation/generic synthesis; `.SE(test_en_i)` on `OPENROAD_CLKGATE` in ORFS). Replace
+  `rtl/common/gml_icg.sv` with your foundry's technology ICG cell and connect `test_en_i` to your SoC
+  scan-enable signal.
 - The operand SRAM is outside `gml_top`. Its clock and power are your responsibility.
 
 ## 3. Register port
@@ -79,12 +83,16 @@ have drained before starting a new run or reusing A/B/C memory. Performance coun
 
 `irq_o = |(IRQ_STATUS & IRQ_EN)`. `IRQ_STATUS` is write-1-to-clear (hardware set wins over a
 same-cycle W1C on the same bit). Bits: 0 done, 1 error, 2 bus error (when `STATUS.ERROR` is set at
-the end of a run, both bit 1 and bit 0 latch). A typical handler reads `STATUS`, clears
-`IRQ_STATUS`, and wakes the waiting thread.
+the end of a run, both bit 1 and bit 0 latch). A typical handler masks the CPU's interrupt enable or
+clears `IRQ_STATUS` and wakes the waiting thread; `gml_set_wait_fn(wait_fn, user)` in `sw/gml.c`
+automates clearing/enabling `IRQ_EN = 0x7` around `START` for `wfi` or RTOS sleep (`bench/xif/`).
 
 ### Capability discovery
 
-`HW_CONFIG` reports `T`, `FIFO_DEPTH`, `MACQ_DEPTH`, `SHARED_PORT` and `PROG_BYTES`. `HW_CONFIG2`
+`HW_CONFIG` reports `T`, `FIFO_DEPTH`, `MACQ_DEPTH`, `SHARED_PORT`, `ADDR_HI` (`[21]`, 1 when
+`MEM_ADDR_W > 32`), and `PROG_BYTES`. On RV64 systems with `MEM_ADDR_W > 32`, write the upper physical
+address bits `[MEM_ADDR_W-1:32]` to `ADDR_HI` (`0x01C`, idle-writable) via `gml_set_addr_hi` or
+`gml_set_ws_addr` before `START`. `HW_CONFIG2`
 reports the features (`[0]` column-major walk, `MODE[8]`; `[1]` TFLite epilogue, `MODE[9]`;
 `[2]` the epilogue's single rounding, `MODE[10]`; `[3]` 4-bit B, `MODE[11]`)
 and the build options `PERF` (`[4]`), `WR_ACK` (`[5]`), `ACC_FORM` (`[6]`, 1 = carry-save),
@@ -162,25 +170,33 @@ cycles from AR to the first R beat; `FIFO_DEPTH = 16` with 8 line slots then add
 cached-memory SoC: read bursts of a cache line, `WR_IDS > 0` if the fabric serializes one ID, a bus
 at least as wide as the port (2T bytes) and, if A is reused across a tile row, the panel buffer.
 
-## 5. AXI4 master (`gml_top_axi`)
+## 5. AXI4 and OBI memory masters (`gml_top_axi`, `gml_top_obi`)
 
-The adapter is an AXI4 master with a W-byte data bus:
+`gml_axi_mem` (`gml_top_axi`) is a parameterized AXI4 master supporting native (`2T×8`) or narrower
+(`AXI_DATA_W` = 32 or 64-bit) data buses and 32..64-bit physical addresses (`MEM_ADDR_W`):
 
-- Reads: one aligned `BURST_BEATS`-beat INCR burst per line when `BURST_BEATS > 1`, or one single-beat
-  INCR per port word when `BURST_BEATS = 1` (default). Bursts are aligned to their own size, so
-  `BURST_BEATS × W ≤ 4 KiB` keeps a burst inside the AXI 4 KiB boundary. `gml_axi_mem` checks that
-  `BURST_BEATS` is a power of two, that `BURST_BEATS × W ≤ 4 KiB`, `ID_W ≥ 1`, `MAX_OUT ≥ 1`, that
-  `LINES` is a power of two of at least 2, and that `WR_IDS > 0` comes with `BURST_BEATS > 1` and
-  enough ID bits, at elaboration, and refuses to build otherwise.
+- **Narrow-bus serialization (`AXI_DATA_W < 2T×8`):** each wide port word is serialized across
+  `RATIO = (2T×8) / AXI_DATA_W` narrow AXI4 beats (`ARLEN` and `AWLEN` scaled by `RATIO`, read beats
+  reassembled per ID, write strobes sliced per beat), allowing `T = 8` (128-bit port) to drop directly
+  onto 32-bit or 64-bit RISC-V system buses without external width converters.
+- **Reads (`BURST_BEATS`):** one aligned `BURST_BEATS`-word INCR burst per line when `BURST_BEATS > 1`,
+  or one `RATIO`-beat INCR per port word when `BURST_BEATS = 1` (default). `gml_axi_mem` checks at
+  elaboration that `BURST_BEATS × W ≤ 4 KiB` and `BURST_BEATS × RATIO ≤ 256`.
 - **Burst over-read (`BURST_BEATS > 1`):** because bursts are aligned to `BURST_BEATS × W` bytes and
   always fetch a full line, the last burst of an A or B panel can read up to
   `(BURST_BEATS - 1) × W` bytes past the end of the packed operand buffer (or before its start if a
   panel is not line-aligned). Ensure at least `(BURST_BEATS - 1) × W` bytes before and after the
   operand buffers are mapped to normal readable memory (never a read-sensitive MMIO peripheral or an
   unmapped decode hole that returns `DECERR`/`SLVERR`).
-- Writes: one single-beat INCR per drain write, with `WSTRB = wr_be_o`.
+- **Writes (`WR_BURST_BEATS`):** single-word INCR (`WR_BURST_BEATS = 1`, default) or coalesced INCR
+  bursts of up to `WR_BURST_BEATS` consecutive W-byte words (`WR_BURST_BEATS > 1`, never crossing a
+  4 KiB boundary, auto-flushed on non-contiguous addresses, `flush_o`, or 3 idle cycles).
 - `RREADY` and `BREADY` are always 1; the core never back-pressures a response.
 - `ARREADY`, `AWREADY`/`WREADY` act as the core's `gnt`.
+- **Unified OBI master (`gml_obi_mem`, `gml_top_obi`):** for pure-OBI RV32/RV64 cores (CV32E40P,
+  CV32E40X, Ibex, PULP), `gml_obi_mem` arbitrates reads and writes round-robin onto one `OBI_DATA_W`-bit
+  OBI v1.x master (`WR_RVALID = 1` when writes return `m_rvalid_i`, `0` for SRAM-style read-only
+  `m_rvalid_i`).
 
 **Signals.** The adapter drives `ARPROT`/`AWPROT`, `ARCACHE`/`AWCACHE`, `ARQOS`/`AWQOS` and
 `ARREGION`/`AWREGION` (region = 0) as constants. `AxUSER` is not exposed; tie it off in a wrapper if your
@@ -229,9 +245,11 @@ profile's energy or area from a different configuration.
 
 | Top | Adapter-specific parameters | Notes |
 | --- | --- | --- |
-| `gml_top_axil` | `CHECK_PROT = 0` | Set `CHECK_PROT = 1` to reject unprivileged/non-secure AXI4-Lite accesses with `SLVERR`. |
-| `gml_top_axi` | `BURST_BEATS = 1`, `MAX_OUT = 16`, `ID_W = 1`, `LINES = 4`, `WR_IDS = 0`, `AXPROT = 3'b000`, `AXCACHE = 4'b0000`, `AXQOS = 4'b0000`, `CHECK_PROT = 0` | Forces `WR_ACK = 1` and `WR_OUT_MAX = MAX_OUT` on `gml_top`. `LINES` and `WR_IDS`: section 5. |
-| `gml_top_xif` | `X_ID_WIDTH = 4`, `X_HARTID_WIDTH = 1`, `OPCODE = 7'b0001011` (`custom-0`), `FUNCT7 = 7'b0000000` | Implements the OpenHW `core-v-xif` issue/commit/result subset (`core-v-xif` commit `8a46f9a`, pre-v1.0 draft). For CV32E40X or CVA6, map the flat ports (`x_issue_*`, `x_commit_*`, `x_result_*`) to `cv32e40x_if_xif` in a thin SV interface shim and tie `x_compressed_ready_o = 0`, `x_mem_valid_o = 0`. |
+| `gml_top_axil` | `ADDR_W = 12`, `CHECK_PROT = 0`, `MEM_ADDR_W = 32` | Set `CHECK_PROT = 1` to reject unprivileged/non-secure AXI4-Lite accesses with `SLVERR`. |
+| `gml_top_apb` | `ADDR_W = 12`, `CHECK_PROT = 0`, `MEM_ADDR_W = 32` | Zero-wait-state AMBA APB3/APB4 slave (`PSTRB`, `PPROT`; `CHECK_PROT = 1` rejects unprivileged/non-secure accesses with `PSLVERR`). |
+| `gml_top_obi` | `OBI_DATA_W = 32`, `MEM_ADDR_W = 32`, `MAX_OUT = 16`, `WR_RVALID = 1` | Native 32-bit OBI register slave + unified `OBI_DATA_W`-bit OBI memory master (`WR_RVALID = 0` for SRAM-style read-only `rvalid`). |
+| `gml_top_axi` | `AXI_DATA_W = 2T*8`, `MEM_ADDR_W = 32`, `BURST_BEATS = 1`, `WR_BURST_BEATS = 1`, `MAX_OUT = 16`, `ID_W = 1`, `LINES = 4`, `WR_IDS = 0`, `AXPROT = 3'b000`, `AXCACHE = 4'b0000`, `AXQOS = 4'b0000`, `CHECK_PROT = 0` | Forces `WR_ACK = 1` and `WR_OUT_MAX = MAX_OUT` on `gml_top`. `LINES` and `WR_IDS`: section 5. |
+| `gml_top_xif` | `X_ID_WIDTH = 4`, `X_HARTID_WIDTH = 1`, `X_ISSUE_REGISTER_SPLIT = 1`, `OPCODE = 7'b0001011` (`custom-0`), `FUNCT7 = 7'b0000000`, `MEM_ADDR_W = 32` | Ratified CORE-V-XIF v1.0: set `X_ISSUE_REGISTER_SPLIT = 1` for decoupled issue/register pipelines (`CVA6`) and `0` for synchronized ID/EX pipelines (`CV32E40X`; reference SoC in `bench/xif/`). |
 
 ## 7. Verification and bring-up
 
@@ -251,20 +269,20 @@ profile's energy or area from a different configuration.
   left to the host.
 - The panel buffer (`PANEL_BYTES > 0`) is experimental and uses flip-flops (about `8 × PANEL_BYTES`;
   the regression covers up to 2048 bytes, and nothing limits larger values).
-- `rtl/common/gml_icg.sv` is a simulation/generic-synthesis model with no DFT scan-enable (`SE`/`TE`)
-  pin; replace it with the foundry's technology ICG cell and wire `TE` for scan insertion (§2).
+- `rtl/common/gml_icg.sv` is a simulation/generic-synthesis model (`OPENROAD_CLKGATE` in ORFS) with
+  `test_en_i` wired across `gml_top*`; replace `gml_icg.sv` with your foundry's technology ICG cell
+  for ASIC tapeout (§2).
 - `AxUSER` is not exposed on `gml_top_axi`; tie it off in a wrapper if required.
 - Cached memory is supported for correctness; its speed depends on the SoC: on the Chipyard Rocket
   SoC a 64³ GEMM runs at 70.7% with `WR_IDS = 4` on the system bus and 24.0% with one ID on the front
   bus (section 4).
-- The optional input ports `ext_pending_i` (`gml_top*`) and `flush_i` (`gml_axi_mem`) have a default
-  value (`= 1'b0`) in their declarations. Some tools reject input port defaults (Verilator 5.022,
-  Chipyard 1.15.0's; Verilator 5.054 accepts them). For those, define `GML_NO_PORT_DEFAULTS`
-  (`+define+GML_NO_PORT_DEFAULTS`, or `` `define `` ahead of the sources) and connect the ports
-  (tie them to 0 for an SRAM); the RTL is otherwise unchanged. Lint with the define flags a port
-  left unconnected (`PINMISSING`). `bench/chipyard/gemmlet/Gemmlet.scala` uses it.
+- The optional input ports `ext_pending_i` and `test_en_i` (`gml_top*`), `flush_i` (`gml_axi_mem`),
+  and `m_err_i` (`gml_obi_mem`) have a default value (`= 1'b0`) in their declarations. Some tools
+  reject input port defaults (Verilator 5.022, Chipyard 1.15.0's; Verilator 5.054 accepts them). For
+  those, define `GML_NO_PORT_DEFAULTS` (`+define+GML_NO_PORT_DEFAULTS`, or `` `define `` ahead of the
+  sources) and connect the ports (tie them to 0 if unused); the RTL is otherwise unchanged. Lint with
+  the define flags a port left unconnected (`PINMISSING`). `bench/chipyard/gemmlet/Gemmlet.scala` uses it.
 - T=16 closes at 741 MHz on ASAP7 (775 MHz post-route); T=32 has no PPA record.
-- CV-X-IF (`gml_xif_regs`, `core-v-xif` `8a46f9a` subset) has not been validated on a real
-  CVA6/CV32E40X pipeline.
-- APB and RoCC adapters are not included.
+- A RoCC adapter is not yet included (`gml_top_axi` / `gml_top_axil` / `gml_top_apb` / `gml_top_obi` /
+  `gml_top_xif` cover MMIO and CORE-V-XIF).
 - There is no compiler; the host packs operands and writes the program.

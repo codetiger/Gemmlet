@@ -5,12 +5,14 @@
 //
 //   0x000 ID          RO  0x474D_0001 ("GM", register-map version 1)
 //   0x004 HW_CONFIG   RO  [7:0] T, [15:8] FIFO_DEPTH, [19:16] MACQ_DEPTH, [20] SHARED_PORT,
-//                         [31:24] PROG_BYTES / 4.  Port width W = 2T bytes.
+//                         [21] ADDR_HI (MEM_ADDR_W > 32), [31:24] PROG_BYTES / 4.  W = 2T bytes.
 //   0x018 HW_CONFIG2  RO  build options and features: [0] column walk
 //                         (MODE[8]), [1] epilogue (MODE[9]), [2] its single rounding (MODE[10]),
 //                         [3] 4-bit B (MODE[11]), [4] PERF, [5] WR_ACK, [6] carry-save
 //                         (ACC_FORM), [7] MAC_PIPE = 1, [15:8] WR_OUT_MAX, [19:16] log2 EPI_LANES,
 //                         [31:20] PANEL_BYTES / W.  Other bits 0.
+//   0x01C ADDR_HI     RW  upper physical address bits [MEM_ADDR_W-1:32] when MEM_ADDR_W > 32
+//                         (writable while !BUSY && !PENDING; reads 0 when MEM_ADDR_W == 32)
 //   0x008 CTRL        WO  bit 0 START, bit 1 ABORT
 //   0x00C STATUS      RO  bit 0 BUSY, bit 1 DONE (sticky until START), bit 2 ERROR, bit 3 BUS_ERR
 //                         (an interconnect error response since START, sticky), bit 4 PENDING
@@ -28,6 +30,7 @@ module gml_regs #(
     parameter bit SHARED_PORT = 1'b0,
     parameter int PROG_BYTES  = 64,
     parameter bit CLK_GATE    = 1'b1,    // one clock gate per program-buffer byte (gml_cg)
+    parameter int MEM_ADDR_W  = 32,      // memory address width [32, 64]; > 32 enables ADDR_HI (0x01C)
     // reported in HW_CONFIG2 only
     parameter int ACC_FORM    = gml_pkg::ACC_CPA,
     parameter bit WR_ACK      = 1'b0,
@@ -35,7 +38,8 @@ module gml_regs #(
     parameter int PANEL_BYTES = 0,
     parameter int MAC_PIPE    = 2,
     parameter bit PERF        = 1'b1,
-    parameter int EPI_LANES   = 0
+    parameter int EPI_LANES   = 0,
+    localparam int HI_W       = (MEM_ADDR_W > 32) ? (MEM_ADDR_W - 32) : 1
 ) (
     input  logic                    clk_i,
     input  logic                    rst_ni,
@@ -53,6 +57,7 @@ module gml_regs #(
     output logic                    start_o,
     output logic                    abort_o,
     output logic [PROG_BYTES*8-1:0] prog_o,
+    output logic [HI_W-1:0]         addr_hi_o,
     input  logic                    busy_i,
     input  logic                    pending_i,
     input  logic                    done_i,
@@ -60,10 +65,16 @@ module gml_regs #(
     input  logic [3:0]              err_code_i,
     input  logic                    bus_err_i,   // pulse: an error response from the interconnect
     input  logic [gml_pkg::NUM_CFG*32-1:0] cfg_i,
-    input  logic [5*32-1:0]         perf_i       // {writes, reads, beats, instret, cycles}
+    input  logic [5*32-1:0]         perf_i,      // {writes, reads, beats, instret, cycles}
+`ifndef GML_NO_PORT_DEFAULTS
+    input  logic                    test_en_i = 1'b0
+`else
+    input  logic                    test_en_i
+`endif
 );
+  localparam bit HAS_HI = MEM_ADDR_W > 32;
   localparam logic [31:0] ID = 32'h474D_0001;
-  localparam logic [31:0] HW_CONFIG = {8'(PROG_BYTES / 4), 3'b0, SHARED_PORT, 4'(MACQ_DEPTH),
+  localparam logic [31:0] HW_CONFIG = {8'(PROG_BYTES / 4), 2'b0, HAS_HI, SHARED_PORT, 4'(MACQ_DEPTH),
                                        8'(FIFO_DEPTH), 8'(T)};
   localparam int WR_OUT_REP = WR_OUT_MAX > 255 ? 255 : WR_OUT_MAX;
   localparam bit EPI = EPI_LANES > 0;              // EPI_LANES = 0: no epilogue, [2:1] and [19:16] read 0
@@ -75,7 +86,7 @@ module gml_regs #(
   logic       done_q, bus_err_q;
   logic [2:0] irq_en_q, irq_st_q;
   logic       rvalid_q;
-  logic [31:0] rdata_q;
+  logic [31:0] rdata_q, addr_hi_rd;
 
   logic        wr, rd;
   logic [11:0] addr_w;
@@ -83,6 +94,24 @@ module gml_regs #(
   assign wr        = reg_req_i && reg_we_i;
   assign rd        = reg_req_i && !reg_we_i;
   assign addr_w    = {reg_addr_i[11:2], 2'b00};
+
+  if (HAS_HI) begin : g_addr_hi
+    logic [HI_W-1:0] addr_hi_q;
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) begin
+        addr_hi_q <= '0;
+      end else if (wr && !busy_i && !pending_i && addr_w == 12'h01C) begin
+        for (int b = 0; b < HI_W; b++) begin
+          if (reg_be_i[b / 8]) addr_hi_q[b] <= reg_wdata_i[b];
+        end
+      end
+    end
+    assign addr_hi_o  = addr_hi_q;
+    assign addr_hi_rd = 32'(addr_hi_q);
+  end else begin : g_no_addr_hi
+    assign addr_hi_o  = '0;
+    assign addr_hi_rd = 32'd0;
+  end
 
   assign start_o = wr && addr_w == 12'h008 && reg_be_i[0] && reg_wdata_i[0];
   assign abort_o = wr && addr_w == 12'h008 && reg_be_i[0] && reg_wdata_i[1];
@@ -97,6 +126,7 @@ module gml_regs #(
       12'h010: rdata = {29'd0, irq_en_q};
       12'h014: rdata = {29'd0, irq_st_q};
       12'h018: rdata = HW_CONFIG2;
+      12'h01C: rdata = addr_hi_rd;
       12'h020: rdata = perf_i[0*32 +: 32];
       12'h024: rdata = perf_i[1*32 +: 32];
       12'h028: rdata = perf_i[2*32 +: 32];
@@ -140,12 +170,12 @@ module gml_regs #(
   // while idle, so their clock pins leave the always-running clock tree (each byte's enable
   // implies prog_wr, so a byte still sees exactly its own writes; verif/formal/gml_cg.sby).
   logic gclk_prog;
-  gml_cg #(.EN(CLK_GATE)) u_cg_prog (.clk_i, .en_i(prog_wr), .gclk_o(gclk_prog));
+  gml_cg #(.EN(CLK_GATE)) u_cg_prog (.clk_i, .en_i(prog_wr), .test_en_i, .gclk_o(gclk_prog));
   for (genvar i = 0; i < PROG_BYTES; i++) begin : g_prog
     logic       we, gclk;
     logic [7:0] q;
     assign we = prog_wr && 32'(reg_addr_i[11:2]) == 32'h40 + i / 4 && reg_be_i[i % 4];
-    gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i(gclk_prog), .en_i(we), .gclk_o(gclk));
+    gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i(gclk_prog), .en_i(we), .test_en_i, .gclk_o(gclk));
     always_ff @(posedge gclk or negedge rst_ni) begin
       if (!rst_ni)              q <= '0;
       else if (we || CLK_GATE)  q <= reg_wdata_i[(i % 4) * 8 +: 8];
