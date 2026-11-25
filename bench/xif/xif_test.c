@@ -32,6 +32,12 @@ void *memset(void *dst, int c, size_t n) {
 #include "../../sw/gml.c"
 #include "xif_ref.h"
 
+#ifndef RAM_BASE
+#define RAM_BASE 0x00000000UL
+#endif
+#define STR_H(x) #x
+#define STR(x)   STR_H(x)
+
 #define MMIO_PUTC         (*(volatile uint32_t *)0x10000000u)
 #define MMIO_EXIT         (*(volatile uint32_t *)0x10000004u)
 #define MMIO_XIF_ACC      (*(volatile uint32_t *)0x10000008u)
@@ -74,39 +80,51 @@ static volatile uint32_t g_illegal_traps = 0;
 static volatile uint32_t g_gml_irqs      = 0;
 static volatile uint32_t g_timer_irqs    = 0;
 
+static inline uintptr_t insn_len_at(uintptr_t pc) {
+    uint16_t hw = *(const uint16_t *)pc;
+    return ((hw & 3u) == 3u) ? 4u : 2u;
+}
+
 void c_trap_handler(void) {
-    uint32_t mcause, mepc;
+    uintptr_t mcause, mepc;
+    const uintptr_t irq_bit = (uintptr_t)1 << (__riscv_xlen - 1);
     __asm__ volatile("csrr %0, mcause" : "=r"(mcause));
     __asm__ volatile("csrr %0, mepc" : "=r"(mepc));
 
     if (mcause == 2u) {
         // Illegal instruction (rejected custom-1 XIF offload)
         g_illegal_traps++;
-        mepc += 4u;
+        mepc += insn_len_at(mepc);
         __asm__ volatile("csrw mepc, %0" : : "r"(mepc));
-    } else if (mcause == 0x8000000Bu) {
+    } else if (mcause == (irq_bit | 11u)) {
         // MEIP: Gemmlet irq_o woke the CPU from wfi; mask MEIE so gml_run can clear IRQ_STATUS
         g_gml_irqs++;
-        uint32_t mask = (1u << 11);
+        uintptr_t mask = (uintptr_t)1 << 11;
         __asm__ volatile("csrc mie, %0" : : "r"(mask));
-    } else if (mcause == 0x80000007u) {
-        // MTIP: countdown timer fired during pipeline EX-kill test (mepc may point to WB instruction
-        // right ahead of EX's killed gml.wr, so scan mepc .. mepc+8 and skip past gml.wr)
+    } else if (mcause == (irq_bit | 7u)) {
+        // MTIP: countdown timer fired during pipeline EX-kill test (mepc may point ahead of killed gml.wr)
         MMIO_TIMER_IRQ = 0u;
         g_timer_irqs++;
-        for (uint32_t off = 0u; off <= 8u; off += 4u) {
-            uint32_t insn = *(const uint32_t *)(mepc + off);
-            if ((insn & 0x7Fu) == 0x0Bu) {
-                mepc = mepc + off + 4u;
-                __asm__ volatile("csrw mepc, %0" : : "r"(mepc));
-                break;
+        uintptr_t pc = mepc;
+        for (int step = 0; step < 6; step++) {
+            uintptr_t ilen = insn_len_at(pc);
+            if (ilen == 4u) {
+                uint32_t lo16 = *(const uint16_t *)pc;
+                uint32_t hi16 = *(const uint16_t *)(pc + 2u);
+                uint32_t insn = lo16 | (hi16 << 16);
+                if ((insn & 0x7Fu) == 0x0Bu) {
+                    mepc = pc + 4u;
+                    __asm__ volatile("csrw mepc, %0" : : "r"(mepc));
+                    break;
+                }
             }
+            pc += ilen;
         }
     } else {
         puts_raw("gml-xif: unexpected trap mcause=");
-        put_hex32(mcause);
+        put_hex32((uint32_t)mcause);
         puts_raw(" mepc=");
-        put_hex32(mepc);
+        put_hex32((uint32_t)mepc);
         putc_raw('\n');
         MMIO_EXIT = 99u;
         for (;;) {}
@@ -115,8 +133,8 @@ void c_trap_handler(void) {
 
 static int wfi_wait_fn(void *user) {
     (void)user;
-    uint32_t meie = (1u << 11);
-    uint32_t mie_bit = (1u << 3);
+    uintptr_t meie = (uintptr_t)1 << 11;
+    uintptr_t mie_bit = (uintptr_t)1 << 3;
     // RISC-V race-free WFI idiom: keep mstatus.MIE=0 while mie.MEIE=1 across check + wfi so an
     // early IRQ cannot fire the ISR and mask MEIE before wfi executes; then pulse MIE to take ISR.
     __asm__ volatile("csrc mstatus, %0" : : "r"(mie_bit));
@@ -129,13 +147,17 @@ static int wfi_wait_fn(void *user) {
     return 0;
 }
 
-static uint8_t  ws[32768] __attribute__((aligned(64)));
 static int32_t  c_out[G_M * G_N];
 static int8_t   l0_out[L0_M * L0_N];
 static int8_t   l1_out[L1_M * L1_N];
 
 int main(void) {
+    uint8_t *const ws = (uint8_t *)(uintptr_t)(RAM_BASE + 0x00020000UL);
+#if __riscv_xlen == 64
+    puts_raw("gml-xif: booting OpenHW CVA6 (RV64GC, X_ISSUE_REGISTER_SPLIT=1) + gml_top_xif + gml_axi_mem\n");
+#else
     puts_raw("gml-xif: booting OpenHW CV32E40X + gml_top_xif + gml_obi_mem\n");
+#endif
 
     // 1. Probe Gemmlet via custom-0 gml.rd
     gml_info info;
@@ -192,20 +214,25 @@ int main(void) {
         return 4;
     }
 
-    // 4. Foreign custom-1 instruction rejected on XIF -> commit_kill=1 + illegal-instruction trap
+    // 4. Foreign custom-1 instruction rejected on XIF -> illegal-instruction trap (CV32E40X also pulses commit_kill)
     uint32_t rej0  = MMIO_XIF_REJ;
     uint32_t kill0 = MMIO_XIF_KILL;
+    (void)kill0;
     __asm__ volatile(".insn r 0x2b, 0, 0, x0, x0, x0" : : : "memory");
-    if (g_illegal_traps != 1u || MMIO_XIF_REJ <= rej0 || MMIO_XIF_KILL <= kill0) {
+    if (g_illegal_traps != 1u || MMIO_XIF_REJ <= rej0
+#if __riscv_xlen == 32
+        || MMIO_XIF_KILL <= kill0
+#endif
+    ) {
         puts_raw("gml-xif: FAIL custom-1 rejection trap\n");
         return 5;
     }
     puts_raw("gml-xif: steps 2-4 ok\n");
 
-    // 5. Pipeline EX-stage commit_kill=1 on an ACCEPTED gml.wr via precise timer interrupt
-    uint32_t mtie = (1u << 7);
-    uint32_t mie_bit = (1u << 3);
-    for (uint32_t d = 1u; d <= 6u; d++) {
+    // 5. Pipeline commit_kill=1 on an ACCEPTED gml.wr via precise timer interrupt
+    uintptr_t mtie = (uintptr_t)1 << 7;
+    uintptr_t mie_bit = (uintptr_t)1 << 3;
+    for (uint32_t d = 1u; d <= 12u; d++) {
         gml_wr(GML_REG_IRQ_EN, 0u);
         __asm__ volatile("csrs mie, %0" : : "r"(mtie));
         __asm__ volatile(
@@ -225,7 +252,6 @@ int main(void) {
         __asm__ volatile("csrc mie, %0" : : "r"(mtie));
         MMIO_TIMER_IRQ = 0u;
         if (MMIO_XIF_ACC_KILL > 0u) {
-            // Once an accepted gml.wr was killed in EX and skipped by c_trap_handler, IRQ_EN must still be 0!
             if (gml_rd(GML_REG_IRQ_EN) != 0u) {
                 puts_raw("gml-xif: FAIL killed gml.wr mutated IRQ_EN\n");
                 return 6;
@@ -234,10 +260,12 @@ int main(void) {
         }
     }
     gml_wr(GML_REG_IRQ_EN, 0u);
+#if __riscv_xlen == 32
     if (MMIO_XIF_ACC_KILL == 0u) {
         puts_raw("gml-xif: FAIL did not trigger EX commit_kill on accepted gml.wr\n");
         return 7;
     }
+#endif
     puts_raw("gml-xif: step 5 (EX commit_kill) ok\n");
 
     // 6a. First verify polling GEMM over gml_top_xif + gml_obi_mem, then test wfi IRQ wakeup
@@ -325,9 +353,13 @@ int main(void) {
 
 __attribute__((section(".text.init"), naked)) void _start(void) {
     __asm__ volatile(
-        "li sp, 0x00040000\n\t"
-        "li t0, 0x00000100\n\t"
+        "li sp, (" STR(RAM_BASE) " + 0x00020000)\n\t"
+        "li t0, (" STR(RAM_BASE) " + 0x00000100)\n\t"
         "csrw mtvec, t0\n\t"
+#if __riscv_xlen == 64
+        "li t0, 0x2000\n\t"
+        "csrs mstatus, t0\n\t"
+#endif
         "call main\n\t"
         "li t0, 0x10000004\n\t"
         "sw a0, 0(t0)\n\t"
@@ -335,6 +367,45 @@ __attribute__((section(".text.init"), naked)) void _start(void) {
 }
 
 __attribute__((section(".text.trap"), naked)) void _trap_entry(void) {
+#if __riscv_xlen == 64
+    __asm__ volatile(
+        "addi sp, sp, -128\n\t"
+        "sd ra,   0(sp)\n\t"
+        "sd t0,   8(sp)\n\t"
+        "sd t1,  16(sp)\n\t"
+        "sd t2,  24(sp)\n\t"
+        "sd t3,  32(sp)\n\t"
+        "sd t4,  40(sp)\n\t"
+        "sd t5,  48(sp)\n\t"
+        "sd t6,  56(sp)\n\t"
+        "sd a0,  64(sp)\n\t"
+        "sd a1,  72(sp)\n\t"
+        "sd a2,  80(sp)\n\t"
+        "sd a3,  88(sp)\n\t"
+        "sd a4,  96(sp)\n\t"
+        "sd a5, 104(sp)\n\t"
+        "sd a6, 112(sp)\n\t"
+        "sd a7, 120(sp)\n\t"
+        "call c_trap_handler\n\t"
+        "ld ra,   0(sp)\n\t"
+        "ld t0,   8(sp)\n\t"
+        "ld t1,  16(sp)\n\t"
+        "ld t2,  24(sp)\n\t"
+        "ld t3,  32(sp)\n\t"
+        "ld t4,  40(sp)\n\t"
+        "ld t5,  48(sp)\n\t"
+        "ld t6,  56(sp)\n\t"
+        "ld a0,  64(sp)\n\t"
+        "ld a1,  72(sp)\n\t"
+        "ld a2,  80(sp)\n\t"
+        "ld a3,  88(sp)\n\t"
+        "ld a4,  96(sp)\n\t"
+        "ld a5, 104(sp)\n\t"
+        "ld a6, 112(sp)\n\t"
+        "ld a7, 120(sp)\n\t"
+        "addi sp, sp, 128\n\t"
+        "mret\n\t");
+#else
     __asm__ volatile(
         "addi sp, sp, -64\n\t"
         "sw ra,  0(sp)\n\t"
@@ -372,4 +443,5 @@ __attribute__((section(".text.trap"), naked)) void _trap_entry(void) {
         "lw a7, 60(sp)\n\t"
         "addi sp, sp, 64\n\t"
         "mret\n\t");
+#endif
 }

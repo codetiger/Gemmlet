@@ -194,8 +194,9 @@ def run_one(platform, config, workload, native):
     time_s = cycles * period_ps * 1e-12
     energy = p["total"] * time_s
     t = CONFIGS[config]["T"]
+    d = CONFIGS[config].get("K_DEPTH", 1)
     out = dict(flow="native" if native else "docker", platform=platform, config=config, workload=workload, period_ps=period_ps,
-               cycles=cycles, useful_macs=macs, utilization=macs / (t * t * cycles),
+               cycles=cycles, useful_macs=macs, utilization=macs / (t * t * d * cycles),
                power_w=p, energy_j=energy, pj_per_mac=energy / macs * 1e12,
                tops_per_w=2 * macs / energy / 1e12)
     if cells.exists() and conn.exists():

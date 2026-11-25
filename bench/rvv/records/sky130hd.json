@@ -1,0 +1,82 @@
+{
+  "flow": "native",
+  "orfs_commit": "d0e5b3c13",
+  "openroad": "f131605",
+  "yosys": "0.68+ a5af9d690",
+  "host": "macOS 27.2.1 arm64",
+  "design": "Vicuna RVV 1.0 (Zve32x, VLEN=256, VMEM_W=128, dual-128)",
+  "vicuna_commit": "debfb03a7",
+  "config": "vicuna128_p14",
+  "platform": "sky130hd",
+  "config_mk_sha256": "bf3c56ee53a4cb90697791e019ac1aced5ea7d3d70d6aecc3062a19880ba4414",
+  "jobs": 6,
+  "clock_period_ps": 14000.0,
+  "core_utilization_pct": 55,
+  "cell_area_um2": 1304890.0,
+  "area_split_um2": {
+    "sequential": 544889,
+    "logic": 608096.19,
+    "clock tree": 69093.7,
+    "timing buffers": 33867.5,
+    "other": 48948.2
+  },
+  "core_area_um2": 2136620.0,
+  "placement_density": 0.610727,
+  "cells": 146185,
+  "flops": 18718,
+  "nand2_cell": "sky130_fd_sc_hd__nand2_1",
+  "nand2_um2": 3.7536,
+  "setup_ws_ps": 453.911,
+  "setup_tns_ps": 0.0,
+  "hold_ws_ps": 317.836,
+  "fmax_hz": 73822045.6,
+  "fmax_reg2reg_hz": 75464200.0,
+  "drc_errors": 0,
+  "power": {
+    "gemm64": {
+      "design": "Vicuna RVV 1.0 (Zve32x, VLEN=256, VMEM_W=128, dual-128) coprocessor",
+      "platform": "sky130hd",
+      "run": "vicuna128_p14",
+      "period_ps": 14000.0,
+      "saif": "build/rvv/vicuna_gemm.saif",
+      "core_period_ps": 1000.1960155386863,
+      "window_cycles": 140295,
+      "gemm_cycles": 140295,
+      "useful_macs": 262144,
+      "peak_macs_per_cycle": 16,
+      "utilization_gemm": 0.11678249403043586,
+      "registers": 18718,
+      "registers_annotated": 18702,
+      "registers_unnamed": 13,
+      "registers_missing": 3,
+      "sta_registers_not_in_saif": 16,
+      "power_w": {
+        "internal": 0.1040415,
+        "switching": 0.04861673,
+        "leakage": 4.878273e-07,
+        "total": 0.1526588
+      },
+      "energy_j": 0.00029984172884400004,
+      "pj_per_mac": 1143.8054231414797,
+      "sram": {
+        "cell": "sky130_sram_1rw1r_128x256_8",
+        "macros": 1,
+        "reads": 2048,
+        "writes": 1024,
+        "macro_accesses": 3072,
+        "energy_j": 6.28540041e-07,
+        "pj_per_mac": 2.3976899757385253
+      },
+      "engine_plus_sram_pj_per_mac": 1146.2031131172182
+    }
+  },
+  "sram": {
+    "cell": "sky130_sram_1rw1r_128x256_8",
+    "source": "OpenRAM liberty (sky130_sram_1rw1r_128x256_8_TT_1p8V_25C.lib)",
+    "word_bits": 128,
+    "kbytes": 4.0,
+    "area_um2": 722109.3570000001,
+    "access_pj": 179.09732,
+    "leakage_w": 3.9892e-05
+  }
+}

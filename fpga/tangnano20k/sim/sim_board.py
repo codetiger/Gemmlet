@@ -113,14 +113,35 @@ if cocotb is not None and os.environ.get("GMLB_CONFIGS") is not None:
         assert st & 0x3 == 0, f"STATUS {st:#x} after a rejected START"
         badb = await drive(dut, tb.memtest(2048))
         assert badb == 0, f"memtest: {badb} bad bytes"
+        if hw["mem_kib"] > 64:
+            # Verify 64 KiB boundary crossing and all 4 BSRAM banks (0..64K, 64..80K, 80..88K, 88..92K)
+            for probe_addr in (0xFFE8, 0x13FE0, 0x15FE0, 0x16FC0):
+                pat = bytes(((probe_addr + j * 13) & 0xFF) for j in range(64))
+                await drive(dut, tb.wr_mem(probe_addr, pat))
+                got_pat = await drive(dut, tb.rd_mem(probe_addr, 64))
+                assert got_pat == pat, f"high-bank mem mismatch at {probe_addr:#x}"
         base = tb.model_params(hw)
-        cases = [("smoke", case(4, 4, 4, lat=2)), ("smoke", case(9, 7, 12, "u8", "s8", lat=2)),
-                 ("smoke", dict(case(9, 9, 9, lat=2), epi=True)), ("smoke", case(8, 8, 16, "s8", "s4", lat=2))]
-        for cfg in json.loads(os.environ["GMLB_CONFIGS"]):
-            cases += [(cfg, c) for c in CONFIGS[cfg][2] if tb.board_case(c, var)]
         shadow, fails = {}, []
+        cases = [("smoke", case(4, 4, 4, lat=2)), ("smoke", case(9, 7, 12, "u8", "s8", lat=2)),
+                 ("smoke", dict(case(9, 9, 9, lat=2), epi=True)),
+                 ("smoke", dict(case(8, 8, 8, lat=2), c_init=True)),
+                 ("smoke", case(8, 8, 16, "s8", "s4", lat=2))]
+        for cfg in json.loads(os.environ["GMLB_CONFIGS"]):
+            if cfg.startswith("e2e:"):
+                net_name = cfg.split(":", 1)[1]
+                ok, msg, _ = await drive(dut, tb.run_network(net_name, 0, base, hw["mem_kib"] * 1024, shadow, variable=var))
+                (dut._log.info if ok else dut._log.error)("%s e2e %s: %s", "ok" if ok else "FAIL", net_name, msg)
+                if not ok:
+                    fails.append(f"e2e:{net_name}")
+            elif cfg.startswith("soak:"):
+                cnt = int(cfg.split(":", 1)[1])
+                cases += tb.make_soak_cases(cnt, 10_000, load_c=bool(hw.get("load_c", 1)), epi=bool(hw["epi"]))
+            else:
+                cases += [(cfg, c) for c in CONFIGS[cfg][2] if tb.board_case(c, var)]
         for cfg, c in cases:
             if c.get("epi") and not hw["epi"]:
+                continue
+            if c.get("c_init") and not hw.get("load_c", 1):
                 continue
             ok, msg = await drive(dut, tb.run_case(c, base, hw["mem_kib"] * 1024, shadow, variable=var))
             name = f"{cfg}: {tb.case_name(c)}"

@@ -94,9 +94,17 @@ def case_epi(case, n):
                 rounding="single" if case.get("round1") else "double")
 
 
+def case_c_init(case, m: int, n: int):
+    if not case.get("c_init"):
+        return None
+    rng = np.random.default_rng(case["seed"] + 313)
+    return rng.integers(-50_000, 50_000, (m, n), dtype=np.int32)
+
+
 def model_run(a, b, p: Params, case=None):
     case = case or {}
-    mem, prog, layout = build_gemm(a, b, p, case_epi(case, b.shape[1]))
+    c_init = case_c_init(case, a.shape[0], b.shape[1])
+    mem, prog, layout = build_gemm(a, b, p, case_epi(case, b.shape[1]), c_init=c_init)
     if "prog" in case or "misalign" in case:
         L = dict(layout)
         if "misalign" in case:
@@ -105,7 +113,7 @@ def model_run(a, b, p: Params, case=None):
         prog = edge_program(case["prog"], cfg) if "prog" in case else cfg + isa.gemm_kernel()
     if "fuzz" in case:                       # a seeded random program on this image (programs.fuzz_program)
         prog = fuzz_program(case["fuzz"], layout, p.prog_bytes)
-    if case.get("k") == 0 and case.get("m", 0) > 0 and case.get("n", 0) > 0 and "misalign" not in case:
+    if case.get("k") == 0 and case.get("m", 0) > 0 and case.get("n", 0) > 0 and "misalign" not in case and c_init is None:
         c0 = layout["c_base"]
         mem[c0:c0 + layout["m"] * layout["c_ld"]] = 0xA5
     trace = []
@@ -134,13 +142,26 @@ def first_diff(xs, ys):
 def hw_config2(rtl: dict, host: str) -> int:
     """HW_CONFIG2 (spec 6.4) for these RTL parameters; gml_top_axi / gml_top_obi build with WR_ACK = 1."""
     t = rtl.get("T", 8)
-    axi = host in ("axi", "axi_burst", "axi_ids", "axi_narrow", "axi_addr64", "obi", "obi_sram")
+    d = rtl.get("K_DEPTH", 1)
+    w = 2 * t * d
+    axi = host in ("axi", "axi_burst", "axi_ids", "axi_narrow", "axi_addr64", "axi_user", "obi", "obi_sram")
     wr_out = rtl.get("WR_OUT_MAX", rtl.get("MAX_OUT", 16) if axi else 15)
     lanes = rtl.get("EPI_LANES", 0)               # 0: no epilogue (MODE[9], MODE[10] reserved)
-    return (0b1001 | (0b0110 if lanes else 0) | rtl.get("PERF", 1) << 4 | (1 if axi else rtl.get("WR_ACK", 0)) << 5
+    b4 = int(d == 1) << 3
+    return (0b0001 | b4 | (0b0110 if lanes else 0) | rtl.get("PERF", 1) << 4
+            | (1 if axi else rtl.get("WR_ACK", 0)) << 5
             | int(rtl.get("ACC_FORM", 1) == 0) << 6 | int(rtl.get("MAC_PIPE", 2) == 1) << 7
             | min(wr_out, 255) << 8 | (max(lanes.bit_length() - 1, 0)) << 16
-            | rtl.get("PANEL_BYTES", 0) // (2 * t) << 20)
+            | rtl.get("PANEL_BYTES", 0) // w << 20)
+
+
+def hw_config3(rtl: dict, host: str) -> int:
+    """HW_CONFIG3 (0x034): [0] LOAD_C, [2:1] log2(K_DEPTH), [3] MAC_PIPE==3, [4] HAS_MEM_ATTR, [10:5] USER_W."""
+    d = rtl.get("K_DEPTH", 1)
+    axi = host in ("axi", "axi_burst", "axi_ids", "axi_narrow", "axi_addr64", "axi_user")
+    has_attr = int(axi or rtl.get("HAS_MEM_ATTR", 0))
+    return (int(rtl.get("LOAD_C", 1)) | ((d.bit_length() - 1) << 1)
+            | (int(rtl.get("MAC_PIPE", 2) == 3) << 3) | (has_attr << 4) | (rtl.get("USER_W", 0) << 5))
 
 
 async def check_host_contract(tb, dut, params, host, perf_off: bool, check_prot: bool = False):
@@ -153,11 +174,26 @@ async def check_host_contract(tb, dut, params, host, perf_off: bool, check_prot:
     rtl_cfg = json.loads(os.environ.get("GML_RTL_PARAMS", "{}"))
     assert ((hw >> 21) & 0x1) == int(rtl_cfg.get("MEM_ADDR_W", 32) > 32)
     assert ((hw >> 22) & 0x1) == int(params.get("banks", 2) == 1)
-    assert ((hw >> 23) & 0x1) == 1
+    assert ((hw >> 23) & 0x1) == int(rtl_cfg.get("K_DEPTH", 1) == 1)
     assert ((hw >> 24) & 0xFF) * 4 == params.get("prog_bytes", 64)
     hw2 = await tb.reg_read(0x018)
     want2 = hw_config2(rtl_cfg, host)
     assert hw2 == want2, f"HW_CONFIG2 {hw2:#010x}, expected {want2:#010x}"
+    hw3 = await tb.reg_read(0x034)
+    want3 = hw_config3(rtl_cfg, host)
+    assert hw3 == want3, f"HW_CONFIG3 {hw3:#010x}, expected {want3:#010x}"
+    if host == "axi_user":
+        rst_attr = (rtl_cfg.get("AXPROT", 0) | (rtl_cfg.get("AXCACHE", 0) << 4)
+                    | (rtl_cfg.get("AXQOS", 0) << 8) | (rtl_cfg.get("AXREGION", 0) << 12))
+        assert await tb.reg_read(0x038) == rst_attr
+        assert await tb.reg_read(0x03C) == rtl_cfg.get("AXUSER", 0)
+        new_attr = 0b101 | (0xB << 4) | (0x4 << 8) | (0x9 << 12)
+        await tb.reg_write(0x038, new_attr)
+        await tb.reg_write(0x03C, 0xA5C)
+        assert await tb.reg_read(0x038) == new_attr
+        assert await tb.reg_read(0x03C) == 0xA5C
+        tb.expect_mem_attr = (0b101, 0xB, 0x4, 0x9)
+        tb.expect_mem_user = 0xA5C
     if host not in ("xif", "xif_sync"):
         assert await tb.reg_read(0x000 + 2) == 0x474D_0001
         assert await tb.reg_read(0x004 + 1) == hw
@@ -326,14 +362,14 @@ async def gemm_cases(dut):
     cases = json.loads(os.environ["GML_CASES"])
     host = os.environ.get("GML_HOST", "native")
     case_filter = os.environ.get("GML_CASE")
-    burst = host in ("axi_burst", "axi_ids", "axi_narrow", "obi", "obi_sram")
+    burst = host in ("axi_burst", "axi_ids", "axi_narrow", "axi_user", "obi", "obi_sram")
     tb = {"axil": GmlTbAxil, "apb": GmlTbApb, "obi": GmlTbObi, "obi_sram": GmlTbObi,
           "axi": GmlTbAxi, "axi_burst": GmlTbAxi, "axi_ids": GmlTbAxi,
-          "axi_narrow": GmlTbAxi, "axi_addr64": GmlTbAxi,
+          "axi_narrow": GmlTbAxi, "axi_addr64": GmlTbAxi, "axi_user": GmlTbAxi,
           "xif": GmlTbXif, "xif_sync": GmlTbXif, "rocc": GmlTbRocc}.get(
         host, GmlTb
-    )(dut, params["tile"], params.get("prog_bytes", 64))
-    tb.reorder = host == "axi_ids"
+    )(dut, params["tile"], params.get("prog_bytes", 64), params.get("k_depth", 1))
+    tb.reorder = host in ("axi_ids", "axi_user")
     if host == "xif_sync":
         tb.sync_mode = True
     if host == "obi_sram":
@@ -357,7 +393,7 @@ async def gemm_cases(dut):
         mem0, prog, layout, mem_model, s, ev = model_run(a, b, p, case)
         mem = mem0.copy()
         name = f"{case['m']}x{case['n']}x{case['k']} {case['a']}/{case['b']} lat={case['lat']} seed={case['seed']}"
-        for key in ("prog", "fuzz", "misalign", "prog_poke", "shift", "epi", "chain", "layer", "walk", "dist", "bus_err", "rresp_err"):
+        for key in ("prog", "fuzz", "misalign", "prog_poke", "shift", "epi", "chain", "c_init", "layer", "walk", "dist", "bus_err", "rresp_err"):
             if key in case:
                 name += f" {key}={case[key]}"
         if case.get("stall"):
@@ -382,12 +418,14 @@ async def gemm_cases(dut):
             continue
         errs = []
         e = case_epi(case, b.shape[1])
+        c_init = case_c_init(case, a.shape[0], b.shape[1])
+        ref_ab = reference(a, b, c_init)
         if e is not None:
-            want = requant.requantize(reference(a, b), e["bias"], e["m0"], np.clip(e["shift"], -31, 30),
+            want = requant.requantize(ref_ab, e["bias"], e["m0"], np.clip(e["shift"], -31, 30),
                                       e["zp"], e["act_min"], e["act_max"], e.get("rounding", "double"))
         else:
-            want = (np.clip(reference(a, b) >> p.out_shift, -128, 127).astype(np.int8)
-                    if p.out_bytes == 1 else reference(a, b))
+            want = (np.clip(ref_ab >> p.out_shift, -128, 127).astype(np.int8)
+                    if p.out_bytes == 1 else ref_ab)
         if not s.error and "misalign" not in case and case.get("prog") not in NOT_A_PRODUCT and "fuzz" not in case \
                 and not np.array_equal(read_c(mem, layout), want):
             errs.append("C differs from numpy")
@@ -397,10 +435,13 @@ async def gemm_cases(dut):
             errs.append("final memory differs from model")
         if burst:
             b0 = layout["b_base"]
+            c0 = layout["c_base"]
             e0 = layout.get("epi_base")
             checks = (("reads A", [a for _, a in rec.reads if a < b0], [a for _, a in ev["rd"] if a < b0]),
-                      ("reads B", [a for _, a in rec.reads if a >= b0 and (e0 is None or a < e0)],
-                       [a for _, a in ev["rd"] if a >= b0 and (e0 is None or a < e0)]),
+                      ("reads B", [a for _, a in rec.reads if b0 <= a < c0],
+                       [a for _, a in ev["rd"] if b0 <= a < c0]),
+                      ("reads C", [a for _, a in rec.reads if a >= c0 and (e0 is None or a < e0)],
+                       [a for _, a in ev["rd"] if a >= c0 and (e0 is None or a < e0)]),
                       ("writes", [w[1:] for w in rec.writes], [w[1:] for w in ev["wr"]]),
                       ("mac starts", [m for _, m in rec.mac_starts], [m for _, m in ev["start"]]))
         else:

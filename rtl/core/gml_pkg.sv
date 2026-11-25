@@ -17,6 +17,7 @@ package gml_pkg;
   localparam logic [3:0] OP_LOOP_K   = 4'h7;
   localparam logic [3:0] OP_LOOP_T   = 4'h8;
   localparam logic [3:0] OP_FENCE    = 4'h9;
+  localparam logic [3:0] OP_LOAD_C   = 4'hA;  // load tile's int32 C from (C_BASE, C_LD) into active bank
 
   // ---- accumulator form (gml_mac_array ACC_FORM, spec 10.2) ----
   localparam int ACC_CSA = 0;   // carry-save (sum, carry): 64 bits per cell and bank, CPA at drain
@@ -63,7 +64,8 @@ package gml_pkg;
   typedef enum logic [1:0] {
     MC_ZERO = 2'd0,
     MC_SWAP = 2'd1,
-    MC_MAC  = 2'd2
+    MC_MAC  = 2'd2,
+    MC_LOAD = 2'd3
   } mcmd_kind_e;
 
   typedef struct packed {

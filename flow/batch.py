@@ -36,8 +36,14 @@ import ppa  # noqa: E402
 import results as flow_results  # noqa: E402
 
 BATCH: dict[str, tuple[str, ...]] = {
-    "sky130hd": ("t8_cpa", "t8_shared", "t8_csa", "t8_cpa_nocg", "t8_mac1", "t8_mcu", "t4_mcu", "t8_epi2", "t8_epi4", "t8_axi"),
-    "asap7": ("t8_cpa", "t8_shared", "t8_csa", "t8_cpa_nocg", "t8_mcu", "t8_epi2", "t8_epi4", "t8_axi", "t16_cpa"),
+    "sky130hd": (
+        "t8_cpa", "t8_shared", "t8_csa", "t8_cpa_nocg", "t8_mac1", "t8_mac3",
+        "t8_mcu", "t8_mcu_mac1", "t4_mcu", "t8_d2", "t8_panel1k", "t8_epi2", "t8_epi4", "t8_axi",
+    ),
+    "asap7": (
+        "t8_cpa", "t8_shared", "t8_csa", "t8_cpa_nocg", "t8_mac3",
+        "t8_mcu", "t8_mcu_mac1", "t4_mcu", "t8_d2", "t8_panel1k", "t8_epi2", "t8_epi4", "t8_axi", "t16_cpa",
+    ),
 }
 
 

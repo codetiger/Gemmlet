@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
 # SPDX-License-Identifier: Apache-2.0
-"""Generate golden reference vectors and build bare-metal RV32IM firmware for bench/xif/.
+"""Generate golden reference vectors and build bare-metal RV32IM / RV64GC firmware for bench/xif/.
 
-Uses Clang's RISC-V backend (--target=riscv32-unknown-elf -march=rv32im -ffreestanding) and
-resolves ELF32 relocations directly in Python so the co-simulation needs no external GNU/LLD
-cross-linker while strictly verifying zero undefined symbols (no libgcc / no libc).
+Uses Clang's RISC-V backend (--target=riscv32-unknown-elf / riscv64-unknown-elf -ffreestanding)
+and resolves ELF32/ELF64 relocations directly in Python so the co-simulation needs no external
+GNU/LLD cross-linker while strictly verifying zero undefined symbols (no libgcc / no libc).
 """
 from __future__ import annotations
 
+import argparse
 import os
 import random
 import shutil
@@ -70,14 +71,14 @@ def find_clang() -> tuple[str, str | None]:
         if not cc or not Path(cc).exists():
             continue
         probe = subprocess.run(
-            [cc, "--target=riscv32-unknown-elf", "-march=rv32im", "-mabi=ilp32", "-x", "c", "-c", "-", "-o", os.devnull],
+            [cc, "--target=riscv64-unknown-elf", "-march=rv64gc", "-mabi=lp64", "-x", "c", "-c", "-", "-o", os.devnull],
             input=b"int x;\n",
             capture_output=True,
         )
         if probe.returncode == 0:
             nm = str(Path(cc).with_name("llvm-nm"))
             return cc, (nm if Path(nm).exists() else shutil.which("llvm-nm"))
-    raise RuntimeError("No clang with riscv32-unknown-elf target found (install llvm or set RV_CC)")
+    raise RuntimeError("No clang with riscv32/riscv64-unknown-elf target found (install llvm or set RV_CC)")
 
 
 def fmt_arr(ctype: str, name: str, vals: list[int]) -> str:
@@ -146,17 +147,24 @@ def write_ref_header(out_path: Path) -> None:
     out_path.write_text("".join(lines))
 
 
-def link_elf32_rv32(obj_bytes: bytes, mem_bytes: int = 262144) -> bytearray:
-    """Place SHF_ALLOC sections of a single RV32 -mno-relax .o file into a flat SRAM image."""
-    if obj_bytes[:4] != b"\x7fELF" or obj_bytes[4] != 1 or obj_bytes[5] != 1:
-        raise ValueError("Expected 32-bit little-endian ELF object")
-    (_, _, _, _, _, e_shoff, _, _, _, _, e_shentsize, e_shnum, e_shstrndx) = struct.unpack_from(
-        "<HHIIIIIHHHHHH", obj_bytes, 16
-    )
+def link_elf_riscv(obj_bytes: bytes, base_addr: int = 0x0, mem_bytes: int = 262144) -> bytearray:
+    """Place SHF_ALLOC sections of a single RV32 or RV64 -mno-relax .o file into a flat SRAM image."""
+    if obj_bytes[:4] != b"\x7fELF" or obj_bytes[5] != 1:
+        raise ValueError("Expected little-endian ELF object")
+    elf_class = obj_bytes[4]
+    if elf_class == 1:
+        (_, _, _, _, _, e_shoff, _, _, _, _, e_shentsize, e_shnum, e_shstrndx) = struct.unpack_from(
+            "<HHIIIIIHHHHHH", obj_bytes, 16
+        )
+        shdrs = [struct.unpack_from("<IIIIIIIIII", obj_bytes, e_shoff + i * e_shentsize) for i in range(e_shnum)]
+    elif elf_class == 2:
+        (_, _, _, _, _, e_shoff, _, _, _, _, e_shentsize, e_shnum, e_shstrndx) = struct.unpack_from(
+            "<HHIQQQIHHHHHH", obj_bytes, 16
+        )
+        shdrs = [struct.unpack_from("<IIQQQQIIQQ", obj_bytes, e_shoff + i * e_shentsize) for i in range(e_shnum)]
+    else:
+        raise ValueError(f"Unsupported ELF class {elf_class}")
 
-    shdrs = []
-    for i in range(e_shnum):
-        shdrs.append(struct.unpack_from("<IIIIIIIIII", obj_bytes, e_shoff + i * e_shentsize))
     shstr_off, shstr_sz = shdrs[e_shstrndx][4], shdrs[e_shstrndx][5]
     shstr = obj_bytes[shstr_off:shstr_off + shstr_sz]
 
@@ -173,41 +181,39 @@ def link_elf32_rv32(obj_bytes: bytes, mem_bytes: int = 262144) -> bytearray:
     image = bytearray(mem_bytes)
     sec_vaddr: dict[int, int] = {}
 
-    # 1. Place .text.init at 0x0000_0000 and .text.trap at 0x0000_0100
+    # 1. Place .text.init at base_addr + 0x0 and .text.trap at base_addr + 0x100
     cursor = 0
-    for fixed_name, fixed_addr in ((".text.init", 0x0), (".text.trap", 0x100)):
+    for fixed_name, fixed_off in ((".text.init", 0x0), (".text.trap", 0x100)):
         idx = next((i for i, nm in enumerate(names) if nm == fixed_name), None)
         if idx is None:
             raise ValueError(f"Missing required section {fixed_name}")
         _, sh_type, _, _, sh_off, sh_size, _, _, _, _ = shdrs[idx]
-        if cursor > fixed_addr:
-            raise ValueError(f"{fixed_name} overlaps previous section ({cursor:#x} > {fixed_addr:#x})")
-        sec_vaddr[idx] = fixed_addr
+        if cursor > fixed_off:
+            raise ValueError(f"{fixed_name} overlaps previous section ({cursor:#x} > {fixed_off:#x})")
+        sec_vaddr[idx] = base_addr + fixed_off
         if sh_type != SHT_NOBITS:
-            image[fixed_addr:fixed_addr + sh_size] = obj_bytes[sh_off:sh_off + sh_size]
-        cursor = fixed_addr + sh_size
+            image[fixed_off:fixed_off + sh_size] = obj_bytes[sh_off:sh_off + sh_size]
+        cursor = fixed_off + sh_size
 
-    # 2. Place remaining allocatable sections (.text*, .rodata*, .data*, .sdata*, .bss*, .sbss*)
-    order_ReadExec = []
-    order_Data = []
-    order_Bss = []
+    # 2. Place remaining allocatable sections below +0x0002_0000 (reserved for stack top & ws)
+    order_rx, order_data, order_bss = [], [], []
     for i, s in enumerate(shdrs):
         if i in sec_vaddr or not (s[2] & SHF_ALLOC):
             continue
         if s[1] == SHT_NOBITS:
-            order_Bss.append(i)
-        elif s[2] & 0x4:  # SHF_EXECINSTR
-            order_ReadExec.append(i)
+            order_bss.append(i)
+        elif s[2] & 0x4:
+            order_rx.append(i)
         else:
-            order_Data.append(i)
+            order_data.append(i)
 
-    for idx in order_ReadExec + order_Data + order_Bss:
+    for idx in order_rx + order_data + order_bss:
         _, sh_type, _, _, sh_off, sh_size, _, _, sh_align, _ = shdrs[idx]
-        align = max(sh_align, 4)
+        align = max(sh_align, 8 if elf_class == 2 else 4)
         cursor = (cursor + align - 1) & ~(align - 1)
-        if cursor + sh_size > mem_bytes - 4096:
-            raise ValueError(f"Firmware exceeds SRAM budget at section {names[idx]} ({cursor + sh_size} B)")
-        sec_vaddr[idx] = cursor
+        if cursor + sh_size > 0x1C000:
+            raise ValueError(f"Firmware exceeds code/data budget at section {names[idx]} ({cursor + sh_size} B)")
+        sec_vaddr[idx] = base_addr + cursor
         if sh_type != SHT_NOBITS and sh_size > 0:
             image[cursor:cursor + sh_size] = obj_bytes[sh_off:sh_off + sh_size]
         cursor += sh_size
@@ -225,25 +231,40 @@ def link_elf32_rv32(obj_bytes: bytes, mem_bytes: int = 262144) -> bytearray:
     nsyms = sym_sz // sym_entsz
     sym_addrs = [0] * nsyms
     for si in range(1, nsyms):
-        st_name, st_value, _, st_info, _, st_shndx = struct.unpack_from("<IIIBBH", obj_bytes, sym_off + si * sym_entsz)
+        if elf_class == 1:
+            st_name, st_value, _, st_info, _, st_shndx = struct.unpack_from("<IIIBBH", obj_bytes, sym_off + si * sym_entsz)
+        else:
+            st_name, st_info, _, st_shndx, st_value, _ = struct.unpack_from("<IBBHQQ", obj_bytes, sym_off + si * sym_entsz)
         st_type = st_info & 0xF
         nm = sym_name(st_name)
         if st_shndx == 0:
-            raise RuntimeError(f"Undefined external symbol in freestanding RV32 build: {nm!r}")
-        elif st_shndx == 0xFFF1:  # SHN_ABS
+            raise RuntimeError(f"Undefined external symbol in freestanding build: {nm!r}")
+        elif st_shndx == 0xFFF1:
             sym_addrs[si] = st_value
         elif st_shndx in sec_vaddr:
             sym_addrs[si] = sec_vaddr[st_shndx] + st_value
-        elif st_type == 3:  # STT_SECTION of non-alloc section (e.g. .comment)
+        elif st_type == 3:
             sym_addrs[si] = 0
 
-    def rd32(p: int) -> int:
-        return struct.unpack_from("<I", image, p)[0]
+    def rd16(vaddr: int) -> int:
+        return struct.unpack_from("<H", image, vaddr - base_addr)[0]
 
-    def wr32(p: int, v: int) -> None:
-        struct.pack_into("<I", image, p, v & 0xFFFF_FFFF)
+    def wr16(vaddr: int, v: int) -> None:
+        struct.pack_into("<H", image, vaddr - base_addr, v & 0xFFFF)
 
-    # 4. Two-pass RELA application (pass 1 records PCREL_HI20 targets; pass 2 applies all others)
+    def rd32(vaddr: int) -> int:
+        return struct.unpack_from("<I", image, vaddr - base_addr)[0]
+
+    def wr32(vaddr: int, v: int) -> None:
+        struct.pack_into("<I", image, vaddr - base_addr, v & 0xFFFF_FFFF)
+
+    def rd64(vaddr: int) -> int:
+        return struct.unpack_from("<Q", image, vaddr - base_addr)[0]
+
+    def wr64(vaddr: int, v: int) -> None:
+        struct.pack_into("<Q", image, vaddr - base_addr, v & 0xFFFF_FFFF_FFFF_FFFF)
+
+    # 4. Two-pass RELA application
     pcrel_hi: dict[int, int] = {}
     relas = []
     for s in shdrs:
@@ -254,17 +275,18 @@ def link_elf32_rv32(obj_bytes: bytes, mem_bytes: int = 262144) -> bytearray:
             continue
         r_off, r_sz, r_entsz = s[4], s[5], s[9]
         for k in range(0, r_sz, r_entsz):
-            off, info, addend = struct.unpack_from("<IIi", obj_bytes, r_off + k)
+            if elf_class == 1:
+                off, info, addend = struct.unpack_from("<IIi", obj_bytes, r_off + k)
+                sym_i, r_type = info >> 8, info & 0xFF
+            else:
+                off, info, addend = struct.unpack_from("<QQq", obj_bytes, r_off + k)
+                sym_i, r_type = info >> 32, info & 0xFFFF_FFFF
             p = sec_vaddr[target_sec] + off
-            sym_i = info >> 8
-            r_type = info & 0xFF
             s_val = sym_addrs[sym_i]
             if r_type == 23:  # R_RISCV_PCREL_HI20
-                delta = (s_val + addend - p) & 0xFFFF_FFFF
-                if delta & 0x8000_0000:
-                    delta -= 0x1_0000_0000
-                pcrel_hi[p] = s_val + addend - p
-                hi = ((s_val + addend - p) + 0x800) >> 12
+                d = s_val + addend - p
+                pcrel_hi[p] = d
+                hi = (d + 0x800) >> 12
                 wr32(p, (rd32(p) & 0xFFF) | ((hi & 0xFFFFF) << 12))
             else:
                 relas.append((p, r_type, s_val, addend))
@@ -273,6 +295,8 @@ def link_elf32_rv32(obj_bytes: bytes, mem_bytes: int = 262144) -> bytearray:
         val = s_val + addend
         if r_type == 1:  # R_RISCV_32
             wr32(p, val)
+        elif r_type == 2:  # R_RISCV_64
+            wr64(p, val)
         elif r_type == 16:  # R_RISCV_BRANCH
             d = val - p
             imm = (((d >> 12) & 1) << 31) | (((d >> 5) & 0x3F) << 25) | (((d >> 1) & 0xF) << 8) | (((d >> 11) & 1) << 7)
@@ -304,32 +328,79 @@ def link_elf32_rv32(obj_bytes: bytes, mem_bytes: int = 262144) -> bytearray:
             wr32(p, (rd32(p) & 0x01FFF07F) | ((lo >> 5) << 25) | ((lo & 0x1F) << 7))
         elif r_type == 35:  # R_RISCV_ADD32
             wr32(p, rd32(p) + val)
+        elif r_type == 36:  # R_RISCV_ADD64
+            wr64(p, rd64(p) + val)
         elif r_type == 39:  # R_RISCV_SUB32
             wr32(p, rd32(p) - val)
-        elif r_type in (43, 51):  # R_RISCV_ALIGN / R_RISCV_RELAX
+        elif r_type == 40:  # R_RISCV_SUB64
+            wr64(p, rd64(p) - val)
+        elif r_type == 44:  # R_RISCV_RVC_BRANCH (CB-type)
+            d = val - p
+            imm = (
+                (((d >> 8) & 1) << 12)
+                | (((d >> 3) & 3) << 10)
+                | (((d >> 6) & 3) << 5)
+                | (((d >> 1) & 3) << 3)
+                | (((d >> 5) & 1) << 2)
+            )
+            wr16(p, (rd16(p) & 0xE383) | imm)
+        elif r_type == 45:  # R_RISCV_RVC_JUMP (CJ-type)
+            d = val - p
+            imm = (
+                (((d >> 11) & 1) << 12)
+                | (((d >> 4) & 1) << 11)
+                | (((d >> 8) & 3) << 9)
+                | (((d >> 10) & 1) << 8)
+                | (((d >> 6) & 1) << 7)
+                | (((d >> 7) & 1) << 6)
+                | (((d >> 1) & 7) << 3)
+                | (((d >> 5) & 1) << 2)
+            )
+            wr16(p, (rd16(p) & 0xE003) | imm)
+        elif r_type in (43, 51, 53, 54, 55, 56, 57, 58):  # R_RISCV_ALIGN / RELAX / SET*
             pass
         else:
-            raise ValueError(f"Unhandled RV32 relocation type {r_type} at {p:#x}")
+            raise ValueError(f"Unhandled RISC-V relocation type {r_type} at {p:#x}")
 
     return image
 
 
 def main() -> int:
-    out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build" / "xif"
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("out_dir", nargs="?", type=Path, default=ROOT / "build" / "xif")
+    ap.add_argument("--arch", choices=("cv32e40x", "cva6"), default="cv32e40x")
+    args = ap.parse_args()
+
+    out_dir: Path = args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     ref_h = out_dir / "xif_ref.h"
     obj_o = out_dir / "xif_test.o"
-    hex_f = out_dir / "xif_test.hex"
+    hex_f = out_dir / ("xif_test64.hex" if args.arch == "cva6" else "xif_test.hex")
 
     write_ref_header(ref_h)
     cc, nm = find_clang()
-    subprocess.run(
-        [
-            cc,
+    if args.arch == "cva6":
+        target_flags = [
+            "--target=riscv64-unknown-elf",
+            "-march=rv64gc",
+            "-mabi=lp64",
+            "-mcmodel=medany",
+            "-DRAM_BASE=0x80000000UL",
+        ]
+        base_addr = 0x8000_0000
+    else:
+        target_flags = [
             "--target=riscv32-unknown-elf",
             "-march=rv32im",
             "-mabi=ilp32",
             "-mcmodel=medlow",
+        ]
+        base_addr = 0x0000_0000
+
+    subprocess.run(
+        [
+            cc,
+            *target_flags,
             "-mno-relax",
             "-fno-pic",
             "-ffreestanding",
@@ -350,12 +421,16 @@ def main() -> int:
     if nm:
         undef = subprocess.check_output([nm, "-u", str(obj_o)], text=True).strip()
         if undef:
-            raise RuntimeError(f"Unexpected undefined symbols in RV32 firmware:\n{undef}")
+            raise RuntimeError(f"Unexpected undefined symbols in {args.arch} firmware:\n{undef}")
 
-    image = link_elf32_rv32(obj_o.read_bytes())
-    words = struct.unpack(f"<{len(image) // 4}I", image)
-    hex_f.write_text("".join(f"{w:08x}\n" for w in words))
-    print(f"[xif-fw] built {hex_f} (zero undefined symbols, clang={cc})")
+    image = link_elf_riscv(obj_o.read_bytes(), base_addr=base_addr)
+    if args.arch == "cva6":
+        words64 = struct.unpack(f"<{len(image) // 8}Q", image)
+        hex_f.write_text("".join(f"{w:016x}\n" for w in words64))
+    else:
+        words32 = struct.unpack(f"<{len(image) // 4}I", image)
+        hex_f.write_text("".join(f"{w:08x}\n" for w in words32))
+    print(f"[xif-fw] built {hex_f} ({args.arch}, zero undefined symbols, clang={cc})")
     return 0
 
 

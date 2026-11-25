@@ -8,12 +8,11 @@
 // read data with a fixed latency (model mem_latency = SRAM latency + 1). The order of evaluation
 // inside a cycle follows the model: memory responses land -> MAC unit -> memory port(s) -> front end,
 // so later stages see the earlier stages' pops in the same cycle.
-//
-// Interfaces: spec 6.4 (host, via gml_regs) and 6.3 (memory: OBI-style, W = 2T bytes).
 
 module gml_core #(
     parameter int T           = 8,     // tile: T x T, T*T multipliers (power of two, >= 4)
     parameter int BANKS       = 2,     // accumulator banks: 2 (default) or 1 (single-bank MCU build)
+    parameter int K_DEPTH     = 1,     // k-steps reduced per beat: 1 (default) or 2 (2*T*T MACs/cycle, 4T-byte port)
     parameter int FIFO_DEPTH  = 8,     // QA / QB depth in port words
     parameter int MACQ_DEPTH  = 4,     // MAC command queue
     parameter int SCMD_DEPTH  = 2,     // stream command queues
@@ -24,12 +23,18 @@ module gml_core #(
     parameter bit WR_ACK      = 1'b0,  // 1: a write completes at wr_done_i, not at its grant (AXI)
     parameter int WR_OUT_MAX  = 15,    // WR_ACK: most writes granted and not yet complete
     parameter int PANEL_BYTES = 0,     // A panel buffer (gml_stream, spec 10.9); 0 = none
-    parameter int MAC_PIPE    = 2,     // MAC stages (gml_mac_array): 2, or 1 without the product register
+    parameter int MAC_PIPE    = 2,     // MAC stages (gml_mac_array): 1, 2 (default), or 3
     parameter bit PERF        = 1'b1,  // 1: five 32-bit performance counters; 0: tied to 0
     parameter int EPI_LANES   = 0,     // TFLite epilogue values requantized per cycle (MODE[9], gml_drain);
                                        // 0: no epilogue (MODE[9], MODE[10] reserved)
-    localparam int W  = 2 * T,
-    localparam int VB = W * 8
+    parameter bit LOAD_C      = 1'b1,  // 1: OP_LOAD_C (0xA, C += A*B) enabled; 0: reserved
+    localparam int H   = T / 2,
+    localparam int L2T = $clog2(T),
+    localparam int RCW = L2T + 1,
+    localparam int W   = 2 * T * K_DEPTH,
+    localparam int VB  = W * 8,
+    localparam int L2W = $clog2(W),
+    localparam int L32 = (W / 4 < T) ? (W / 4) : T
 ) (
     input  logic                    clk_i,
     input  logic                    rst_ni,
@@ -63,6 +68,9 @@ module gml_core #(
     output logic [VB-1:0]           wr_wdata_o,
     input  logic                    wr_gnt_i,
     input  logic                    wr_done_i,   // WR_ACK: one pulse per completed write, in order
+`ifdef GML_FORMAL_EPI_LEMMA
+    output logic [5:0]              f_outs_o,
+`endif
 `ifndef GML_NO_PORT_DEFAULTS
     input  logic                    test_en_i = 1'b0
 `else
@@ -90,10 +98,11 @@ module gml_core #(
   localparam bit EPI = EPI_LANES > 0;
 `ifdef GML_FORMAL_EPI_LEMMA
   logic f_st_seen, f_epi_wait, f_stream_zero;
+  logic [5:0] f_outs;
   logic [$clog2(2 * FIFO_DEPTH + gml_pkg::EPI_WORDS + 1)-1:0] f_ta, f_tb, f_te;
   logic [$clog2(FIFO_DEPTH + 1)-1:0] f_cred_a, f_cred_b;
 `endif
-  gml_frontend #(.T(T), .PROG_BYTES(PROG_BYTES), .CLK_GATE(CLK_GATE), .EPI(EPI)) u_fe (
+  gml_frontend #(.T(T), .K_DEPTH(K_DEPTH), .PROG_BYTES(PROG_BYTES), .CLK_GATE(CLK_GATE), .EPI(EPI), .LOAD_C(LOAD_C)) u_fe (
       .clk_i, .rst_ni, .test_en_i, .start_i(clear), .cfg_clear_i(start), .run_i(running_q), .prog_i,
       .queues_idle_i(queues_idle),
       .macq_full_i(macq_full), .scmd_a_full_i(scmd_a_full), .scmd_b_full_i(scmd_b_full),
@@ -127,15 +136,13 @@ module gml_core #(
       .head0_o(e0), .head1_o(e1), .next0_o(n0), .next1_o(n1), .count_o(macq_cnt));
   assign macq_full = (32'(macq_cnt) - 32'(macq_pop)) >= MACQ_DEPTH;
 
-  // tile column of each command (used by SWAP_C: the epilogue parameters), pushed and popped with
-  // the MAC command queue
   logic [15:0] e0_tcol;
   /* verilator lint_off UNUSEDSIGNAL */
   logic [15:0] e1_tcol;
   logic [MCW-1:0] tcol_cnt;
   /* verilator lint_on UNUSEDSIGNAL */
   if (EPI) begin : g_tcol
-    /* verilator lint_off PINCONNECTEMPTY */  // the next heads are for REG_HEADS users
+    /* verilator lint_off PINCONNECTEMPTY */
     gml_fifo #(.WIDTH(16), .DEPTH(MACQ_DEPTH), .CLK_GATE(CLK_GATE)) u_macq_tcol (
         .clk_i, .rst_ni, .clear_i(clear), .test_en_i,
         .push_i(macq_push), .data_i(macq_tcol), .pop_i(macq_pop),
@@ -158,31 +165,30 @@ module gml_core #(
   logic [QCW-1:0] qa_cnt, qb_cnt;
   logic [1:0]    qa_pop, qb_pop;
 
-  /* verilator lint_off PINCONNECTEMPTY */  // the next heads are for REG_HEADS users
+  /* verilator lint_off PINCONNECTEMPTY */
   gml_fifo #(.WIDTH(VB), .DEPTH(FIFO_DEPTH), .CLK_GATE(CLK_GATE)) u_qa (
       .clk_i, .rst_ni, .clear_i(clear), .test_en_i, .push_i(qa_push), .data_i(qa_data), .pop_i(qa_pop),
       .head0_o(qa0), .next0_o(), .next1_o(), .head1_o(qa1), .count_o(qa_cnt));
-  /* verilator lint_on PINCONNECTEMPTY */
-  /* verilator lint_off PINCONNECTEMPTY */  // the next heads are for REG_HEADS users
   gml_fifo #(.WIDTH(VB), .DEPTH(FIFO_DEPTH), .CLK_GATE(CLK_GATE)) u_qb (
       .clk_i, .rst_ni, .clear_i(clear), .test_en_i, .push_i(qb_push), .data_i(qb_data), .pop_i(qb_pop),
       .head0_o(qb0), .next0_o(), .next1_o(), .head1_o(qb1), .count_o(qb_cnt));
   /* verilator lint_on PINCONNECTEMPTY */
 
   // ---------------------------------------------------------------- MAC unit control
-  // 4-bit B (MODE[11], spec 5.3): QB words hold two columns per byte, unpacked in front of the array
-  // into the int8 layout (sign-extended with MODE[1]), which the array then extends as usual.
-  // GML_FORMAL_NO_INT4 (formal only, gml_frontend): MODE[11] is reserved; b4 is then a constant, so
-  // the half-word flag and the unpack fold away in the proofs that leave 4-bit B out.
 `ifdef GML_FORMAL_NO_INT4
   localparam bit NO_INT4 = 1'b1;
 `else
-  localparam bit NO_INT4 = 1'b0;
+  localparam bit NO_INT4 = (K_DEPTH > 1);
 `endif
 `ifdef GML_FORMAL_NO_CHAIN
   localparam bit NO_CHAIN = 1'b1;
 `else
-  localparam bit NO_CHAIN = 1'b0;
+  localparam bit NO_CHAIN = (K_DEPTH > 1);
+`endif
+`ifdef GML_FORMAL_NO_LOADC
+  localparam bit NO_LOADC = 1'b1;
+`else
+  localparam bit NO_LOADC = !LOAD_C;
 `endif
   logic b4, qbh_q;
   assign b4 = !NO_INT4 && mode[gml_pkg::MODE_B_INT4];
@@ -190,14 +196,14 @@ module gml_core #(
     for (int i = 0; i < VB / 8; i++) unpack4[8*i +: 8] = {{4{sgn & x[4*i+3]}}, x[4*i +: 4]};
   endfunction
 
-  // Per cycle: finish beat 1 of the current VOUTER_MAC, or consume at most one ZERO_C/SWAP_C and
-  // then start at most one VOUTER_MAC whose operands are all present (model: step_mac).
   logic          active_q;                        // bank being accumulated
   logic          b1_q, b1_rf_q, b1_cf_q, b1_bank_q;
   logic [VB-1:0] opa_q, opb_q;
   logic          drain_act, drain_act_next;
+  logic [1:0]    bank_pend;
+  logic          ldc_act_q;
 
-  logic               has0, has1, is_zero, is_swap, ctl0, swap_wait, zero_wait, mac_start;
+  logic               has0, has1, is_zero, is_swap, is_load, ctl0, swap_wait, zero_wait, load_wait, mac_start;
   gml_pkg::mcmd_kind_e mc_kind;
   logic               mc_rf, mc_cf, mc_has, mac_ops_ok, e0_ctl, sh_rf, sh_cf, sh_rf_c, sh_cf_c;
   logic [1:0]         na, nb, nb_pop;
@@ -206,40 +212,35 @@ module gml_core #(
   always_comb begin
     has0      = running_q && !clear && (32'(macq_cnt) >= 1);
     has1      = running_q && !clear && (32'(macq_cnt) >= 2);
-    // ZERO_C clears both banks, so like SWAP_C it waits while a drain reads one
-    is_zero   = !b1_q && has0 && e0.kind == gml_pkg::MC_ZERO && !drain_act;
-    zero_wait = !b1_q && has0 && e0.kind == gml_pkg::MC_ZERO && drain_act;
-    is_swap   = !b1_q && has0 && e0.kind == gml_pkg::MC_SWAP && !drain_act;
-    swap_wait = !b1_q && has0 && e0.kind == gml_pkg::MC_SWAP && drain_act;
+    is_zero   = !b1_q && !ldc_act_q && has0 && e0.kind == gml_pkg::MC_ZERO && !drain_act;
+    zero_wait = !b1_q && !ldc_act_q && has0 && e0.kind == gml_pkg::MC_ZERO && drain_act;
+    is_swap   = !b1_q && !ldc_act_q && has0 && e0.kind == gml_pkg::MC_SWAP && !drain_act;
+    swap_wait = !b1_q && !ldc_act_q && has0 && e0.kind == gml_pkg::MC_SWAP && drain_act;
+    is_load   = !NO_LOADC && !b1_q && !ldc_act_q && has0 && e0.kind == gml_pkg::MC_LOAD
+             && !(BANKS == 1 && drain_act) && !(MAC_PIPE >= 2 && bank_pend[active_q]);
+    load_wait = !NO_LOADC && !b1_q && !ldc_act_q && has0 && e0.kind == gml_pkg::MC_LOAD
+             && ((BANKS == 1 && drain_act) || (MAC_PIPE >= 2 && bank_pend[active_q]));
     ctl0      = is_zero || is_swap;
     mc_kind   = ctl0 ? e1.kind  : e0.kind;
     mc_rf     = ctl0 ? e1.rfull : e0.rfull;
     mc_cf     = ctl0 ? e1.cfull : e0.cfull;
     mc_has    = ctl0 ? has1 : has0;
-    na        = mc_cf ? 2'd1 : 2'd2;              // A vectors: 2*d*r bytes / 2T
-    // B vectors: 2*d*c bytes / 2T; with 4-bit B d*c bytes, so a full-row shape takes half a vector
-    // (qbh_q: QB's head is half used; the next such instruction takes the rest and pops it), and a
-    // half-row shape one vector, from the half-used head and the next one when qbh_q
+    na        = mc_cf ? 2'd1 : 2'd2;
     nb        = b4 ? ((!mc_rf && qbh_q) ? 2'd2 : 2'd1) : (mc_rf ? 2'd1 : 2'd2);
     nb_pop    = b4 ? 2'(!mc_rf || qbh_q) : nb;
     mac_ops_ok = 32'(qa_cnt) >= 32'(na) && 32'(qb_cnt) >= 32'(nb);
-    mac_start  = !b1_q && !swap_wait && !(BANKS == 1 && (drain_act || is_swap))
+    mac_start  = !b1_q && !ldc_act_q && !is_load && !load_wait && !swap_wait
+              && !(BANKS == 1 && (drain_act || is_swap))
               && mc_has && mc_kind == gml_pkg::MC_MAC && mac_ops_ok;
-    macq_pop  = 2'(ctl0) + 2'(mac_start);
+    macq_pop  = 2'(ctl0 || is_load) + 2'(mac_start);
     qa_pop    = mac_start ? na : 2'd0;
     qb_pop    = mac_start ? nb_pop : 2'd0;
     active_n  = (BANKS == 2 && is_swap) ? !active_q : active_q;
-    // Shape of a starting VOUTER_MAC for the operand select. It only matters when mac_start, and
-    // then the MAC is e1 exactly when e0 is a control command, so the select needs only e0's
-    // kind, not ctl0 (has0, b1_q, drain_act): this keeps ctl0 off the multiplier's input path.
     e0_ctl    = e0.kind != gml_pkg::MC_MAC;
     sh_rf_c   = e0_ctl ? e1.rfull : e0.rfull;
     sh_cf_c   = e0_ctl ? e1.cfull : e0.cfull;
   end
-  // The same shape registered a cycle early from the queue's next heads, so the operand select
-  // ahead of the multipliers starts from two flops instead of the heads' kind decode. The core
-  // proof (GML_FORMAL_CORE) reads the combinational form; the regression checks the two equal in
-  // every cycle (below).
+
 `ifdef GML_FORMAL_CORE
   localparam bit SH_Q = 1'b0;
 `else
@@ -254,9 +255,7 @@ module gml_core #(
   end
   assign sh_rf = SH_Q ? sh_rf_q : sh_rf_c;
   assign sh_cf = SH_Q ? sh_cf_q : sh_cf_c;
-  // The beat's shape (beat 1: the running MAC's, else beat 0's) registered the same way, so the
-  // array's operand select does not start at b1_q's mux: next cycle b1_q is mac_start (clear and
-  // reset keep mac_start 0), with b1_*_q = mc_* when it is set.
+
   logic bt_rf_q, bt_cf_q, bt_rf_c, bt_cf_c;
   assign bt_rf_c = b1_q ? b1_rf_q : sh_rf;
   assign bt_cf_c = b1_q ? b1_cf_q : sh_cf;
@@ -266,7 +265,7 @@ module gml_core #(
   end
 `ifndef SYNTHESIS
 `ifndef FORMAL
-  logic sh_chk_q;                                 // a clock edge out of reset has loaded them
+  logic sh_chk_q;
   always_ff @(posedge clk_i or negedge rst_ni) sh_chk_q <= rst_ni;
   always_ff @(posedge clk_i)
     if (sh_chk_q) assert (sh_rf_q == sh_rf_c && sh_cf_q == sh_cf_c)
@@ -283,19 +282,17 @@ module gml_core #(
   assign beat_rf   = SH_Q ? bt_rf_q : bt_rf_c;
   assign beat_cf   = SH_Q ? bt_cf_q : bt_cf_c;
   assign beat_bank = b1_q ? b1_bank_q : active_n;
-  // 4-bit B: beat 0 unpacks the head's unused half (b4_s); beat 1 the quarter after it (full-row
-  // shapes) or the next half: the head's upper one, or with qbh_q the next word's lower one
+
   logic [VB/2-1:0] b4_s, b4_s1;
   logic [VB-1:0]   b0_b;
-  assign b4_s      = qbh_q ? qb0[VB-1 : VB/2] : qb0[VB/2-1 : 0];
-  assign b4_s1     = sh_rf ? {{(VB/4){1'b0}}, b4_s[VB/2-1 : VB/4]} : (qbh_q ? qb1[VB/2-1 : 0] : qb0[VB-1 : VB/2]);
-  assign b0_b      = b4 ? unpack4(b4_s, mode[gml_pkg::MODE_B_SIGNED]) : qb0;
-  // At T >= 16, replicate b1_q across T/2 flip-flops per operand bus (32 mux bits per flop instead
-  // of 2*VB = 512) to eliminate the fanout buffer tree ahead of the multipliers.
-  localparam int B1_REP = (SH_Q && T >= 16) ? (T / 2) : 1;
+  assign b4_s  = qbh_q ? qb0[VB-1 : VB/2] : qb0[VB/2-1 : 0];
+  assign b4_s1 = sh_rf ? {{(VB/4){1'b0}}, b4_s[VB/2-1 : VB/4]} : (qbh_q ? qb1[VB/2-1 : 0] : qb0[VB-1 : VB/2]);
+  assign b0_b  = b4 ? unpack4(b4_s, mode[gml_pkg::MODE_B_SIGNED]) : qb0;
+
+  localparam int B1_REP = (SH_Q && (T >= 16 || K_DEPTH > 1)) ? ((T * K_DEPTH) / 2) : 1;
   if (B1_REP == 1) begin : g_b1_mux1
-    assign beat_a  = b1_q ? opa_q : qa0;
-    assign beat_b  = b1_q ? opb_q : b0_b;
+    assign beat_a = b1_q ? opa_q : qa0;
+    assign beat_b = b1_q ? opb_q : b0_b;
   end else begin : g_b1_mux_rep
     localparam int B1_SW = VB / B1_REP;
     (* keep = 1 *) logic [B1_REP-1:0] b1_amux_q, b1_bmux_q;
@@ -341,10 +338,6 @@ module gml_core #(
     end
   end
 
-  // beat-1 operands: pre-select the second beat's VB-bit slice when a VOUTER_MAC starts. The
-  // upper halves feed only the quadrants of a half-width (A) or half-height (B) shape
-  // (gml_mac_array g_sel*), so a full-width or full-height beat leaves them unclocked: the stale
-  // value is never selected.
   logic gclk_op, gclk_opa_hi, gclk_opb_hi, opa_hi_en, opb_hi_en;
   logic [VB-1:0] opb_n;
   logic [VB/2-1:0] opa_lo_q, opa_hi_q, opb_lo_q, opb_hi_q;
@@ -370,29 +363,127 @@ module gml_core #(
     if (opb_hi_en || CLK_GATE) opb_hi_q <= opb_n[VB-1 : VB/2];
   end
 
+  // ---------------------------------------------------------------- LOAD_C fetch & row writer (T3.14)
+  logic               ldc_req, ldc_fire, ldc_rvalid, ldc_we, ldc_bank, ldc_half, ldc_busy_next, ldc_align_err;
+  logic [31:0]        ldc_addr;
+  logic [L2T-1:0]     ldc_row;
+  logic [L32*32-1:0]  ldc_data;
+  if (!NO_LOADC) begin : g_ldc
+    logic               ldc_bank_q, iss_half_q, iss_done_q, got_half_q, ldc_split, ldc_last_got;
+    logic [RCW-1:0]     ldc_rows_q, ldc_cols_q;
+    logic [L2T-1:0]     iss_row_q, got_row_q;
+    logic [31:0]        iss_addr_q, ldc_cld_q;
+    logic [QCW-1:0]     ldc_infl_q;
+    assign ldc_split     = (K_DEPTH == 1) && (ldc_cols_q > RCW'(H));
+    assign ldc_req       = ldc_act_q && !iss_done_q && (32'(ldc_infl_q) < FIFO_DEPTH);
+    assign ldc_addr      = iss_addr_q + (iss_half_q ? 32'(W) : 32'd0);
+    assign ldc_last_got  = ldc_rvalid && (got_half_q || !ldc_split) && (RCW'(got_row_q) + RCW'(1) == ldc_rows_q);
+    assign ldc_busy_next = is_load || (ldc_act_q && !ldc_last_got);
+    assign ldc_align_err = is_load && ((c_base[L2W-1:0] != '0) || (c_ld[L2W-1:0] != '0));
+    assign ldc_we        = ldc_rvalid;
+    assign ldc_bank      = ldc_bank_q;
+    assign ldc_row       = got_row_q;
+    assign ldc_half      = got_half_q;
+    for (genvar j = 0; j < L32; j++) begin : g_ldc_mask
+      logic [RCW-1:0] col_j;
+      assign col_j = (K_DEPTH == 1) ? (got_half_q ? RCW'(H + j) : RCW'(j)) : RCW'(j);
+      assign ldc_data[j*32 +: 32] = (col_j < ldc_cols_q) ? rd_rdata_i[j*32 +: 32] : 32'd0;
+    end
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_ldc_hi;
+    assign unused_ldc_hi = ^{e0.rows[7:RCW], e0.cols[7:RCW]};
+    /* verilator lint_on UNUSEDSIGNAL */
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) begin
+        ldc_act_q <= 1'b0; ldc_bank_q <= 1'b0; ldc_rows_q <= '0; ldc_cols_q <= '0; ldc_cld_q <= '0;
+        iss_row_q <= '0; iss_half_q <= 1'b0; iss_addr_q <= '0; iss_done_q <= 1'b0;
+        got_row_q <= '0; got_half_q <= 1'b0; ldc_infl_q <= '0;
+      end else if (clear) begin
+        ldc_act_q <= 1'b0; iss_done_q <= 1'b0; ldc_infl_q <= '0;
+      end else begin
+        if (is_load) begin
+          ldc_act_q  <= 1'b1;
+          ldc_bank_q <= active_q;
+          ldc_rows_q <= e0.rows[RCW-1:0];
+          ldc_cols_q <= e0.cols[RCW-1:0];
+          ldc_cld_q  <= c_ld;
+          iss_row_q  <= '0;
+          iss_half_q <= 1'b0;
+          iss_addr_q <= e0.c_addr;
+          iss_done_q <= 1'b0;
+          got_row_q  <= '0;
+          got_half_q <= 1'b0;
+          ldc_infl_q <= '0;
+        end else begin
+          ldc_infl_q <= ldc_infl_q + QCW'(ldc_fire) - QCW'(ldc_rvalid);
+          if (ldc_fire) begin
+            if (!iss_half_q && ldc_split) iss_half_q <= 1'b1;
+            else if (RCW'(iss_row_q) + RCW'(1) == ldc_rows_q) iss_done_q <= 1'b1;
+            else begin
+              iss_half_q <= 1'b0;
+              iss_row_q  <= iss_row_q + L2T'(1);
+              iss_addr_q <= iss_addr_q + ldc_cld_q;
+            end
+          end
+          if (ldc_rvalid) begin
+            if (!got_half_q && ldc_split) got_half_q <= 1'b1;
+            else if (RCW'(got_row_q) + RCW'(1) == ldc_rows_q) ldc_act_q <= 1'b0;
+            else begin
+              got_half_q <= 1'b0;
+              got_row_q  <= got_row_q + L2T'(1);
+            end
+          end
+        end
+      end
+    end
+  end else begin : g_no_ldc
+    assign ldc_act_q     = 1'b0;
+    assign ldc_req       = 1'b0;
+    assign ldc_addr      = '0;
+    assign ldc_we        = 1'b0;
+    assign ldc_bank      = 1'b0;
+    assign ldc_row       = '0;
+    assign ldc_half      = 1'b0;
+    assign ldc_data      = '0;
+    assign ldc_busy_next = 1'b0;
+    assign ldc_align_err = 1'b0;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_ldc_core;
+    assign unused_ldc_core = ^{ldc_fire, ldc_rvalid};
+    /* verilator lint_on UNUSEDSIGNAL */
+  end
+
   // ---------------------------------------------------------------- MAC array
-  logic             prod_valid, prod_bank, clear_bank, clear_bank_sel, rd_bank, rd_chain, rd_rfull;
-  logic [$clog2(T)-1:0] rd_row;
-  logic [$clog2(T)-2:0] rd_cw;
+  logic             prod_valid, drain_clear_bank, drain_clear_sel, clear_all_arr, clear_bank_arr, clear_sel_arr;
+  logic             rd_en, rd_bank, rd_chain, rd_rfull;
+  logic [L2T-1:0]   rd_row;
+  logic [L2T-2:0]   rd_cw;
   logic [T*32-1:0]   rd_val, rd_sum, rd_car;
   logic [2*T*32-1:0] rd_cval, rd_csum, rd_ccar;
 
-  gml_mac_array #(.T(T), .BANKS(BANKS), .ACC_FORM(ACC_FORM), .CLK_GATE(CLK_GATE), .MAC_PIPE(MAC_PIPE)) u_array (
+  // T3.13: gate row read port to 0 during compute beats and select bank from _q flops only,
+  // keeping is_swap completely off the bank/row read mux and ACC_CSA carry-propagate adders.
+  logic rd_bank_arr;
+  assign rd_en         = drain_act || (!b1_q && (e0.kind == gml_pkg::MC_SWAP));
+  assign rd_bank_arr   = drain_act ? rd_bank : active_q;
+  assign clear_all_arr = is_zero || clear || (drain_clear_bank && is_load);
+  assign clear_bank_arr = drain_clear_bank ^ is_load;
+  assign clear_sel_arr  = is_load ? active_q : drain_clear_sel;
+
+  gml_mac_array #(.T(T), .BANKS(BANKS), .K_DEPTH(K_DEPTH), .ACC_FORM(ACC_FORM),
+                  .CLK_GATE(CLK_GATE), .MAC_PIPE(MAC_PIPE), .LOAD_C(LOAD_C)) u_array (
       .clk_i, .rst_ni, .test_en_i,
       .beat_i(beat), .rfull_i(beat_rf), .cfull_i(beat_cf),
       .bank_i(beat_bank), .a_i(beat_a), .b_i(beat_b),
       .a_signed_i(mode[gml_pkg::MODE_A_SIGNED]), .b_signed_i(mode[gml_pkg::MODE_B_SIGNED]),
-      .clear_all_i(is_zero || clear), .clear_bank_i(clear_bank), .clear_bank_sel_i(clear_bank_sel),
-      .rd_bank_i(rd_bank), .rd_row_i(rd_row), .rd_val_o(rd_val), .rd_sum_o(rd_sum), .rd_car_o(rd_car),
+      .ldc_we_i(ldc_we), .ldc_bank_i(ldc_bank), .ldc_row_i(ldc_row), .ldc_half_i(ldc_half), .ldc_data_i(ldc_data),
+      .clear_all_i(clear_all_arr), .clear_bank_i(clear_bank_arr), .clear_bank_sel_i(clear_sel_arr),
+      .rd_en_i(rd_en), .rd_bank_i(rd_bank_arr), .rd_row_i(rd_row), .rd_val_o(rd_val), .rd_sum_o(rd_sum), .rd_car_o(rd_car),
       .rd_chain_i(rd_chain), .rd_rfull_i(rd_rfull), .rd_cw_i(rd_cw),
       .rd_cval_o(rd_cval), .rd_csum_o(rd_csum), .rd_ccar_o(rd_ccar),
-      .prod_valid_o(prod_valid), .prod_bank_o(prod_bank));
+      .prod_valid_o(prod_valid), .bank_pend_o(bank_pend));
 
   // ---------------------------------------------------------------- epilogue parameters (MODE[9])
-  // A drain on a tile whose column's parameters are not loaded fetches that column's EPI_WORDS
-  // port words from EPI_BASE + col * EPI_WORDS * W through the read port (gml_stream: ahead of A/B
-  // reads). The request is registered, so the first read can go out next cycle. Model:
-  // start_drain, _issue_read("E"), _epi_arrive.
   localparam int EW = $clog2(gml_pkg::EPI_WORDS + 1);
   logic          epi_mode, epi_start, epi_fire, epi_rvalid, par_v_q;
   logic [15:0]   par_col_q, fetch_col_q;
@@ -401,12 +492,8 @@ module gml_core #(
   logic [gml_pkg::EPI_WORDS-1:0][VB-1:0] par_q;
   assign epi_mode  = EPI && mode[gml_pkg::MODE_EPI];
   assign epi_start = is_swap && epi_mode && !(par_v_q && par_col_q == e0_tcol);
-  // col * EPI_WORDS * W = col * 5W = (col << log2(4W)) + (col << log2(W))
-  assign epi_col_addr = epi_base + ({16'b0, e0_tcol} << ($clog2(VB / 8) + 2)) + ({16'b0, e0_tcol} << $clog2(VB / 8));
+  assign epi_col_addr = epi_base + ({16'b0, e0_tcol} << (L2W + 2)) + ({16'b0, e0_tcol} << L2W);
 `ifdef GML_FORMAL_CORE
-  // The core proof always builds the epilogue (gml_core_env: EPI_LANES = T / 2), so it reads the
-  // fetch state as one flat process: the generate form below is the same logic, but PDR on the
-  // split task took 3.3x as long with it (412 s -> 1,379 s), past CI's limit.
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       par_v_q <= 1'b0; par_col_q <= '0; fetch_col_q <= '0; fetch_left_q <= '0; fetch_got_q <= '0;
@@ -421,7 +508,7 @@ module gml_core #(
         fetch_left_q <= EW'(gml_pkg::EPI_WORDS);
         fetch_got_q  <= '0;
       end else if (epi_fire) begin
-        fetch_addr_q <= fetch_addr_q + 32'(VB / 8);
+        fetch_addr_q <= fetch_addr_q + 32'(W);
         fetch_left_q <= fetch_left_q - EW'(1);
       end
       if (epi_rvalid) begin
@@ -449,7 +536,7 @@ module gml_core #(
           fetch_left_q <= EW'(gml_pkg::EPI_WORDS);
           fetch_got_q  <= '0;
         end else if (epi_fire) begin
-          fetch_addr_q <= fetch_addr_q + 32'(VB / 8);
+          fetch_addr_q <= fetch_addr_q + 32'(W);
           fetch_left_q <= fetch_left_q - EW'(1);
         end
         if (epi_rvalid) begin
@@ -461,7 +548,7 @@ module gml_core #(
         end
       end
     end
-  end else begin : g_no_fetch                // no epilogue: the fetch state is constant
+  end else begin : g_no_fetch
     assign par_v_q      = 1'b0;
     assign par_col_q    = '0;
     assign fetch_col_q  = '0;
@@ -484,7 +571,7 @@ module gml_core #(
         if (we || CLK_GATE) q <= rd_rdata_i;
       end
       assign par_q[i] = q;
-    end else begin : g_none                    // no epilogue: no parameter table
+    end else begin : g_none
       assign par_q[i] = '0;
     end
   end
@@ -497,34 +584,30 @@ module gml_core #(
 
   // ---------------------------------------------------------------- drain
   logic wr_pending, wr_fire, drain_align_err;
-  gml_drain #(.T(T), .CLK_GATE(CLK_GATE), .EPI_LANES(EPI_LANES)) u_drain (
+  gml_drain #(.T(T), .K_DEPTH(K_DEPTH), .CLK_GATE(CLK_GATE), .EPI_LANES(EPI_LANES)) u_drain (
       .clk_i, .rst_ni, .clear_i(clear), .test_en_i,
       .start_i(is_swap), .start_bank_i(active_q), .c_addr_i(e0.c_addr),
       .rows_i(e0.rows), .cols_i(e0.cols), .c_ld_i(c_ld),
-      .c_base_err_i(c_base[$clog2(T):0] != '0),
+      .c_base_err_i(c_base[L2W-1:0] != '0),
       .out_int8_i(mode[gml_pkg::MODE_OUT_INT8]),
       .out_shift_i(mode[gml_pkg::MODE_SHIFT_LSB +: 5]),
       .chain_i(!NO_CHAIN && mode[gml_pkg::MODE_CHAIN_C]),
-      .epi_i(epi_mode), .single_i(mode[gml_pkg::MODE_ROUND1]), .par_valid_i(par_v_q && !epi_start),   // a starting fetch invalidates them now
+      .epi_i(epi_mode), .single_i(mode[gml_pkg::MODE_ROUND1]), .par_valid_i(par_v_q && !epi_start),
       .par_bias_i(par_flat[0 +: T*32]), .par_m0_i(par_flat[T*32 +: T*32]), .par_shift_i(par_flat[T*64 +: T*8]),
       .epi_out_i(epi_out[23:0]),
-      .prod_valid_i(prod_valid), .prod_bank_i(prod_bank),
+      .bank_pend_i(bank_pend),
       .rd_bank_o(rd_bank), .rd_row_o(rd_row), .rd_val_i(rd_val), .rd_sum_i(rd_sum), .rd_car_i(rd_car),
       .rd_chain_o(rd_chain), .rd_rfull_o(rd_rfull), .rd_cw_o(rd_cw),
       .rd_cval_i(rd_cval), .rd_csum_i(rd_csum), .rd_ccar_i(rd_ccar),
       .wr_valid_o(wr_pending), .wr_addr_o(wr_addr_o), .wr_be_o(wr_be_o), .wr_data_o(wr_wdata_o),
       .wr_fire_i(wr_fire),
-      .clear_bank_o(clear_bank), .clear_bank_sel_o(clear_bank_sel),
+      .clear_bank_o(drain_clear_bank), .clear_bank_sel_o(drain_clear_sel),
 `ifdef GML_FORMAL_EPI_LEMMA
       .f_epi_wait_o(f_epi_wait),
 `endif
       .active_o(drain_act), .active_next_o(drain_act_next), .align_err_o(drain_align_err));
 
   // ---------------------------------------------------------------- write completion
-  // With WR_ACK, a granted write stays outstanding until its wr_done_i pulse (same cycle or
-  // later). FENCE waits for none outstanding, and no new write is requested while WR_OUT_MAX
-  // are; a request already waiting for gnt is held (OBI). Not cleared by START / ABORT: writes
-  // in flight still complete. Model: wr_ack, wr_resp_latency, wr_out_max.
   localparam int OW = $clog2(WR_OUT_MAX + 2);
   logic [OW-1:0] wr_out_q, wr_out_n;
   logic          wr_hold_q, wr_room, wr_pending_room;
@@ -541,10 +624,6 @@ module gml_core #(
   end
 
   // ---------------------------------------------------------------- stream engine + ports
-  // MODE[8] (column walk, spec 6.1): the panel buffer keeps B, so B goes through gml_stream's A side
-  // (the buffered one) and A through its B side. MODE changes only while everything is idle (CFG
-  // waits for that), so the crossover never switches with work in flight. Without a panel buffer
-  // both data sides are the read data, and only the push / command / pop routing remains.
   logic          wc;
   logic          st_a_push, st_b_push, st_a_full, st_b_full, st_qa_push, st_qb_push;
   gml_pkg::scmd_t st_a_in, st_b_in;
@@ -566,15 +645,18 @@ module gml_core #(
 
   logic stream_idle, stream_pending, drop_busy, stream_align_err, rd_fire, wr_req;
   logic st_busy_a, st_busy_b, st_quiet;
-  gml_stream #(.T(T), .FIFO_DEPTH(FIFO_DEPTH), .SCMD_DEPTH(SCMD_DEPTH), .SHARED_PORT(SHARED_PORT),
-              .CLK_GATE(CLK_GATE), .EPI(EPI), .PANEL_BYTES(PANEL_BYTES)) u_stream (
+  gml_stream #(.T(T), .K_DEPTH(K_DEPTH), .FIFO_DEPTH(FIFO_DEPTH), .SCMD_DEPTH(SCMD_DEPTH),
+              .SHARED_PORT(SHARED_PORT), .CLK_GATE(CLK_GATE), .EPI(EPI), .LOAD_C(LOAD_C),
+              .PANEL_BYTES(PANEL_BYTES)) u_stream (
       .clk_i, .rst_ni, .clear_i(clear), .test_en_i, .run_i(running_q), .swap_i(wc),
       .epi_req_i(fetch_left_q != '0), .epi_addr_i(fetch_addr_q), .epi_fire_o(epi_fire), .epi_rvalid_o(epi_rvalid),
+      .ldc_req_i(ldc_req), .ldc_addr_i(ldc_addr), .ldc_fire_o(ldc_fire), .ldc_rvalid_o(ldc_rvalid),
       .scmd_a_push_i(st_a_push), .scmd_a_i(st_a_in),
       .scmd_b_push_i(st_b_push), .scmd_b_i(st_b_in),
       .scmd_a_full_o(st_a_full), .scmd_b_full_o(st_b_full),
       .pop_i(mac_start), .qa_npop_i(st_qa_npop), .qb_npop_i(st_qb_npop),
-      .wr_pending_i(wr_pending_room), .swap_wait_i(swap_wait || zero_wait), .wr_gnt_i, .wr_req_o(wr_req), .wr_fire_o(wr_fire),
+      .wr_pending_i(wr_pending_room), .swap_wait_i(swap_wait || zero_wait || (BANKS == 1 && load_wait)),
+      .wr_gnt_i, .wr_req_o(wr_req), .wr_fire_o(wr_fire),
       .rd_req_o, .rd_addr_o, .rd_gnt_i, .rd_rvalid_i, .rd_rdata_i, .rd_fire_o(rd_fire),
       .qa_push_o(st_qa_push), .qb_push_o(st_qb_push), .q_data_o(st_q_data), .qa_data_o(st_qa_data),
       .idle_o(stream_idle), .busy_a_o(st_busy_a), .busy_b_o(st_busy_b), .quiet_o(st_quiet),
@@ -583,28 +665,24 @@ module gml_core #(
 `ifdef GML_FORMAL_EPI_LEMMA
       .f_ta_o(f_ta), .f_tb_o(f_tb), .f_te_o(f_te),
       .f_cred_a_o(f_cred_a), .f_cred_b_o(f_cred_b), .f_stream_zero_o(f_stream_zero),
+      .f_outs_o(f_outs),
 `endif
       .align_err_o(stream_align_err));
 
-  assign wr_req_o = wr_req;
-  assign queues_idle = (32'(macq_cnt) - 32'(macq_pop) == 0) && !mac_start && scmd_idle;
+  assign wr_req_o    = wr_req;
+  assign queues_idle = (32'(macq_cnt) - 32'(macq_pop) == 0) && !mac_start && !ldc_busy_next && scmd_idle;
 
   // ---------------------------------------------------------------- halt and errors
-  // FENCE completes when, after this cycle's MAC and port activity, nothing is queued, streaming,
-  // in flight, mid-instruction or draining (model: all_idle, evaluated in the front-end stage).
   logic mac_done, idle, halt, err_now;
   logic [3:0] err_now_code;
-  assign mac_done = (32'(macq_cnt) - 32'(macq_pop) == 0) && !mac_start && !drain_act_next
+  assign mac_done = (32'(macq_cnt) - 32'(macq_pop) == 0) && !mac_start && !ldc_busy_next && !drain_act_next
                  && (wr_out_n == '0);
   assign idle     = mac_done && stream_idle && (qa_cnt == '0) && (qb_cnt == '0);
   assign halt     = running_q && fence && idle;
-  // No operand can arrive by itself any more: no reads or replays in flight, and each stream idle
-  // or blocked on its full FIFO (only a MAC pop frees it). With the front end stopped behind a MAC
-  // that cannot start, that is a deadlock: ERR_OPERAND (model: stream_stuck / starved).
   logic qa_busy, qb_busy, stuck;
   assign qa_busy = wc ? st_busy_b : st_busy_a;
   assign qb_busy = wc ? st_busy_a : st_busy_b;
-  assign stuck   = st_quiet && (!qa_busy || 32'(qa_cnt) == FIFO_DEPTH) && (!qb_busy || 32'(qb_cnt) == FIFO_DEPTH);
+  assign stuck   = st_quiet && !ldc_busy_next && (!qa_busy || 32'(qa_cnt) == FIFO_DEPTH) && (!qb_busy || 32'(qb_cnt) == FIFO_DEPTH);
 
   always_comb begin
     err_now      = 1'b0;
@@ -612,21 +690,17 @@ module gml_core #(
     if (running_q) begin
       if (fe_err) begin
         err_now = 1'b1; err_now_code = fe_err_code;
-      end else if (drain_align_err || stream_align_err || (epi_start && epi_base[$clog2(T):0] != '0)) begin
+      end else if (drain_align_err || stream_align_err || ldc_align_err || (epi_start && epi_base[L2W-1:0] != '0)) begin
         err_now = 1'b1; err_now_code = gml_pkg::ERR_ALIGN;
       end else if (fence && mac_done && !drop_busy && (!stream_idle || qa_cnt != '0 || qb_cnt != '0)) begin
         err_now = 1'b1; err_now_code = gml_pkg::ERR_OPERAND;
 `ifdef GML_FORMAL_NO_DEADLOCK
-      end else if ((fence || fe_stall) && stream_idle && !b1_q && !mac_start && !drain_act_next
+      end else if ((fence || fe_stall) && stream_idle && !b1_q && !mac_start && !ldc_busy_next && !drain_act_next
                    && (wr_out_n == '0) && mc_has && (mc_kind == gml_pkg::MC_MAC) && !mac_ops_ok) begin
-        // narrowed deadlock rule (formal only, see gml_frontend): every stream idle, at FENCE or a full MAC queue
 `else
       end else if (stuck && !b1_q && !mac_start && !drain_act_next && (wr_out_n == '0)
                    && (mc_has ? ((fence || fe_stall) && mc_kind == gml_pkg::MC_MAC && !mac_ops_ok) : fe_stall)) begin
 `endif
-        // deadlock: the front end stopped (at FENCE, an empty MAC queue is the halt or leftover
-        // case above), the MAC queue empty or its head a VOUTER_MAC without operands, and no
-        // operand can arrive (model: starved)
         err_now = 1'b1; err_now_code = gml_pkg::ERR_OPERAND;
       end
     end
@@ -669,8 +743,6 @@ module gml_core #(
       end else if (start) begin
         pc_cyc_q <= '0; pc_ret_q <= '0; pc_beat_q <= '0; pc_rd_q <= '0; pc_wr_q <= '0;
       end else if (running_q || CLK_GATE) begin
-        // the event selects a register's own increment, so a late event (retire comes from the
-        // decode) drives a load enable instead of an adder's carry-in
         pc_cyc_q <= pc_cyc_q + 32'd1;
         if (retire)  pc_ret_q  <= pc_ret_q  + 32'd1;
         if (beat)    pc_beat_q <= pc_beat_q + 32'd1;
@@ -696,24 +768,27 @@ module gml_core #(
   assign perf_writes_o  = pc_wr_q;
 
 `ifndef SYNTHESIS
-  // ---------------------------------------------------------------- simulation checks
+  logic sim_swap_q;
   always_comb begin
     if (rst_ni && running_q) begin
-      // an accumulate never targets the bank being drained
-      assert (!(prod_valid && drain_act && prod_bank == rd_bank))
+      assert (!(drain_act && !(MAC_PIPE == 3 && sim_swap_q) && bank_pend[rd_bank]))
         else $error("accumulate into draining bank");
-      // FENCE leaves no operands behind (model: assert in step_front)
+      assert (!(ldc_we && drain_act && ldc_bank == rd_bank))
+        else $error("LOAD_C into draining bank");
       if (halt) assert (qa_cnt == 0 && qb_cnt == 0) else $error("operands left in FIFOs at FENCE");
-      // ZERO_C only while nothing drains (model: assert in step_mac)
       if (is_zero) assert (!drain_act) else $error("ZERO_C during a drain");
     end
   end
-  // write responses, checked at the clock edge (inputs may change between edges)
   /* verilator lint_off SYNCASYNCNET */
   logic sim_past_rst_q;
   always_ff @(posedge clk_i or negedge rst_ni) begin
-    if (!rst_ni) sim_past_rst_q <= 1'b0;
-    else         sim_past_rst_q <= 1'b1;
+    if (!rst_ni) begin
+      sim_past_rst_q <= 1'b0;
+      sim_swap_q     <= 1'b0;
+    end else begin
+      sim_past_rst_q <= 1'b1;
+      sim_swap_q     <= !clear && is_swap;
+    end
   end
   always_ff @(posedge clk_i) begin
     if (rst_ni && sim_past_rst_q && WR_ACK) begin
@@ -728,22 +803,24 @@ module gml_core #(
 `endif
 
 `ifdef FORMAL
-  // ---------------------------------------------------------------- formal (verif/formal/gml_core.sby)
-  // For any program: an accumulate never targets the bank being drained.
   always_comb begin
-    if (rst_ni && running_q) assert (!(prod_valid && drain_act && prod_bank == rd_bank));
+    if (rst_ni && running_q) begin
+      assert (!(drain_act && bank_pend[rd_bank]));
+      assert (!(ldc_we && drain_act && ldc_bank == rd_bank));
+    end
   end
-  // A request dropped at START / ABORT is followed by a cycle without requests, so an adapter
-  // that must finish a dropped transaction (gml_axi_mem) can tell it from a new one.
   logic past_clear_q = 1'b0;
   always_ff @(posedge clk_i) past_clear_q <= rst_ni && clear;
   always_comb begin
     if (rst_ni && past_clear_q) assert (!rd_req_o && !wr_req_o);
   end
 `ifdef GML_FORMAL_EPI_LEMMA
+  assign f_outs_o = f_outs;
   always_comb begin
     if (rst_ni) begin
       assert (tcol_cnt == macq_cnt);
+      if (BANKS == 2 && drain_act) assert (active_q != rd_bank);
+      if (b1_q) assert (b1_bank_q == active_q);
       assert ((wc ? 32'(qb_cnt) : 32'(qa_cnt)) + 32'(f_ta) == 32'(f_cred_a));
       assert ((wc ? 32'(qa_cnt) : 32'(qb_cnt)) + 32'(f_tb) == 32'(f_cred_b));
       if (!f_st_seen) assert (f_stream_zero && qa_cnt == '0 && qb_cnt == '0);

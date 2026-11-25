@@ -24,13 +24,17 @@ module gml_axi_mem #(
     parameter int ID_W           = 1,           // AXI ID width (>= clog2(LINES + WR_IDS) if WR_IDS > 0)
     parameter int LINES          = 4,           // read burst line slots (BURST_BEATS > 1; power of two)
     parameter int WR_IDS         = 0,           // 0: one ID, in order; > 0: an ID per line slot and WR_IDS write IDs
-    parameter logic [2:0] AXPROT  = 3'b000,
-    parameter logic [3:0] AXCACHE = 4'b0000,
-    parameter logic [3:0] AXQOS   = 4'b0000,
+    parameter int USER_W         = 0,           // AxUSER sideband width [0, 32] (0 = 1-bit tied to 0)
+    parameter int AXPROT         = 0,
+    parameter int AXCACHE        = 0,
+    parameter int AXQOS          = 0,
+    parameter int AXREGION       = 0,
+    parameter int AXUSER         = 0,
     localparam int VB    = W * 8,
     localparam int AB    = AXI_DATA_W / 8,
     localparam int RATIO = VB / AXI_DATA_W,
-    localparam int TW    = $clog2(MAX_OUT + 1)
+    localparam int TW    = $clog2(MAX_OUT + 1),
+    localparam int UW    = (USER_W > 0) ? USER_W : 1
 ) (
     input  logic                    clk_i,
     input  logic                    rst_ni,
@@ -50,9 +54,19 @@ module gml_axi_mem #(
     output logic                    bus_err_o,     // an error response to one of the core's transactions
     // pulse on START/ABORT: invalidates buffered read burst lines (default 0 as in gml_top)
 `ifndef GML_NO_PORT_DEFAULTS
-    input  logic                    flush_i = 1'b0,
+    input  logic                    flush_i    = 1'b0,
+    input  logic [2:0]              axprot_i   = 3'(AXPROT),
+    input  logic [3:0]              axcache_i  = 4'(AXCACHE),
+    input  logic [3:0]              axqos_i    = 4'(AXQOS),
+    input  logic [3:0]              axregion_i = 4'(AXREGION),
+    input  logic [UW-1:0]           axuser_i   = UW'(AXUSER),
 `else
     input  logic                    flush_i,
+    input  logic [2:0]              axprot_i,
+    input  logic [3:0]              axcache_i,
+    input  logic [3:0]              axqos_i,
+    input  logic [3:0]              axregion_i,
+    input  logic [UW-1:0]           axuser_i,
 `endif
     output logic                    pending_o,     // any AXI read or write transaction held or in flight
     // AXI4 master (AXI_DATA_W bits)
@@ -65,6 +79,7 @@ module gml_axi_mem #(
     output logic [3:0]              m_arcache_o,
     output logic [3:0]              m_arqos_o,
     output logic [3:0]              m_arregion_o,
+    output logic [UW-1:0]           m_aruser_o,
     output logic                    m_arvalid_o,
     input  logic                    m_arready_i,
     input  logic [ID_W-1:0]         m_rid_i,
@@ -82,6 +97,7 @@ module gml_axi_mem #(
     output logic [3:0]              m_awcache_o,
     output logic [3:0]              m_awqos_o,
     output logic [3:0]              m_awregion_o,
+    output logic [UW-1:0]           m_awuser_o,
     output logic                    m_awvalid_o,
     input  logic                    m_awready_i,
     output logic [AXI_DATA_W-1:0]   m_wdata_o,
@@ -127,6 +143,9 @@ module gml_axi_mem #(
     if (MAX_OUT < 1) begin : g_bad_max_out
       $error("gml_axi_mem: MAX_OUT must be at least 1");
     end
+    if (USER_W < 0 || USER_W > 32) begin : g_bad_user_w
+      $error("gml_axi_mem: USER_W must be in [0, 32]");
+    end
   endgenerate
 
   // Internal wide (VB-bit) AXI stream before optional narrow-bus serialization
@@ -139,14 +158,27 @@ module gml_axi_mem #(
   logic                  w_awvalid, w_awready, w_wvalid, w_wready, w_wlast, w_bvalid;
   logic [W-1:0]          w_wstrb;
 
-  assign m_arprot_o   = AXPROT;
-  assign m_awprot_o   = AXPROT;
-  assign m_arcache_o  = AXCACHE;
-  assign m_awcache_o  = AXCACHE;
-  assign m_arqos_o    = AXQOS;
-  assign m_awqos_o    = AXQOS;
-  assign m_arregion_o = '0;
-  assign m_awregion_o = '0;
+  assign m_arprot_o   = axprot_i;
+  assign m_awprot_o   = axprot_i;
+  assign m_arcache_o  = axcache_i;
+  assign m_awcache_o  = axcache_i;
+  assign m_arqos_o    = axqos_i;
+  assign m_awqos_o    = axqos_i;
+  assign m_arregion_o = axregion_i;
+  assign m_awregion_o = axregion_i;
+  assign m_aruser_o   = (USER_W > 0) ? axuser_i : '0;
+  assign m_awuser_o   = (USER_W > 0) ? axuser_i : '0;
+  if (USER_W == 0) begin : g_unused_axu
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_axu;
+    assign unused_axu = ^{axuser_i, AXUSER};
+    /* verilator lint_on UNUSEDSIGNAL */
+  end else if (USER_W < 32) begin : g_unused_axu_hi
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_axu_hi;
+    assign unused_axu_hi = ^AXUSER[31:USER_W];
+    /* verilator lint_on UNUSEDSIGNAL */
+  end
   assign m_arsize_o   = ASIZE;
   assign m_awsize_o   = ASIZE;
   assign m_arburst_o  = 2'b01;
@@ -847,7 +879,8 @@ module gml_axi_mem #(
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused;
-  assign unused = ^{w_rresp[0], w_rlast, w_bresp[0], m_rresp_i[0], m_rlast_i, m_bresp_i[0], flush_i};
+  assign unused = ^{w_rresp[0], w_rlast, w_bresp[0], m_rresp_i[0], m_rlast_i, m_bresp_i[0], flush_i,
+                    AXPROT, AXCACHE, AXQOS, AXREGION, AXUSER};
   /* verilator lint_on UNUSEDSIGNAL */
 
 endmodule

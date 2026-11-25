@@ -63,10 +63,11 @@ def edge_program(name: str, cfg: bytes) -> bytes:
         return (kernel[:7] + isa.vouter((r, c), 8) + kernel[8:])
 
     programs = {
-        "opcode": cfg + body + E(0xA),
+        "opcode": cfg + body + E(0xB),
         "reserved_arg": cfg + E(isa.NOP, 1) + kernel,
         "reserved_vouter": cfg + E(isa.ZERO_C) + E(isa.STREAM_A) + E(isa.STREAM_B) + E(isa.VOUTER_MAC, 0x4) + E(isa.FENCE),
         "reserved_zero_c": cfg + E(isa.ZERO_C, 1) + kernel[1:],
+        "reserved_load_c": cfg + kernel[1:3] + E(isa.LOOP_T, 6) + E(isa.LOAD_C, 1) + tile_loop + E(isa.FENCE),
         "reserved_stream_a": cfg + kernel[:1] + E(isa.STREAM_A, 1) + kernel[2:],
         "reserved_stream_b": cfg + kernel[:2] + E(isa.STREAM_B, 1) + kernel[3:],
         "reserved_swap_c": cfg + kernel[:8] + E(isa.SWAP_C, 1) + kernel[9:],
@@ -77,6 +78,8 @@ def edge_program(name: str, cfg: bytes) -> bytes:
         "cfg_val_m": cfg[:25] + isa.cfg(isa.M, 0x10_0000) + cfg[30:] + kernel,
         "cfg_val_mode": cfg[:35] + isa.cfg(isa.MODE, 1 << isa.MODE_RESERVED_SHIFT) + kernel,
         "chain_without_int8": cfg[:35] + isa.cfg(isa.MODE, isa.MODE_CHAIN_C) + kernel,
+        "load_c_chain": cfg[:35] + isa.cfg(isa.MODE, isa.mode_out_int8(0) | isa.MODE_CHAIN_C) + isa.gemm_acc_kernel(),
+        "load_c_cld_int8": cfg[:15] + isa.cfg(isa.C_LD, 32) + cfg[20:35] + isa.cfg(isa.MODE, isa.mode_out_int8(0)) + isa.gemm_acc_kernel(),
         "cfg_val_cld": cfg[:15] + isa.cfg(isa.C_LD, 16) + cfg[20:] + kernel,
         "walk_after_stream": cfg + E(isa.ZERO_C) + E(isa.STREAM_A)
                              + isa.cfg(isa.MODE, int.from_bytes(cfg[36:40], "little") ^ isa.MODE_WALK_COLS)
@@ -121,6 +124,7 @@ EXPECTED_ERROR = {
     "reserved_arg": isa.ERR_OPCODE,
     "reserved_vouter": isa.ERR_OPCODE,
     "reserved_zero_c": isa.ERR_OPCODE,
+    "reserved_load_c": isa.ERR_OPCODE,
     "reserved_stream_a": isa.ERR_OPCODE,
     "reserved_stream_b": isa.ERR_OPCODE,
     "reserved_swap_c": isa.ERR_OPCODE,
@@ -131,6 +135,8 @@ EXPECTED_ERROR = {
     "cfg_val_m": isa.ERR_CFG_VAL,
     "cfg_val_mode": isa.ERR_CFG_VAL,
     "chain_without_int8": isa.ERR_CFG_VAL,
+    "load_c_chain": isa.ERR_CFG_VAL,
+    "load_c_cld_int8": isa.ERR_CFG_VAL,
     "cfg_val_cld": isa.ERR_CFG_VAL,
     "walk_after_stream": isa.ERR_CFG_VAL,
     "int4_after_stream": isa.ERR_CFG_VAL,
@@ -187,8 +193,11 @@ def fuzz_program(seed: int, layout: dict, prog_bytes: int = 128) -> bytes:
     shrink = lambda v: v if rng.random() < 0.7 else rng.randint(0, v)  # noqa: E731
     k_f, m_f, n_f = shrink(L["k"]), shrink(L["m"]), shrink(L["n"])
     t_f = L.get("tile", 8)
+    kd_f = L.get("k_depth", 1)
+    if kd_f > 1 and rng.random() > 0.08:                 # keep most K_DEPTH>1 fuzz runs off B_INT4
+        mode &= ~isa.MODE_B_INT4
     c_cap = L.get("epi_base", L["c_base"]) - L["c_base"]
-    chain_fits = (-(-m_f // t_f) * t_f * ((n_f + 7) & ~7)) <= c_cap
+    chain_fits = (kd_f == 1) and (-(-m_f // t_f) * t_f * ((n_f + 7) & ~7)) <= c_cap
     if chain_fits and rng.random() < (0.30 if (mode & isa.MODE_OUT_INT8) else 0.04):
         mode |= isa.MODE_CHAIN_C
     regs = {isa.A_BASE: L["a_base"], isa.B_BASE: L["b_base"], isa.C_BASE: L["c_base"],
@@ -198,13 +207,15 @@ def fuzz_program(seed: int, layout: dict, prog_bytes: int = 128) -> bytes:
     order = list(regs)
     rng.shuffle(order)
     cfg = b"".join(isa.cfg(r, regs[r]) for r in order if rng.random() > 0.04)
-    one_byte = ([E(op) for op in (isa.NOP, isa.STREAM_A, isa.STREAM_B, isa.ZERO_C, isa.SWAP_C, isa.FENCE)]
-                + [isa.vouter(), isa.vouter((8, 8)), isa.vouter((8, 4)), isa.vouter((4, 8)), isa.vouter((4, 4))]
-                + [E(isa.LOOP_K, rng.randrange(1, 4)), E(isa.LOOP_T, rng.randrange(1, 6))]
-                + [E(rng.randrange(0xA, 0x10)), E(isa.NOP, 1), E(isa.VOUTER_MAC, 0x4)])
+    one_byte = ([E(op) for op in (isa.NOP, isa.STREAM_A, isa.STREAM_B, isa.ZERO_C, isa.LOAD_C, isa.SWAP_C, isa.FENCE)]
+                + [isa.vouter(), isa.vouter((t_f, t_f), t_f), isa.vouter((t_f, t_f // 2), t_f),
+                   isa.vouter((t_f // 2, t_f), t_f), isa.vouter((t_f // 2, t_f // 2), t_f)]
+                + [E(isa.LOOP_K, rng.randrange(1, 4)), E(isa.LOOP_T, rng.randrange(1, 7))]
+                + [E(rng.randrange(0xB, 0x10)), E(isa.NOP, 1), E(isa.LOAD_C, 1), E(isa.VOUTER_MAC, 0x4)])
     flips = (isa.MODE_WALK_COLS, isa.MODE_B_INT4, isa.MODE_EPI, isa.MODE_OUT_INT8) \
         + ((isa.MODE_CHAIN_C,) if chain_fits else ())
-    kernel = bytearray(isa.gemm_kernel())
+    use_acc = not (mode & isa.MODE_CHAIN_C) and (L["c_ld"] >= 4 * n_f) and rng.random() < 0.25
+    kernel = bytearray(isa.gemm_acc_kernel() if use_acc else isa.gemm_kernel())
     for _ in range(rng.choice((0, 0, 1, 1, 2, 3))):
         kind = rng.randrange(5)
         pos = rng.randrange(len(kernel))

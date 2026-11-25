@@ -68,9 +68,10 @@ WORKLOADS = _build_workloads()
 
 TB_PERIOD_PS = 10_000                                   # clock in verif/tb/gml_tb.py
 
-MODEL_FIELDS = {"T": "tile", "BANKS": "banks", "SHARED_PORT": "shared_port", "FIFO_DEPTH": "fifo_depth",
-                "MACQ_DEPTH": "mac_queue_depth", "SCMD_DEPTH": "stream_queue_depth",
-                "PANEL_BYTES": "panel_bytes", "MAC_PIPE": "mac_pipe"}
+MODEL_FIELDS = {"T": "tile", "K_DEPTH": "k_depth", "BANKS": "banks", "SHARED_PORT": "shared_port",
+                "FIFO_DEPTH": "fifo_depth", "MACQ_DEPTH": "mac_queue_depth",
+                "SCMD_DEPTH": "stream_queue_depth", "PANEL_BYTES": "panel_bytes",
+                "MAC_PIPE": "mac_pipe", "LOAD_C": "load_c"}
 
 
 # An adapter top's testbench host (verif/tb/gml_cocotb.py GML_HOST) and its model settings: gml_top_axi's
@@ -89,8 +90,11 @@ def model_params(rtl, config=None):
 
 
 def applies(config: str, workload: str) -> bool:
-    """An epilogue workload (MODE[9]) runs only on a build with the epilogue (EPI_LANES > 0)."""
+    """An epilogue workload (MODE[9]) runs only on a build with the epilogue (EPI_LANES > 0), and
+    4-bit B (MODE[11]) applies only to K_DEPTH = 1 builds."""
     w = WORKLOADS[workload]
+    if w.get("b") in ("s4", "u4") and CONFIGS[config].get("K_DEPTH", 1) > 1:
+        return False
     return not (w.get("epi") or "layer" in w) or CONFIGS[config].get("EPI_LANES", 0) > 0
 
 

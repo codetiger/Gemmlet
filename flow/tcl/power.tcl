@@ -20,10 +20,19 @@ read_saif -scope [expr { [info exists ::env(GML_SCOPE)] ? $::env(GML_SCOPE) : "g
 # are annotated even where the named net is gone (QN-only flops, renamed nets). Q_N/QN outputs
 # get the inverted duty; the toggle rate is the same.
 source $::env(GML_REGS)
+set macro_insts [dict create]
+foreach inst [[ord::get_db_block] getInsts] {
+  if { [[$inst getMaster] isBlock] } {
+    dict set macro_insts [$inst getName] 1
+  }
+}
 set n_reg 0
 set n_pin 0
 set missing {}
 foreach reg [all_registers -cells] {
+  if { [dict exists $macro_insts [get_full_name $reg]] } {
+    continue
+  }
   incr n_reg
   set bit [regsub {\$_[A-Za-z0-9_]+$} [get_full_name $reg] ""]
   if { ![dict exists $gml_bits $bit] } {
@@ -91,7 +100,7 @@ if { [info exists ::env(GML_CELL_CONN)] && ![file exists $::env(GML_CELL_CONN)] 
     set name [$inst getName]
     if { [string match {*.u_icg.u_cell*} $name] } {
       set kind icg
-    } elseif { [[$inst getMaster] isSequential] } {
+    } elseif { [[$inst getMaster] isSequential] || [[$inst getMaster] isBlock] } {
       set kind reg
     } else {
       set kind comb

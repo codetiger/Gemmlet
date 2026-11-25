@@ -1,6 +1,7 @@
 rtl/core/gml_pkg.sv
 rtl/common/gml_icg.sv
 rtl/common/gml_cg.sv
+rtl/common/gml_sram_1rw.sv
 rtl/common/gml_fifo.sv
 rtl/core/gml_frontend.sv
 rtl/core/gml_mac_array.sv

@@ -8,10 +8,11 @@ rows and columns, and the tile walker derives everything else from M, N, K.
 Encoding: one byte = opcode[7:4] | arg[3:0]. CFG is followed by a 32-bit little-endian immediate.
 """
 
-NOP, CFG, STREAM_A, STREAM_B, ZERO_C, VOUTER_MAC, SWAP_C, LOOP_K, LOOP_T, FENCE = range(10)
+NOP, CFG, STREAM_A, STREAM_B, ZERO_C, VOUTER_MAC, SWAP_C, LOOP_K, LOOP_T, FENCE, LOAD_C = range(11)
 MNEMONIC = {
     NOP: "NOP", CFG: "CFG", STREAM_A: "STREAM_A", STREAM_B: "STREAM_B", ZERO_C: "ZERO_C",
     VOUTER_MAC: "VOUTER_MAC", SWAP_C: "SWAP_C", LOOP_K: "LOOP_K", LOOP_T: "LOOP_T", FENCE: "FENCE",
+    LOAD_C: "LOAD_C",
 }
 
 # Config registers
@@ -73,6 +74,22 @@ def gemm_kernel() -> bytes:
         enc(STREAM_A),        # prime: tile 0 A panel
         enc(STREAM_B),        # prime: tile 0 B panel
         enc(LOOP_T, 5),       # for each output tile:
+        enc(STREAM_A),        #   prefetch next tile's A panel
+        enc(STREAM_B),        #   prefetch next tile's B panel
+        enc(LOOP_K, 1),       #   Kp / 2d times:
+        vouter(),             #     VOUTER_MAC AUTO
+        enc(SWAP_C),          #   drain finished tile in background
+        enc(FENCE),
+    ])
+
+
+def gemm_acc_kernel() -> bytes:
+    """10-byte C += A x B kernel: loads each tile's int32 C into SC before accumulating."""
+    return b"".join([
+        enc(STREAM_A),        # prime: tile 0 A panel
+        enc(STREAM_B),        # prime: tile 0 B panel
+        enc(LOOP_T, 6),       # for each output tile:
+        enc(LOAD_C),          #   load current tile's int32 C into active bank
         enc(STREAM_A),        #   prefetch next tile's A panel
         enc(STREAM_B),        #   prefetch next tile's B panel
         enc(LOOP_K, 1),       #   Kp / 2d times:

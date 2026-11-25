@@ -62,18 +62,36 @@ module gml_axi_mem_env #(
   assign rd_addr_c = (DAW == 6) ? {26'b0, rd_addr_i[5:0]} : rd_addr_i;
   assign wr_addr_c = (DAW == 6) ? {26'b0, wr_addr_i[5:0]} : wr_addr_i;
 
+  (* anyconst *) logic [2:0] axprot_c;
+  (* anyconst *) logic [3:0] axcache_c, axqos_c, axregion_c;
+  (* anyconst *) logic [7:0] axuser_c;
+  logic [2:0] arprot, awprot;
+  logic [3:0] arcache, awcache, arqos, awqos, arregion, awregion;
+  logic [7:0] aruser, awuser;
+
   gml_axi_mem #(.W(4), .AXI_DATA_W(AXI_DATA_W), .MAX_OUT(MAX_OUT), .BURST_BEATS(BURST_BEATS),
-               .WR_BURST_BEATS(WR_BURST_BEATS), .ID_W(IDW), .LINES(LINES), .WR_IDS(WR_IDS)) dut (
+               .WR_BURST_BEATS(WR_BURST_BEATS), .ID_W(IDW), .LINES(LINES), .WR_IDS(WR_IDS), .USER_W(8)) dut (
       .clk_i, .rst_ni, .flush_i, .pending_o(pending),
+      .axprot_i(axprot_c), .axcache_i(axcache_c), .axqos_i(axqos_c), .axregion_i(axregion_c), .axuser_i(axuser_c),
       .rd_req_i, .rd_addr_i(rd_addr_c), .rd_gnt_o(rd_gnt), .rd_rvalid_o(rd_rvalid), .rd_rdata_o(rd_rdata),
       .wr_req_i, .wr_addr_i(wr_addr_c), .wr_be_i, .wr_wdata_i, .wr_gnt_o(wr_gnt), .wr_done_o(wr_done), .bus_err_o(bus_err),
       .m_araddr_o(araddr), .m_arlen_o(arlen), .m_arsize_o(arsize), .m_arburst_o(arburst),
+      .m_arprot_o(arprot), .m_arcache_o(arcache), .m_arqos_o(arqos), .m_arregion_o(arregion), .m_aruser_o(aruser),
       .m_arvalid_o(arvalid), .m_arready_i, .m_arid_o(arid), .m_rid_i(m_rid_i),
       .m_rdata_i(rdata), .m_rresp_i({m_rerr_i, 1'b0}), .m_rlast_i(rlast), .m_rvalid_i, .m_rready_o(rready),
       .m_awaddr_o(awaddr), .m_awlen_o(awlen), .m_awsize_o(awsize), .m_awburst_o(awburst),
+      .m_awprot_o(awprot), .m_awcache_o(awcache), .m_awqos_o(awqos), .m_awregion_o(awregion), .m_awuser_o(awuser),
       .m_awvalid_o(awvalid), .m_awready_i, .m_awid_o(awid), .m_bid_i(m_bid_i),
       .m_wdata_o(wdata), .m_wstrb_o(wstrb), .m_wlast_o(wlast), .m_wvalid_o(wvalid), .m_wready_i,
       .m_bresp_i({m_berr_i, 1'b0}), .m_bvalid_i, .m_bready_o(bready));
+
+  always_comb if (rst_ni) begin
+    assert (arprot == axprot_c && awprot == axprot_c);
+    assert (arcache == axcache_c && awcache == axcache_c);
+    assert (arqos == axqos_c && awqos == axqos_c);
+    assert (arregion == axregion_c && awregion == axregion_c);
+    assert (aruser == axuser_c && awuser == axuser_c);
+  end
 
   logic past_valid = 1'b0;
   always_ff @(posedge clk_i) past_valid <= 1'b1;

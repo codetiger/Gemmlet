@@ -118,6 +118,12 @@ def verify_lock(check_git_base: str | None = None) -> list[str]:
     for extra in sorted(actual_gm - locked_gm):
         errors.append(f"Unlocked Gemmini PPA record present on disk: {extra}")
 
+    rvv_dir = ROOT / "bench" / "rvv" / "records"
+    actual_rvv = {str(p.relative_to(ROOT)).replace("\\", "/") for p in rvv_dir.glob("*.json")} if rvv_dir.exists() else set()
+    locked_rvv = {k for k in locked_files if k.startswith("bench/rvv/records/")}
+    for extra in sorted(actual_rvv - locked_rvv):
+        errors.append(f"Unlocked RVV PPA record present on disk: {extra}")
+
     # Check SHA-256 of every locked silicon file
     for rel_str, expected_sha in sorted(locked_files.items()):
         fpath = ROOT / rel_str
@@ -141,6 +147,7 @@ def verify_lock(check_git_base: str | None = None) -> list[str]:
         plat = rec.get("platform", "")
         cfg_name = rec.get("config", "")
         t = rec.get("params", {}).get("T", 0)
+        d = rec.get("params", {}).get("K_DEPTH", 1)
         if plat in ppa.PLATFORMS:
             unit_ps = 1000.0 if ppa.PLATFORMS[plat]["unit"] == "ns" else 1.0
             exp_period_ps = ppa.reference_period(plat, cfg_name) * unit_ps
@@ -163,7 +170,7 @@ def verify_lock(check_git_base: str | None = None) -> list[str]:
             if len(shape) != 3 or shape[0] * shape[1] * shape[2] != macs or macs <= 0 or cycles <= 0 or energy_j <= 0:
                 errors.append(f"{rel_str} [{wl}]: invalid shape/useful_macs/cycles/energy_j")
                 continue
-            exp_util_w = macs / (t * t * cycles)
+            exp_util_w = macs / (t * t * d * cycles)
             exp_pj = energy_j / macs * 1e12
             exp_tw = 2.0 * macs / energy_j / 1e12
             if not math.isclose(p.get("utilization", 0.0), exp_util_w, rel_tol=1e-9):

@@ -8,6 +8,7 @@
 module gml_top_obi #(
     parameter int T           = 8,
     parameter int BANKS       = 2,
+    parameter int K_DEPTH     = 1,
     parameter int FIFO_DEPTH  = 8,
     parameter int MACQ_DEPTH  = 4,
     parameter int SCMD_DEPTH  = 2,
@@ -22,10 +23,11 @@ module gml_top_obi #(
     parameter int MAC_PIPE    = 2,
     parameter bit PERF        = 1'b1,
     parameter int EPI_LANES   = 0,
+    parameter bit LOAD_C      = 1'b1,
     parameter int MEM_ADDR_W  = 32,
-    parameter int OBI_DATA_W  = 32,      // OBI master data width (32, 64, ..., 2T*8)
+    parameter int OBI_DATA_W  = 32,      // OBI master data width (32, 64, ..., 2T*K_DEPTH*8)
     parameter bit WR_RVALID   = 1'b1,    // 1: OBI writes return m_rvalid_i; 0: reads only
-    localparam int W  = 2 * T,
+    localparam int W  = 2 * T * K_DEPTH,
     localparam int VB = W * 8,
     localparam int OB = OBI_DATA_W / 8
 ) (
@@ -63,17 +65,20 @@ module gml_top_obi #(
   logic [VB-1:0]         rd_rdata, wr_wdata;
   logic [W-1:0]          wr_be;
 
-  gml_top #(.T(T), .BANKS(BANKS), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH), .SCMD_DEPTH(SCMD_DEPTH),
-           .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES), .ACC_FORM(ACC_FORM),
+  /* verilator lint_off PINCONNECTEMPTY */
+  gml_top #(.T(T), .BANKS(BANKS), .K_DEPTH(K_DEPTH), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH),
+           .SCMD_DEPTH(SCMD_DEPTH), .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES), .ACC_FORM(ACC_FORM),
            .CLK_GATE(CLK_GATE), .ROOT_CG(ROOT_CG), .WR_ACK(1'b1), .WR_OUT_MAX(WR_OUT_MAX),
            .PANEL_BYTES(PANEL_BYTES), .MAC_PIPE(MAC_PIPE), .PERF(PERF),
-           .EPI_LANES(EPI_LANES), .MEM_ADDR_W(MEM_ADDR_W)) u_gml (
+           .EPI_LANES(EPI_LANES), .LOAD_C(LOAD_C), .MEM_ADDR_W(MEM_ADDR_W)) u_gml (
       .clk_i, .rst_ni, .test_en_i,
       .reg_req_i, .reg_gnt_o, .reg_addr_i, .reg_we_i, .reg_be_i, .reg_wdata_i,
       .reg_rvalid_o, .reg_rdata_o, .irq_o,
       .rd_req_o(rd_req), .rd_addr_o(rd_addr), .rd_gnt_i(rd_gnt), .rd_rvalid_i(rd_rvalid), .rd_rdata_i(rd_rdata),
       .wr_req_o(wr_req), .wr_addr_o(wr_addr), .wr_be_o(wr_be), .wr_wdata_o(wr_wdata), .wr_gnt_i(wr_gnt),
-      .wr_done_i(wr_done), .bus_err_i(bus_err), .flush_o(flush_unused), .ext_pending_i(obi_pending));
+      .wr_done_i(wr_done), .bus_err_i(bus_err), .flush_o(flush_unused),
+      .mem_attr_o(), .mem_user_o(), .ext_pending_i(obi_pending));
+  /* verilator lint_on PINCONNECTEMPTY */
 
   gml_obi_mem #(.W(W), .OBI_DATA_W(OBI_DATA_W), .MEM_ADDR_W(MEM_ADDR_W), .MAX_OUT(MAX_OUT),
                 .WR_RVALID(WR_RVALID)) u_obi (

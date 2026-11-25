@@ -64,7 +64,18 @@ def main() -> int:
                 f"flow/LAYOUT_LOCK.json: release_version={lock.get('release_version')!r} != {v_tag!r}"
             )
 
-    # 5. GITHUB_REF_NAME (if running on a release tag)
+    # 5. Packaging manifests (gemmlet.core, Bender.yml, hw/gemmlet.svd, hw/gemmlet_axi.xml)
+    for rel, pat in (("gemmlet.core", r"^name:\s*gemmlet:ip:gemmlet:(\S+)\s*$"),
+                     ("Bender.yml", r"^\s*version:\s*(\S+)\s*$"),
+                     ("hw/gemmlet.svd", r"<version>([^<]+)</version>"),
+                     ("hw/gemmlet_axi.xml", r"<ipxact:version>([^<]+)</ipxact:version>")):
+        p = ROOT / rel
+        if p.exists():
+            m_pkg = re.search(pat, p.read_text(), re.MULTILINE)
+            if not m_pkg or m_pkg.group(1) != ver:
+                errors.append(f"{rel}: version={m_pkg.group(1) if m_pkg else None!r} != {ver!r}")
+
+    # 6. GITHUB_REF_NAME (if running on a release tag)
     ref_name = os.environ.get("GITHUB_REF_NAME", "")
     if ref_name.startswith("v") and ref_name != v_tag:
         errors.append(f"GITHUB_REF_NAME={ref_name!r} != {v_tag!r}")

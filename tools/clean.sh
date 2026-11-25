@@ -122,7 +122,7 @@ do
 done
 
 # 4. Stray simulator outputs at root (outside build/ and private/)
-for f in obj_dir sim_build results.xml .coverage htmlcov; do
+for f in obj_dir sim_build results.xml trace_hart_*.dasm .coverage htmlcov; do
   add_target "$f"
 done
 

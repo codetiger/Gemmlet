@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 EXTENSIONS = {
     ".sv", ".v", ".py", ".c", ".cpp", ".h", ".scala", ".sh", ".sby", ".sdc", ".pcf", ".cst",
     ".mk", ".yml", ".yaml", ".toml", ".html", ".css", ".js", ".ini", ".txt", ".cff",
+    ".rdl", ".svd", ".xml", ".dtsi", ".core",
 }
 NAMES = {"Makefile"}
 SKIP_PREFIXES = ("ui/data/",)

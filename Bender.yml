@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 Harishankar Narayanan
+# SPDX-License-Identifier: Apache-2.0
+package:
+  name: gemmlet
+  authors:
+    - "Harishankar Narayanan"
+  version: 0.2.0
+
+sources:
+  - rtl/core/gml_pkg.sv
+  - rtl/common/gml_icg.sv
+  - rtl/common/gml_cg.sv
+  - rtl/common/gml_sram_1rw.sv
+  - rtl/common/gml_fifo.sv
+  - rtl/core/gml_frontend.sv
+  - rtl/core/gml_mac_array.sv
+  - rtl/core/gml_requant_pre.sv
+  - rtl/core/gml_requant_mul.sv
+  - rtl/core/gml_requant_sum.sv
+  - rtl/core/gml_requant_post.sv
+  - rtl/core/gml_requant_out.sv
+  - rtl/core/gml_drain.sv
+  - rtl/core/gml_stream.sv
+  - rtl/core/gml_core.sv
+  - rtl/core/gml_regs.sv
+  - rtl/core/gml_top.sv
+  - rtl/adapters/gml_axil_regs.sv
+  - rtl/adapters/gml_top_axil.sv
+  - rtl/adapters/gml_apb_regs.sv
+  - rtl/adapters/gml_top_apb.sv
+  - rtl/adapters/gml_obi_mem.sv
+  - rtl/adapters/gml_top_obi.sv
+  - rtl/adapters/gml_axi_mem.sv
+  - rtl/adapters/gml_top_axi.sv
+  - rtl/adapters/gml_xif_regs.sv
+  - rtl/adapters/gml_top_xif.sv
+  - rtl/adapters/gml_rocc_regs.sv
+  - rtl/adapters/gml_top_rocc.sv

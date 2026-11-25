@@ -36,7 +36,8 @@ class Info(ctypes.Structure):
     _fields_ = [(f, ctypes.c_uint32) for f in
                 ("tile", "port_bytes", "fifo_depth", "macq_depth", "shared_port", "prog_bytes",
                  "walk_cols", "epilogue", "epi_lanes", "perf", "wr_ack", "wr_out_max", "acc_csa",
-                 "mac_pipe", "panel_bytes", "round1", "b_int4", "addr_hi", "banks", "chain_c")]
+                 "mac_pipe", "panel_bytes", "round1", "b_int4", "addr_hi", "banks", "chain_c",
+                 "load_c", "k_depth", "mem_attr", "user_w")]
 
 
 class Requant(ctypes.Structure):
@@ -56,7 +57,9 @@ def lib(tmp_path_factory):
     if CC is None:
         pytest.skip("no C compiler")
     out = tmp_path_factory.mktemp("gml") / "libgml.so"
-    subprocess.run([CC, *FLAGS, "-shared", "-fPIC", "-o", str(out), str(ROOT / "sw" / "gml.c")], check=True)
+    subprocess.run([CC, *FLAGS, "-I", str(ROOT / "sw"), "-shared", "-fPIC", "-o", str(out),
+                    str(ROOT / "sw" / "gml.c"), str(ROOT / "sw" / "gml_blas.c"),
+                    str(ROOT / "sw" / "gml_cmsis_nn.c")], check=True)
     so = ctypes.CDLL(str(out))
     u8p = ctypes.POINTER(ctypes.c_uint8)
     so.gml_gemm_program.restype = ctypes.c_size_t
@@ -592,8 +595,9 @@ def _find_rv_clang():
 
 
 def test_riscv_freestanding_zero_libgcc(tmp_path):
-    """Cross-compile sw/gml.c (both MMIO and -DGML_XIF) for RV32IMC and RV64IMC with -ffreestanding
-    -fno-builtin and verify zero external symbol references (no __udivdi3, __umoddi3, __muldi3, or libc)."""
+    """Cross-compile sw/gml.c (MMIO, -DGML_XIF, -DGML_ROCC, -DGML_ZICBOM), sw/gml_blas.c, and
+    sw/gml_cmsis_nn.c for RV32IMC and RV64IMC with -ffreestanding -fno-builtin and verify zero
+    external symbol references (no __udivdi3, __umoddi3, __muldi3, soft-float, or libc)."""
     rv_cc = _find_rv_clang()
     if rv_cc is None:
         pytest.skip("no clang with riscv32/riscv64 target support")
@@ -602,15 +606,26 @@ def test_riscv_freestanding_zero_libgcc(tmp_path):
         nm = shutil.which("nm")
     for target, march, mabi in (("riscv32-unknown-elf", "rv32imc", "ilp32"),
                                 ("riscv64-unknown-elf", "rv64imc", "lp64")):
-        for mode_name, extra in (("", []), ("_xif", ["-DGML_XIF"]), ("_rocc", ["-DGML_ROCC"])):
+        for mode_name, extra in (("", []), ("_xif", ["-DGML_XIF"]), ("_rocc", ["-DGML_ROCC"]),
+                                 ("_zicbom", ["-DGML_ZICBOM"])):
             obj = tmp_path / f"gml_{march}{mode_name}.o"
             cmd = [rv_cc, f"--target={target}", f"-march={march}", f"-mabi={mabi}",
-                   *FLAGS, "-ffreestanding", "-fno-builtin", *extra,
+                   *FLAGS, "-I", str(ROOT / "sw"), "-ffreestanding", "-fno-builtin", *extra,
                    "-c", "-o", str(obj), str(ROOT / "sw" / "gml.c")]
             subprocess.run(cmd, check=True)
             if nm:
                 undef = subprocess.check_output([nm, "-u", str(obj)], text=True).strip()
                 assert undef == "", f"unexpected undefined runtime symbols in {obj.name}:\n{undef}"
+        for stem in ("gml_blas", "gml_cmsis_nn"):
+            obj = tmp_path / f"{stem}_{march}.o"
+            cmd = [rv_cc, f"--target={target}", f"-march={march}", f"-mabi={mabi}",
+                   *FLAGS, "-I", str(ROOT / "sw"), "-ffreestanding", "-fno-builtin",
+                   "-c", "-o", str(obj), str(ROOT / "sw" / f"{stem}.c")]
+            subprocess.run(cmd, check=True)
+            if nm:
+                undef = [ln for ln in subprocess.check_output([nm, "-u", str(obj)], text=True).splitlines()
+                         if ln.strip() and not ln.split()[-1].startswith("gml_")]
+                assert undef == [], f"unexpected undefined runtime symbols in {obj.name}:\n" + "\n".join(undef)
 
 
 @pytest.mark.parametrize("tile", [4, 8, 16, 32])
@@ -820,5 +835,394 @@ def test_layer_chain_zero_repack_end_to_end(lib, tile, m, n1, k, n2, w4):
         want2 = requant.requantize(reference(want1, b2), e2["bias"], e2["m0"], np.clip(e2["shift"], -31, 30),
                                    e2["zp"], e2["act_min"], e2["act_max"], "single")
         assert np.array_equal(c2_out.view(np.int8), want2)
+
+
+class _LiveDevice:
+    """Hooks gml_set_wait_fn so any C API calling gml_run executes live on GemmletCore!"""
+    WAIT_CB = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)
+
+    def __init__(self, lib, mem: np.ndarray, params: Params):
+        self.lib = lib
+        self.mem = mem
+        self.params = params
+        self.regs = (ctypes.c_uint32 * 256)()
+        self.regs[0] = 0x474D0001
+        self.runs = 0
+
+        def _on_wait(_u):
+            prog = bytes(int(self.regs[0x100 // 4 + i // 4] >> (8 * (i % 4))) & 0xFF
+                         for i in range(self.params.prog_bytes))
+            core = GemmletCore(self.mem, prog, self.params)
+            st = core.run()
+            self.runs += 1
+            if st.error:
+                self.regs[3] = 0x2 | 0x4 | (st.error << 8)
+            else:
+                self.regs[3] = 0x2
+            return 0
+
+        self._cb = self.WAIT_CB(_on_wait)
+
+    def __enter__(self):
+        self.lib.gml_set_wait_fn.argtypes = [self.WAIT_CB, ctypes.c_void_p]
+        self.lib.gml_set_wait_fn(self._cb, None)
+        return self
+
+    def __exit__(self, *_exc):
+        self.lib.gml_set_wait_fn(self.WAIT_CB(0), None)
+
+
+def test_hw_config3_mem_attr_user_and_zicbom(lib, tmp_path):
+    """Verifies HW_CONFIG3 probing (LOAD_C, K_DEPTH=2, MAC_PIPE=3, MEM_ATTR, USER_W), MEM_ATTR/USER
+    setters, and Zicbom instruction encoding / cache-line loop."""
+    lib.gml_set_mem_attr.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(Info), ctypes.c_uint32]
+    lib.gml_set_mem_attr.restype = ctypes.c_int
+    lib.gml_set_mem_user.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(Info), ctypes.c_uint32]
+    lib.gml_set_mem_user.restype = ctypes.c_int
+    lib.gml_enable_zicbom.argtypes = []
+    lib.gml_zicbom_clean.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    lib.gml_zicbom_invalidate.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+
+    regs = (ctypes.c_uint32 * 256)()
+    regs[0] = 0x474D0001
+    regs[1] = (16 << 24) | (4 << 16) | (8 << 8) | 8
+    regs[0x018 // 4] = (32 << 20) | (2 << 16) | (1 << 4) | 0b1111
+    # HW_CONFIG3: LOAD_C=1, K_DEPTH=2 (lg2=1), MAC_PIPE=3 (bit 3), HAS_MEM_ATTR=1 (bit 4), USER_W=12
+    regs[0x034 // 4] = 1 | (1 << 1) | (1 << 3) | (1 << 4) | (12 << 5)
+    info = Info()
+    assert lib.gml_probe(regs, ctypes.byref(info)) == 0
+    assert (info.tile, info.k_depth, info.port_bytes, info.mac_pipe, info.load_c, info.mem_attr, info.user_w) \
+        == (8, 2, 32, 3, 1, 1, 12)
+    assert info.panel_bytes == 32 * 32
+
+    # MEM_ATTR & MEM_USER validation
+    attr = 0x2 | (0xF << 4) | (0x3 << 8) | (0x5 << 12)
+    assert lib.gml_set_mem_attr(regs, ctypes.byref(info), attr) == 0
+    assert regs[0x038 // 4] == attr
+    assert lib.gml_set_mem_attr(regs, ctypes.byref(info), 0x8) == 19            # bit 3 reserved
+    assert lib.gml_set_mem_user(regs, ctypes.byref(info), 0xABC) == 0
+    assert regs[0x03C // 4] == 0xABC
+    assert lib.gml_set_mem_user(regs, ctypes.byref(info), 0x1000) == 19         # exceeds USER_W=12
+    regs[3] = 0x1                                                               # BUSY
+    assert lib.gml_set_mem_attr(regs, ctypes.byref(info), 0) == 21
+    assert lib.gml_set_mem_user(regs, ctypes.byref(info), 0) == 21
+    regs[3] = 0x0
+
+    # Host-side Zicbom calls must handle unaligned pointers & zero lengths safely
+    buf = np.zeros(257, np.uint8)
+    lib.gml_zicbom_clean(ptr(buf[3:]), 130)
+    lib.gml_zicbom_invalidate(ptr(buf[7:]), 193)
+    lib.gml_zicbom_clean(None, 0)
+
+    # Verify RV64 Zicbom binary encoding equals ratified cbo.clean (0x001xxxxx / 0x0f) & cbo.inval (0x000xxxxx / 0x0f)
+    rv_cc = _find_rv_clang()
+    objdump = shutil.which("llvm-objdump") or "/opt/homebrew/opt/llvm/bin/llvm-objdump"
+    if rv_cc and Path(objdump).is_file():
+        obj = tmp_path / "zicbom_enc.o"
+        subprocess.run([rv_cc, "--target=riscv64-unknown-elf", "-march=rv64imc", "-mabi=lp64",
+                        *FLAGS, "-DGML_ZICBOM", "-c", "-o", str(obj), str(ROOT / "sw" / "gml.c")], check=True)
+        dis = subprocess.check_output([objdump, "-d", "--mattr=+zicbom", str(obj)], text=True)
+        assert "cbo.clean" in dis and "cbo.inval" in dis
+
+
+@pytest.mark.parametrize("k_depth", [1, 2])
+def test_loadc_ktiled_and_kdepth_end_to_end(lib, k_depth):
+    """Tests in-core C += A * B (gml_gemm_run_acc), bounded-SRAM K-splitting (gml_gemm_run_ktiled &
+    gml_layer_run_ktiled), and K_DEPTH = 2 (256-bit port, kp multiple of 16) on live GemmletCore."""
+    u8p = ctypes.POINTER(ctypes.c_uint8)
+    i32p_t = ctypes.POINTER(ctypes.c_int32)
+    lib.gml_gemm_run_acc.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(Info), u8p, ctypes.c_uint32,
+                                     u8p, ctypes.c_size_t, u8p, ctypes.c_size_t, i32p_t, ctypes.c_size_t,
+                                     ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int, ctypes.c_int]
+    lib.gml_gemm_run_ktiled.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(Info), u8p, ctypes.c_uint32,
+                                        u8p, ctypes.c_size_t, u8p, ctypes.c_size_t, i32p_t, ctypes.c_size_t,
+                                        ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+                                        ctypes.c_int, ctypes.c_int, ctypes.c_uint32]
+    lib.gml_layer_ktiled_workspace_bytes_info.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+                                                          ctypes.POINTER(Info)]
+    lib.gml_layer_ktiled_workspace_bytes_info.restype = ctypes.c_size_t
+    lib.gml_layer_run_ktiled.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(Info), u8p, ctypes.c_uint32,
+                                         u8p, ctypes.c_size_t, u8p, ctypes.c_size_t, u8p, ctypes.c_size_t,
+                                         ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+                                         ctypes.POINTER(Requant), ctypes.c_uint32]
+    lib.gml_gemm_workspace_bytes_info.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+                                                  ctypes.POINTER(Info)]
+    lib.gml_gemm_workspace_bytes_info.restype = ctypes.c_size_t
+
+    tile = 8
+    rng = np.random.default_rng(900 + k_depth)
+    m, n, k = 19, 21, 77
+    a = np.ascontiguousarray(rng.integers(-128, 128, (m, k)).astype(np.int8))
+    b = np.ascontiguousarray(rng.integers(-128, 128, (k, n)).astype(np.int8))
+    c_init = np.ascontiguousarray(rng.integers(-50_000, 50_000, (m, n)).astype(np.int32))
+    info = Info(tile, 2 * tile * k_depth, 8, 4, 0, 64, 1, 1, 4, 1, 0, 0, 0, 2, 0, 1,
+                int(k_depth == 1), 0, 2, int(k_depth == 1), 1, k_depth, 0, 0)
+    params = Params(tile=tile, k_depth=k_depth)
+
+    # 1. Single-pass C += A * B (gml_gemm_run_acc)
+    ws = np.zeros(lib.gml_gemm_workspace_bytes_info(m, n, k, ctypes.byref(info)) + 128, np.uint8)
+    c_out = c_init.copy()
+    with _LiveDevice(lib, ws, params) as dev:
+        assert lib.gml_gemm_run_acc(dev.regs, ctypes.byref(info), ptr(ws), 0, ptr(a), k, ptr(b), n,
+                                    i32p(c_out), n, m, n, k, 1, 1) == 0
+        assert dev.runs == 1
+    assert np.array_equal(c_out, reference(a, b, c_init))
+
+    # 2. Bounded-SRAM K-splitting int32 GEMM (k_tile = 32 -> 3 chunks: 32, 32, 13)
+    k_tile = 32
+    ws_kt = np.zeros(lib.gml_gemm_workspace_bytes_info(m, n, k_tile, ctypes.byref(info)) + 128, np.uint8)
+    c_kt = np.full((m, n), -999, np.int32)
+    with _LiveDevice(lib, ws_kt, params) as dev:
+        assert lib.gml_gemm_run_ktiled(dev.regs, ctypes.byref(info), ptr(ws_kt), 0, ptr(a), k, ptr(b), n,
+                                       i32p(c_kt), n, m, n, k, k_tile, 1, 1, 0) == 0
+        assert dev.runs == 3
+    assert np.array_equal(c_kt, reference(a, b))
+
+    # 3. Bounded-SRAM K-splitting int8 layer with hardware MODE[9]/MODE[10] epilogue on final chunk
+    for rounding in ("double", "single"):
+        e = requant_args(rng, n, True, rounding)
+        rq, _keep = make_requant(e)
+        ws_l = np.zeros(lib.gml_layer_ktiled_workspace_bytes_info(m, n, k_tile, ctypes.byref(info)) + 128, np.uint8)
+        c_l = np.full((m, n), 0x77, np.uint8)
+        with _LiveDevice(lib, ws_l, params) as dev:
+            assert lib.gml_layer_run_ktiled(dev.regs, ctypes.byref(info), ptr(ws_l), 0, ptr(a), k, ptr(b), n,
+                                            ptr(c_l), n, m, n, k, k_tile, ctypes.byref(rq), 0) == 0
+            assert dev.runs == 3
+        want_l = requant.requantize(reference(a, b), e["bias"], e["m0"], np.clip(e["shift"], -31, 30),
+                                    e["zp"], e["act_min"], e["act_max"], rounding)
+        assert np.array_equal(c_l.view(np.int8), want_l)
+
+
+def test_depthwise_cblas_and_cmsis_nn_end_to_end(lib):
+    """Verifies T4.3 (gml_depthwise_run against TFLite DepthwiseConvPerChannel) and T6.8
+    (gml_blas_gemm_i8 / cblas_gemm_s8u8s32 and CMSIS-NN CONV_2D, FULLY_CONNECTED, DEPTHWISE_CONV_2D
+    both accelerated on GemmletCore and in pure scalar RISC-V fallback mode)."""
+    sys.path.insert(0, str(ROOT / "bench" / "e2e"))
+    import tflite_ref as tr
+
+    u8p = ctypes.POINTER(ctypes.c_uint8)
+    i32p_t = ctypes.POINTER(ctypes.c_int32)
+    lib.gml_depthwise_workspace_bytes.argtypes = [ctypes.c_uint32] * 5
+    lib.gml_depthwise_workspace_bytes.restype = ctypes.c_size_t
+    lib.gml_depthwise_run.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(Info), u8p, ctypes.c_uint32,
+                                      u8p, ctypes.POINTER(TqConv), u8p, ctypes.c_size_t, u8p, ctypes.c_size_t,
+                                      ctypes.POINTER(Requant), ctypes.c_uint32]
+
+    # 1. Real DS-CNN DEPTHWISE_CONV_2D op 1 (25x5x64, 3x3 stride 1 SAME) on T = 8 and T = 4
+    dscnn = tr.load("dscnn")
+    dw_op = dscnn.ops[1]
+    assert dw_op["kind"] == "DEPTHWISE_CONV_2D"
+    x_in = np.ascontiguousarray(dscnn.golden(1, dw_op["inputs"][0]))
+    gold_dw = dscnn.golden(1, dw_op["outputs"][0])
+    w_dw = np.ascontiguousarray(dscnn.const(dw_op["inputs"][1])[0].reshape(-1, 64).astype(np.int8))
+    raw_bias = dscnn.const(dw_op["inputs"][2]).astype(np.int32)
+    (s_in,), (zp_in,) = dscnn.q(dw_op["inputs"][0])
+    w_scales, _ = dscnn.q(dw_op["inputs"][1])
+    (s_out,), (zp_out,) = dscnn.q(dw_op["outputs"][0])
+    m0_dw, sh_dw = tr.multipliers(s_in, w_scales, s_out, 64)
+    lo_dw, hi_dw = tr.act_range(dw_op["options"]["activation"], s_out, zp_out)
+    folded = np.zeros(64, np.int32)
+    lib.gml_fold_input_zp(i32p(folded), i32p(raw_bias), ptr(w_dw), 64, 9, 64, zp_in)
+    rq_dw, _keep_dw = make_requant(dict(bias=folded, m0=m0_dw, shift=sh_dw, zp=zp_out,
+                                        act_min=lo_dw, act_max=hi_dw, rounding="double"))
+    _, ih, iw, ic = x_in.shape
+    (oh, ph), (ow, pw) = tr.same_padding(ih, 3, 1), tr.same_padding(iw, 3, 1)
+    gc = TqConv(ih, iw, ic, 3, 3, 1, 1, ph, pw, oh, ow, zp_in)
+    for tile in (8, 4):
+        info = Info(tile, 2 * tile, 8, 4, 0, 64, 1, 1, tile // 2, 1, 0, 0, 0, 2, 0, 1, 1, 0, 2, 1, 1, 1, 0, 0)
+        ws = np.zeros(lib.gml_depthwise_workspace_bytes(oh, ow, 3, 3, tile) + 128, np.uint8)
+        y_out = np.zeros((oh * ow, ic), np.uint8)
+        with _LiveDevice(lib, ws, Params(tile=tile)) as dev:
+            assert lib.gml_depthwise_run(dev.regs, ctypes.byref(info), ptr(ws), 0,
+                                         ptr(x_in.reshape(-1).view(np.uint8)), ctypes.byref(gc),
+                                         ptr(w_dw), ic, ptr(y_out), ic, ctypes.byref(rq_dw), 0) == 0
+            assert dev.runs == ic // (tile // 2)
+        assert np.array_equal(y_out.view(np.int8).reshape(gold_dw.shape), gold_dw)
+
+    # 2. Standard CBLAS integer GEMM shim (accelerated + K-tiled + ColMajor + scalar fallback)
+    class BlasCtx(ctypes.Structure):
+        _fields_ = [("base", ctypes.POINTER(ctypes.c_uint32)), ("info", ctypes.POINTER(Info)),
+                    ("ws", u8p), ("ws_addr", ctypes.c_uint32), ("ws_bytes", ctypes.c_size_t),
+                    ("max_polls", ctypes.c_uint32)]
+
+    lib.gml_blas_set_context.argtypes = [ctypes.POINTER(BlasCtx)]
+    lib.gml_cblas_gemm_s8u8s32.argtypes = [ctypes.c_int] * 4 + [ctypes.c_uint32] * 3 + [
+        ctypes.c_int32, u8p, ctypes.c_size_t, ctypes.c_int8, u8p, ctypes.c_size_t, ctypes.c_int8,
+        ctypes.c_int32, i32p_t, ctypes.c_size_t, i32p_t]
+
+    rng = np.random.default_rng(42)
+    m, n, k = 17, 23, 65
+    a_s8 = np.ascontiguousarray(rng.integers(-128, 128, (m, k)).astype(np.int8))
+    b_u8 = np.ascontiguousarray(rng.integers(0, 256, (k, n)).astype(np.uint8))
+    c0 = np.ascontiguousarray(rng.integers(-1000, 1000, (m, n)).astype(np.int32))
+    info8 = Info(8, 16, 8, 4, 0, 64, 1, 1, 4, 1, 0, 0, 0, 2, 0, 1, 1, 0, 2, 1, 1, 1, 0, 0)
+    ws_b = np.zeros(8192, np.uint8)
+    with _LiveDevice(lib, ws_b, Params(tile=8)) as dev:
+        bctx = BlasCtx(dev.regs, ctypes.pointer(info8), ptr(ws_b), 0, len(ws_b), 0)
+        lib.gml_blas_set_context(ctypes.byref(bctx))
+        c_hw = c0.copy()
+        # alpha=1, beta=1 -> uses hardware OP_LOAD_C!
+        assert lib.gml_cblas_gemm_s8u8s32(101, 111, 111, 171, m, n, k, 1, ptr(a_s8), k, 0,
+                                          ptr(b_u8), n, 0, 1, i32p(c_hw), n, None) == 0
+        assert dev.runs == 1 and np.array_equal(c_hw, reference(a_s8, b_u8, c0))
+        # Scalar fallback (NULL context) with alpha=3, beta=-2, oa=-5, ob=7, row offset oc
+        lib.gml_blas_set_context(None)
+        oc = np.ascontiguousarray(rng.integers(-50, 50, n).astype(np.int32))
+        c_sc = c0.copy()
+        assert lib.gml_cblas_gemm_s8u8s32(101, 111, 111, 173, m, n, k, 3, ptr(a_s8), k, -5,
+                                          ptr(b_u8), n, 7, -2, i32p(c_sc), n, i32p(oc)) == 0
+        want_sc = 3 * ((a_s8.astype(np.int64) - 5) @ (b_u8.astype(np.int64) + 7)) - 2 * c0.astype(np.int64) + oc
+        want_sc = ((want_sc + (1 << 31)) % (1 << 32) - (1 << 31)).astype(np.int32)
+        assert np.array_equal(c_sc, want_sc)
+
+    # 3. CMSIS-NN / TFLite Micro wrappers (CONV_2D, FULLY_CONNECTED, DEPTHWISE_CONV_2D): HW == scalar == TFLite
+    class CmsisCtx(ctypes.Structure):
+        _fields_ = [("buf", ctypes.c_void_p), ("size", ctypes.c_int32)]
+
+    class CmsisTile(ctypes.Structure):
+        _fields_ = [("w", ctypes.c_int32), ("h", ctypes.c_int32)]
+
+    class CmsisDims(ctypes.Structure):
+        _fields_ = [("n", ctypes.c_int32), ("h", ctypes.c_int32), ("w", ctypes.c_int32), ("c", ctypes.c_int32)]
+
+    class CmsisAct(ctypes.Structure):
+        _fields_ = [("min", ctypes.c_int32), ("max", ctypes.c_int32)]
+
+    class CmsisPerCh(ctypes.Structure):
+        _fields_ = [("multiplier", i32p_t), ("shift", i32p_t)]
+
+    class CmsisPerTensor(ctypes.Structure):
+        _fields_ = [("multiplier", ctypes.c_int32), ("shift", ctypes.c_int32)]
+
+    class CmsisConvP(ctypes.Structure):
+        _fields_ = [("input_offset", ctypes.c_int32), ("output_offset", ctypes.c_int32),
+                    ("stride", CmsisTile), ("padding", CmsisTile), ("dilation", CmsisTile), ("activation", CmsisAct)]
+
+    class CmsisDwP(ctypes.Structure):
+        _fields_ = [("input_offset", ctypes.c_int32), ("output_offset", ctypes.c_int32), ("ch_mult", ctypes.c_int32),
+                    ("stride", CmsisTile), ("padding", CmsisTile), ("dilation", CmsisTile), ("activation", CmsisAct)]
+
+    class CmsisFcP(ctypes.Structure):
+        _fields_ = [("input_offset", ctypes.c_int32), ("filter_offset", ctypes.c_int32),
+                    ("output_offset", ctypes.c_int32), ("activation", CmsisAct)]
+
+    class CmsisDev(ctypes.Structure):
+        _fields_ = [("base", ctypes.POINTER(ctypes.c_uint32)), ("info", ctypes.POINTER(Info)),
+                    ("ws_addr", ctypes.c_uint32), ("max_polls", ctypes.c_uint32), ("fc_rounding", ctypes.c_uint8)]
+
+    lib.gml_cmsis_set_device.argtypes = [ctypes.POINTER(CmsisDev)]
+    lib.gml_cmsis_convolve_s8.argtypes = [ctypes.POINTER(CmsisCtx), ctypes.POINTER(CmsisConvP),
+                                          ctypes.POINTER(CmsisPerCh), ctypes.POINTER(CmsisDims), u8p,
+                                          ctypes.POINTER(CmsisDims), u8p, ctypes.POINTER(CmsisDims), i32p_t,
+                                          ctypes.POINTER(CmsisDims), u8p]
+    lib.gml_cmsis_depthwise_conv_s8.argtypes = [ctypes.POINTER(CmsisCtx), ctypes.POINTER(CmsisDwP),
+                                                ctypes.POINTER(CmsisPerCh), ctypes.POINTER(CmsisDims), u8p,
+                                                ctypes.POINTER(CmsisDims), u8p, ctypes.POINTER(CmsisDims), i32p_t,
+                                                ctypes.POINTER(CmsisDims), u8p]
+    lib.gml_cmsis_fully_connected_s8.argtypes = [ctypes.POINTER(CmsisCtx), ctypes.POINTER(CmsisFcP),
+                                                 ctypes.POINTER(CmsisPerTensor), ctypes.POINTER(CmsisDims), u8p,
+                                                 ctypes.POINTER(CmsisDims), u8p, ctypes.POINTER(CmsisDims), i32p_t,
+                                                 ctypes.POINTER(CmsisDims), u8p]
+
+    # Test DS-CNN op 0 (CONV_2D), op 1 (DEPTHWISE_CONV_2D), and op 11 (FULLY_CONNECTED) on both HW & scalar!
+    ws_cm = np.zeros(65536, np.uint8)
+    cctx = CmsisCtx(ws_cm.ctypes.data, len(ws_cm))
+
+    # CONV_2D (DS-CNN op 0)
+    op0 = dscnn.ops[0]
+    x0 = np.ascontiguousarray(dscnn.golden(1, op0["inputs"][0]))
+    w0 = np.ascontiguousarray(dscnn.const(op0["inputs"][1]).astype(np.int8))
+    b0 = np.ascontiguousarray(dscnn.const(op0["inputs"][2]).astype(np.int32))
+    g0 = dscnn.golden(1, op0["outputs"][0])
+    (s_in0,), (zp_in0,) = dscnn.q(op0["inputs"][0])
+    ws0, _ = dscnn.q(op0["inputs"][1])
+    (s_out0,), (zp_out0,) = dscnn.q(op0["outputs"][0])
+    m0_0_64, sh_0_64 = tr.multipliers(s_in0, ws0, s_out0, 64)
+    m0_0, sh_0 = np.ascontiguousarray(m0_0_64, np.int32), np.ascontiguousarray(sh_0_64, np.int32)
+    lo0, hi0 = tr.act_range(op0["options"]["activation"], s_out0, zp_out0)
+    (_, ph0), (_, pw0) = tr.same_padding(x0.shape[1], w0.shape[1], 2), tr.same_padding(x0.shape[2], w0.shape[2], 2)
+    cp = CmsisConvP(-zp_in0, zp_out0, CmsisTile(2, 2), CmsisTile(pw0, ph0), CmsisTile(1, 1), CmsisAct(lo0, hi0))
+    qp0 = CmsisPerCh(i32p(m0_0), i32p(sh_0))
+    id0 = CmsisDims(*x0.shape)
+    fd0 = CmsisDims(*w0.shape)
+    od0 = CmsisDims(*g0.shape)
+
+    for use_hw in (True, False):
+        y0 = np.zeros_like(g0, dtype=np.uint8)
+        if use_hw:
+            with _LiveDevice(lib, ws_cm, Params(tile=8)) as dev:
+                cdev = CmsisDev(dev.regs, ctypes.pointer(info8), 0, 0, 1)
+                lib.gml_cmsis_set_device(ctypes.byref(cdev))
+                assert lib.gml_cmsis_convolve_s8(ctypes.byref(cctx), ctypes.byref(cp), ctypes.byref(qp0),
+                                                 ctypes.byref(id0), ptr(x0.reshape(-1).view(np.uint8)),
+                                                 ctypes.byref(fd0), ptr(w0.reshape(-1).view(np.uint8)),
+                                                 ctypes.byref(od0), i32p(b0), ctypes.byref(od0), ptr(y0.reshape(-1))) == 0
+                assert dev.runs == 1
+        else:
+            lib.gml_cmsis_set_device(None)
+            assert lib.gml_cmsis_convolve_s8(ctypes.byref(cctx), ctypes.byref(cp), ctypes.byref(qp0),
+                                             ctypes.byref(id0), ptr(x0.reshape(-1).view(np.uint8)),
+                                             ctypes.byref(fd0), ptr(w0.reshape(-1).view(np.uint8)),
+                                             ctypes.byref(od0), i32p(b0), ctypes.byref(od0), ptr(y0.reshape(-1))) == 0
+        assert np.array_equal(y0.view(np.int8), g0)
+
+    # DEPTHWISE_CONV_2D (DS-CNN op 1)
+    m0_dw32, sh_dw32 = np.ascontiguousarray(m0_dw, np.int32), np.ascontiguousarray(sh_dw, np.int32)
+    dwp = CmsisDwP(-zp_in, zp_out, 1, CmsisTile(1, 1), CmsisTile(pw, ph), CmsisTile(1, 1), CmsisAct(lo_dw, hi_dw))
+    qpdw = CmsisPerCh(i32p(m0_dw32), i32p(sh_dw32))
+    iddw = CmsisDims(*x_in.shape)
+    fddw = CmsisDims(1, 3, 3, 64)
+    oddw = CmsisDims(*gold_dw.shape)
+    for use_hw in (True, False):
+        ydw = np.zeros_like(gold_dw, dtype=np.uint8)
+        if use_hw:
+            with _LiveDevice(lib, ws_cm, Params(tile=8)) as dev:
+                cdev = CmsisDev(dev.regs, ctypes.pointer(info8), 0, 0, 1)
+                lib.gml_cmsis_set_device(ctypes.byref(cdev))
+                assert lib.gml_cmsis_depthwise_conv_s8(
+                    ctypes.byref(cctx), ctypes.byref(dwp), ctypes.byref(qpdw),
+                    ctypes.byref(iddw), ptr(x_in.reshape(-1).view(np.uint8)),
+                    ctypes.byref(fddw), ptr(w_dw.reshape(-1).view(np.uint8)),
+                    ctypes.byref(oddw), i32p(raw_bias), ctypes.byref(oddw), ptr(ydw.reshape(-1))) == 0
+                assert dev.runs == 16
+        else:
+            lib.gml_cmsis_set_device(None)
+            assert lib.gml_cmsis_depthwise_conv_s8(
+                ctypes.byref(cctx), ctypes.byref(dwp), ctypes.byref(qpdw),
+                ctypes.byref(iddw), ptr(x_in.reshape(-1).view(np.uint8)),
+                ctypes.byref(fddw), ptr(w_dw.reshape(-1).view(np.uint8)),
+                ctypes.byref(oddw), i32p(raw_bias), ctypes.byref(oddw), ptr(ydw.reshape(-1))) == 0
+        assert np.array_equal(ydw.view(np.int8), gold_dw)
+
+    # FULLY_CONNECTED (DS-CNN op 11, per-tensor quant, single rounding)
+    op11 = dscnn.ops[11]
+    x11 = np.ascontiguousarray(dscnn.golden(1, op11["inputs"][0]))
+    w11 = np.ascontiguousarray(dscnn.const(op11["inputs"][1]).astype(np.int8))
+    b11 = np.ascontiguousarray(dscnn.const(op11["inputs"][2]).astype(np.int32))
+    g11 = dscnn.golden(1, op11["outputs"][0])
+    (s_in11,), (zp_in11,) = dscnn.q(op11["inputs"][0])
+    ws11, _ = dscnn.q(op11["inputs"][1])
+    (s_out11,), (zp_out11,) = dscnn.q(op11["outputs"][0])
+    m0_11, sh_11 = tr.multipliers(s_in11, ws11, s_out11, w11.shape[0])
+    lo11, hi11 = tr.act_range(op11["options"]["activation"], s_out11, zp_out11)
+    fcp = CmsisFcP(-zp_in11, 0, zp_out11, CmsisAct(lo11, hi11))
+    qp11 = CmsisPerTensor(int(m0_11[0]), int(sh_11[0]))
+    id11 = CmsisDims(1, 1, 1, w11.shape[1])
+    fd11 = CmsisDims(w11.shape[1], 1, 1, w11.shape[0])
+    od11 = CmsisDims(1, 1, 1, w11.shape[0])
+    for use_hw in (True, False):
+        y11 = np.zeros_like(g11, dtype=np.uint8)
+        with _LiveDevice(lib, ws_cm, Params(tile=8)) as dev:
+            cdev = CmsisDev(dev.regs, ctypes.pointer(info8) if use_hw else ctypes.POINTER(Info)(), 0, 0, 1)
+            lib.gml_cmsis_set_device(ctypes.byref(cdev))
+            assert lib.gml_cmsis_fully_connected_s8(
+                ctypes.byref(cctx), ctypes.byref(fcp), ctypes.byref(qp11),
+                ctypes.byref(id11), ptr(x11.reshape(-1).view(np.uint8)),
+                ctypes.byref(fd11), ptr(w11.reshape(-1).view(np.uint8)),
+                ctypes.byref(od11), i32p(b11), ctypes.byref(od11), ptr(y11.reshape(-1))) == 0
+            assert dev.runs == (1 if use_hw else 0)
+        assert np.array_equal(y11.view(np.int8), g11)
+    lib.gml_cmsis_set_device(None)
+
 
 

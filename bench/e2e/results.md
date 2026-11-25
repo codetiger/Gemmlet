@@ -108,6 +108,15 @@ Bit-exact with TFLite: **yes**, 48 tensors over 3 inputs.
 
 The core does 100.0% of the network's MACs in 787,280 cycles. Per inference the host writes 499,840 bytes (A packing, im2col fused into it by gml_pack_a_conv; weights, B packing and the epilogue tables are offline) and does 32,768 element ops (residual adds, average pool). At an assumed scalar host rate of one byte, MAC or element op per cycle that is about 532,608 host cycles, 0.7× the core's, most of it A packing (94%).
 
+## Depthwise convolution offload via block-diagonal B (`gml_depthwise_run`)
+
+Optional 100%-compute offload for MCU targets (`sw/gml.c` `gml_depthwise_run`): each `DEPTHWISE_CONV_2D` layer partitions its `C` channels into groups of `T / 2` channels and runs on the unmodified outer-product core (`T × (T/2) × 2` shape + hardware `MODE[9]` per-channel TFLite requantization) with an ~8 KiB SRAM workspace.
+
+| Tile | Engine + depthwise ops on core | Bit-exact vs TFLite | Depthwise core cycles (4 ops) | Total core cycles (all 10 MAC ops) | Scalar RV32IMC depthwise (~8 cyc/MAC + requant) |
+| --- | ---: | --- | ---: | ---: | ---: |
+| T = 8 | 10 / 10 (100% MACs) | yes (39 tensors) | 33,024 | 71,381 | ~3,072,000 |
+| T = 4 | 10 / 10 (100% MACs) | yes (39 tensors) | 77,440 | 228,506 | ~3,072,000 |
+
 ## Notes
 
 **Rounding.** TFLite's reference int8 kernels do not all round the same way: in the LiteRT build used here (ai-edge-litert 2.1.6) `CONV_2D` uses the default `MultiplyByQuantizedMultiplier` (a rounding doubling high multiply, then a rounding right shift) and `FULLY_CONNECTED` the `TFLITE_SINGLE_ROUNDING` form (one 64-bit product, round half up). Over 2,000 random inputs per network every output where the two forms differ follows that split (82 classifier outputs for DS-CNN, 284 for ResNet-8, and thousands per convolution). The core does both (`MODE[10]` selects the single rounding), so each layer runs with its kernel's form (the Rounding column). With double rounding throughout, about 0.3% (DS-CNN) and 1.4% (ResNet-8) of the classifier outputs would be one LSB off. TFLite's optimized kernels round differently again (the optimized `CONV_2D` rounds once; XNNPACK matches neither form exactly), so a bit-exact claim names the kernel.

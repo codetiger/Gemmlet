@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: 2026 Harishankar Narayanan -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<device schemaVersion="1.3" xmlns:xs="http://www.w3.org/2001/XMLSchema-instance" xs:noNamespaceSchemaLocation="CMSIS-SVD.xsd">
+  <vendor>Gemmlet</vendor>
+  <name>GEMMLET_SOC</name>
+  <version>0.2.0</version>
+  <description>Gemmlet parameterized int8 outer-product matrix coprocessor for RISC-V</description>
+  <addressUnitBits>8</addressUnitBits>
+  <width>32</width>
+  <size>32</size>
+  <access>read-write</access>
+  <resetValue>0x00000000</resetValue>
+  <resetMask>0xFFFFFFFF</resetMask>
+  <peripherals>
+    <peripheral>
+      <name>GEMMLET</name>
+      <description>Gemmlet matrix coprocessor 4 KiB CSR and program buffer block</description>
+      <baseAddress>0x10040000</baseAddress>
+      <addressBlock>
+        <offset>0x0</offset>
+        <size>0x1000</size>
+        <usage>registers</usage>
+      </addressBlock>
+      <interrupt>
+        <name>GEMMLET_IRQ</name>
+        <description>Level-high DONE / ERROR / BUS_ERR interrupt</description>
+        <value>1</value>
+      </interrupt>
+      <registers>
+        <register>
+          <name>ID</name>
+          <description>Device identification (0x474D0001)</description>
+          <addressOffset>0x000</addressOffset>
+          <access>read-only</access>
+          <resetValue>0x474D0001</resetValue>
+          <fields>
+            <field><name>REV</name><bitOffset>0</bitOffset><bitWidth>16</bitWidth></field>
+            <field><name>MAGIC</name><bitOffset>16</bitOffset><bitWidth>16</bitWidth></field>
+          </fields>
+        </register>
+        <register>
+          <name>HW_CONFIG</name>
+          <description>Core geometry, queue depths, and bank/chaining build flags</description>
+          <addressOffset>0x004</addressOffset>
+          <access>read-only</access>
+          <fields>
+            <field><name>TILE</name><bitOffset>0</bitOffset><bitWidth>8</bitWidth></field>
+            <field><name>FIFO_DEPTH</name><bitOffset>8</bitOffset><bitWidth>8</bitWidth></field>
+            <field><name>MACQ_DEPTH</name><bitOffset>16</bitOffset><bitWidth>4</bitWidth></field>
+            <field><name>SHARED_PORT</name><bitOffset>20</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>ADDR_HI_EN</name><bitOffset>21</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>SINGLE_BANK</name><bitOffset>22</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>CHAIN_C</name><bitOffset>23</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>PROG_WORDS</name><bitOffset>24</bitOffset><bitWidth>8</bitWidth></field>
+          </fields>
+        </register>
+        <register>
+          <name>CTRL</name>
+          <description>Execution start and abort strobes</description>
+          <addressOffset>0x008</addressOffset>
+          <access>write-only</access>
+          <fields>
+            <field><name>START</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>ABORT</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth></field>
+          </fields>
+        </register>
+        <register>
+          <name>STATUS</name>
+          <description>Core busy, completion, pending drain, and error code</description>
+          <addressOffset>0x00C</addressOffset>
+          <access>read-only</access>
+          <fields>
+            <field><name>BUSY</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>DONE</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>ERROR</name><bitOffset>2</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>BUS_ERR</name><bitOffset>3</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>PENDING</name><bitOffset>4</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>ERR_CODE</name><bitOffset>8</bitOffset><bitWidth>4</bitWidth></field>
+          </fields>
+        </register>
+        <register>
+          <name>IRQ_EN</name>
+          <description>Interrupt enable mask</description>
+          <addressOffset>0x010</addressOffset>
+          <access>read-write</access>
+          <fields>
+            <field><name>DONE</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>ERROR</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>BUS_ERR</name><bitOffset>2</bitOffset><bitWidth>1</bitWidth></field>
+          </fields>
+        </register>
+        <register>
+          <name>IRQ_STATUS</name>
+          <description>Sticky interrupt status (write 1 to clear)</description>
+          <addressOffset>0x014</addressOffset>
+          <access>read-write</access>
+          <modifiedWriteValues>oneToClear</modifiedWriteValues>
+          <fields>
+            <field><name>DONE</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>ERROR</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>BUS_ERR</name><bitOffset>2</bitOffset><bitWidth>1</bitWidth></field>
+          </fields>
+        </register>
+        <register>
+          <name>HW_CONFIG2</name>
+          <description>Epilogue, W4A8, write-ack, accumulator form, and panel buffer discovery</description>
+          <addressOffset>0x018</addressOffset>
+          <access>read-only</access>
+          <fields>
+            <field><name>WALK_COLS</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>EPILOGUE</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>ROUND1</name><bitOffset>2</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>B_INT4</name><bitOffset>3</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>PERF</name><bitOffset>4</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>WR_ACK</name><bitOffset>5</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>ACC_CSA</name><bitOffset>6</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>MAC_PIPE1</name><bitOffset>7</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>WR_OUT_MAX</name><bitOffset>8</bitOffset><bitWidth>8</bitWidth></field>
+            <field><name>EPI_LANES_LOG2</name><bitOffset>16</bitOffset><bitWidth>4</bitWidth></field>
+            <field><name>PANEL_WORDS</name><bitOffset>20</bitOffset><bitWidth>12</bitWidth></field>
+          </fields>
+        </register>
+        <register>
+          <name>ADDR_HI</name>
+          <description>Upper 32 bits of physical DMA address when MEM_ADDR_W &gt; 32</description>
+          <addressOffset>0x01C</addressOffset>
+          <access>read-write</access>
+        </register>
+        <register><name>PERF_CYCLES</name><description>Busy cycles counter</description><addressOffset>0x020</addressOffset><access>read-only</access></register>
+        <register><name>PERF_INSTRET</name><description>Retired instructions counter</description><addressOffset>0x024</addressOffset><access>read-only</access></register>
+        <register><name>PERF_BEATS</name><description>MAC beats counter</description><addressOffset>0x028</addressOffset><access>read-only</access></register>
+        <register><name>PERF_READS</name><description>Read port grants counter</description><addressOffset>0x02C</addressOffset><access>read-only</access></register>
+        <register><name>PERF_WRITES</name><description>Write port grants counter</description><addressOffset>0x030</addressOffset><access>read-only</access></register>
+        <register>
+          <name>HW_CONFIG3</name>
+          <description>LOAD_C, K_DEPTH, MAC_PIPE=3, MEM_ATTR, and AxUSER width discovery</description>
+          <addressOffset>0x034</addressOffset>
+          <access>read-only</access>
+          <fields>
+            <field><name>LOAD_C</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>K_DEPTH_LOG2</name><bitOffset>1</bitOffset><bitWidth>2</bitWidth></field>
+            <field><name>MAC_PIPE3</name><bitOffset>3</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>HAS_MEM_ATTR</name><bitOffset>4</bitOffset><bitWidth>1</bitWidth></field>
+            <field><name>USER_W</name><bitOffset>5</bitOffset><bitWidth>6</bitWidth></field>
+          </fields>
+        </register>
+        <register>
+          <name>MEM_ATTR</name>
+          <description>Idle-writable AXI4 memory attributes (AxPROT, AxCACHE, AxQOS, AxREGION)</description>
+          <addressOffset>0x038</addressOffset>
+          <access>read-write</access>
+          <fields>
+            <field><name>AXPROT</name><bitOffset>0</bitOffset><bitWidth>3</bitWidth></field>
+            <field><name>AXCACHE</name><bitOffset>4</bitOffset><bitWidth>4</bitWidth></field>
+            <field><name>AXQOS</name><bitOffset>8</bitOffset><bitWidth>4</bitWidth></field>
+            <field><name>AXREGION</name><bitOffset>12</bitOffset><bitWidth>4</bitWidth></field>
+          </fields>
+        </register>
+        <register>
+          <name>MEM_USER</name>
+          <description>Idle-writable AXI4 AxUSER sideband (IOMMU device_id / WorldGuard WGID / SMMU StreamID)</description>
+          <addressOffset>0x03C</addressOffset>
+          <access>read-write</access>
+        </register>
+        <register>
+          <dim>10</dim>
+          <dimIncrement>0x4</dimIncrement>
+          <name>CFG[%s]</name>
+          <description>Decoded core configuration shadow registers (A_BASE..EPI_OUT)</description>
+          <addressOffset>0x040</addressOffset>
+          <access>read-only</access>
+        </register>
+        <register>
+          <dim>16</dim>
+          <dimIncrement>0x4</dimIncrement>
+          <name>PROG[%s]</name>
+          <description>Program instruction buffer words (default 64 bytes)</description>
+          <addressOffset>0x100</addressOffset>
+          <access>read-write</access>
+        </register>
+      </registers>
+    </peripheral>
+  </peripherals>
+</device>

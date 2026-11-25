@@ -42,10 +42,11 @@ class RunRecord:
 class GmlTb:
     """Drives gml_top through its native register port."""
 
-    def __init__(self, dut, tile: int, prog_bytes: int = PROG_BYTES):
+    def __init__(self, dut, tile: int, prog_bytes: int = PROG_BYTES, k_depth: int = 1):
         self.dut = dut
         self.T = tile
-        self.W = 2 * tile
+        self.D = k_depth
+        self.W = 2 * tile * k_depth
         self.prog_bytes = prog_bytes
         self.core = self.core_handle()
 
@@ -161,7 +162,7 @@ class GmlTb:
                 assert addr % W == 0 and 0 <= addr and addr + W <= len(mem), f"bad wr_addr {addr:#x} (mem {len(mem):#x})"
                 lo = (be & -be).bit_length() - 1 if be else 0
                 n = be.bit_count()
-                assert lo in (0, self.T) and be == ((1 << n) - 1) << lo, f"non-contiguous byte enables {be:#x}"
+                assert lo % self.T == 0 and 0 <= lo < W and be == ((1 << n) - 1) << lo, f"non-contiguous byte enables {be:#x}"
                 for j in range(lo, lo + n):
                     mem[addr + j] = raw[j]
                 rec.writes.append((cyc, addr + lo, n, raw[lo:lo + n]))
@@ -176,7 +177,7 @@ class GmlTb:
             if val(core.mac_start):
                 rf, cf = val(core.beat_rf), val(core.beat_cf)    # packed struct fields are not visible
                 r, c = (self.T if rf else H), (self.T if cf else H)
-                rec.mac_starts.append((cyc, f"{r}x{c}x{self.T * self.T // (r * c)}"))
+                rec.mac_starts.append((cyc, f"{r}x{c}x{self.T * self.T * self.D // (r * c)}"))
             # read responses for this cycle
             if pending and pending[0][0] == absc:
                 d.rd_rvalid_i.value = 1
@@ -320,9 +321,11 @@ class GmlTbAxi(GmlTbAxil):
 
     reorder = False
     expect_addr_hi = 0
+    expect_mem_attr = None
+    expect_mem_user = None
 
     def core_handle(self):
-        return self.dut.u_gml.u_gml.u_core
+        return self.dut.u_gml.u_core
 
     def host_inputs(self):
         d = self.dut
@@ -414,7 +417,7 @@ class GmlTbAxi(GmlTbAxil):
                     if w_sub_cnt == ratio:
                         lo = (w_acc_be & -w_acc_be).bit_length() - 1 if w_acc_be else 0
                         n = w_acc_be.bit_count()
-                        assert lo in (0, self.T) and w_acc_be == ((1 << n) - 1) << lo, f"non-contiguous byte enables {w_acc_be:#x}"
+                        assert lo % self.T == 0 and 0 <= lo < W and w_acc_be == ((1 << n) - 1) << lo, f"non-contiguous byte enables {w_acc_be:#x}"
                         rec.writes.append((now_cyc, w_acc_addr + lo, n, bytes(w_acc[lo:lo + n])))
                         w_sub_cnt = 0
                 if self.reorder:
@@ -449,6 +452,16 @@ class GmlTbAxi(GmlTbAxil):
                 assert held is None or now == held, f"cycle {cyc}: {name} changed or dropped before READY"
             assert ar is None or (ar[2], ar[3]) == (size, 1), f"cycle {cyc}: bad AR size/burst {ar}"
             assert aw is None or (aw[2], aw[3]) == (size, 1), f"cycle {cyc}: bad AW size/burst {aw}"
+            if arv and self.expect_mem_attr is not None:
+                got_ar_attr = (val(d.m_arprot_o), val(d.m_arcache_o), val(d.m_arqos_o), val(d.m_arregion_o))
+                assert got_ar_attr == self.expect_mem_attr, f"AR attr {got_ar_attr} != {self.expect_mem_attr}"
+            if awv and self.expect_mem_attr is not None:
+                got_aw_attr = (val(d.m_awprot_o), val(d.m_awcache_o), val(d.m_awqos_o), val(d.m_awregion_o))
+                assert got_aw_attr == self.expect_mem_attr, f"AW attr {got_aw_attr} != {self.expect_mem_attr}"
+            if arv and self.expect_mem_user is not None:
+                assert val(d.m_aruser_o) == self.expect_mem_user, f"AR user {val(d.m_aruser_o):#x} != {self.expect_mem_user:#x}"
+            if awv and self.expect_mem_user is not None:
+                assert val(d.m_awuser_o) == self.expect_mem_user, f"AW user {val(d.m_awuser_o):#x} != {self.expect_mem_user:#x}"
             held_ar = ar if ar and not rd_gnt else None
             held_aw = aw if aw and not wr_gnt else None
             held_w = w if w and not wr_gnt else None
@@ -489,7 +502,7 @@ class GmlTbAxi(GmlTbAxil):
             if val(core.mac_start):
                 rf, cf = val(core.beat_rf), val(core.beat_cf)
                 r, c = (self.T if rf else H), (self.T if cf else H)
-                rec.mac_starts.append((cyc, f"{r}x{c}x{self.T * self.T // (r * c)}"))
+                rec.mac_starts.append((cyc, f"{r}x{c}x{self.T * self.T * self.D // (r * c)}"))
             d.m_rresp_i.value = 0
             i = pick(r_due, absc)
             if i is not None:
@@ -560,8 +573,8 @@ class GmlTbXif(GmlTb):
     OPCODE = 0b0001011                                 # custom-0, funct7 = 0
     sync_mode = False                                  # X_ISSUE_REGISTER_SPLIT = 0 (CV32E40X)
 
-    def __init__(self, dut, tile: int, prog_bytes: int = PROG_BYTES):
-        super().__init__(dut, tile, prog_bytes)
+    def __init__(self, dut, tile: int, prog_bytes: int = PROG_BYTES, k_depth: int = 1):
+        super().__init__(dut, tile, prog_bytes, k_depth)
         self.rng = np.random.default_rng(7)
         self.next_id = 0
 
@@ -884,7 +897,7 @@ class GmlTbObi(GmlTb):
                     if w_sub_cnt == ratio:
                         lo = (w_acc_be & -w_acc_be).bit_length() - 1 if w_acc_be else 0
                         n = w_acc_be.bit_count()
-                        assert lo in (0, self.T) and w_acc_be == ((1 << n) - 1) << lo
+                        assert lo % self.T == 0 and 0 <= lo < W and w_acc_be == ((1 << n) - 1) << lo
                         rec.writes.append((cyc, w_acc_addr + lo, n, bytes(w_acc[lo:lo + n])))
                         w_sub_cnt = 0
                     if self.wr_rvalid:
@@ -894,7 +907,7 @@ class GmlTbObi(GmlTb):
             if val(core.mac_start):
                 rf, cf = val(core.beat_rf), val(core.beat_cf)
                 r, c = (self.T if rf else H), (self.T if cf else H)
-                rec.mac_starts.append((cyc, f"{r}x{c}x{self.T * self.T // (r * c)}"))
+                rec.mac_starts.append((cyc, f"{r}x{c}x{self.T * self.T * self.D // (r * c)}"))
 
             d.m_err_i.value = 0
             if resp_due and resp_due[0][0] <= absc:
@@ -944,8 +957,8 @@ class GmlTbRocc(GmlTb):
     FUNCT7 = 0
     PRV = 0b11
 
-    def __init__(self, dut, tile: int, prog_bytes: int = PROG_BYTES):
-        super().__init__(dut, tile, prog_bytes)
+    def __init__(self, dut, tile: int, prog_bytes: int = PROG_BYTES, k_depth: int = 1):
+        super().__init__(dut, tile, prog_bytes, k_depth)
         self.rng = np.random.default_rng(19)
 
     def core_handle(self):

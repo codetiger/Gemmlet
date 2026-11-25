@@ -130,7 +130,9 @@ endmodule
 module gmlb_axi_sim #(
     parameter int CLK_HZ      = 27_000_000,
     parameter int BAUD        = 115_200,
+    parameter int BANKS       = 2,
     parameter int EPI_LANES   = 0,
+    parameter bit LOAD_C      = 1'b1,
     parameter int BURST_BEATS = 1,
     parameter int LINES       = 4
 ) (
@@ -145,8 +147,8 @@ module gmlb_axi_sim #(
   logic [10:0] addr;
   logic [3:0]  dqm;
   logic [31:0] dq_c, dq_m;
-  gmlb_axi_board #(.CLK_HZ(CLK_HZ), .BAUD(BAUD), .EPI_LANES(EPI_LANES), .BURST_BEATS(BURST_BEATS),
-                  .LINES(LINES)) u_board (
+  gmlb_axi_board #(.CLK_HZ(CLK_HZ), .BAUD(BAUD), .BANKS(BANKS), .EPI_LANES(EPI_LANES), .LOAD_C(LOAD_C),
+                  .BURST_BEATS(BURST_BEATS), .LINES(LINES)) u_board (
       .clk_i, .key_i, .uart_rx_i, .uart_tx_o, .led_no,
       .sd_cke_o(cke), .sd_cs_no(cs_n), .sd_ras_no(ras_n), .sd_cas_no(cas_n), .sd_we_no(we_n), .sd_ba_o(ba),
       .sd_addr_o(addr), .sd_dqm_o(dqm), .sd_dq_o(dq_c), .sd_dq_oe_o(oe), .sd_dq_i(dq_m));

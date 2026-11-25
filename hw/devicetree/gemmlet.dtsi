@@ -1,0 +1,15 @@
+// SPDX-FileCopyrightText: 2026 Harishankar Narayanan
+// SPDX-License-Identifier: Apache-2.0
+//
+// Example SoC DeviceTree include for a memory-mapped AXI4 Gemmlet instance (`gml_top_axi`).
+
+&soc {
+    gemmlet0: accelerator@10040000 {
+        compatible = "gemmlet,gml-1";
+        reg = <0x0 0x10040000 0x0 0x1000>;
+        interrupt-parent = <&plic0>;
+        interrupts = <1>;
+        clocks = <&soc_clk>;
+        status = "okay";
+    };
+};

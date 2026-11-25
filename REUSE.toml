@@ -27,6 +27,7 @@ path = [
     "bench/**/*.md",
     "bench/**/*.csv",
     "bench/chipyard/gemmini/records/*.json",
+    "bench/rvv/records/*.json",
     ".gitignore",
 ]
 SPDX-FileCopyrightText = "2026 Harishankar Narayanan"

@@ -101,19 +101,24 @@ module gml_chipyard_rocc #(
       .wr_req_o(wr_req), .wr_addr_o(wr_addr), .wr_be_o(wr_be), .wr_wdata_o(wr_wdata), .wr_gnt_i(wr_gnt),
       .wr_done_i(wr_done), .bus_err_i(bus_err), .flush_o(flush), .ext_pending_i(axi_pending));
 
+  logic m_aruser_unused, m_awuser_unused;
   gml_axi_mem #(.W(W), .MAX_OUT(MAX_OUT), .BURST_BEATS(BEATS), .ID_W(MID_W),
                 .LINES(LINES), .WR_IDS(WR_IDS)) u_axi (
       .clk_i(clock), .rst_ni(!reset),
       .rd_req_i(rd_req), .rd_addr_i(rd_addr), .rd_gnt_o(rd_gnt), .rd_rvalid_o(rd_rvalid), .rd_rdata_o(rd_rdata),
       .wr_req_i(wr_req), .wr_addr_i(wr_addr), .wr_be_i(wr_be), .wr_wdata_i(wr_wdata), .wr_gnt_o(wr_gnt),
-      .wr_done_o(wr_done), .bus_err_o(bus_err), .flush_i(flush), .pending_o(axi_pending),
+      .wr_done_o(wr_done), .bus_err_o(bus_err), .flush_i(flush),
+      .axprot_i(3'b000), .axcache_i(4'b0000), .axqos_i(4'b0000), .axregion_i(4'b0000), .axuser_i(1'b0),
+      .pending_o(axi_pending),
       .m_arid_o(m_arid), .m_araddr_o(m_araddr), .m_arlen_o(m_arlen), .m_arsize_o(m_arsize),
       .m_arburst_o(m_arburst), .m_arprot_o(m_arprot), .m_arcache_o(m_arcache), .m_arqos_o(m_arqos),
-      .m_arregion_o(m_arregion), .m_arvalid_o(m_arvalid), .m_arready_i(m_arready), .m_rid_i(m_rid),
+      .m_arregion_o(m_arregion), .m_aruser_o(m_aruser_unused),
+      .m_arvalid_o(m_arvalid), .m_arready_i(m_arready), .m_rid_i(m_rid),
       .m_rdata_i(m_rdata), .m_rresp_i(m_rresp), .m_rlast_i(m_rlast), .m_rvalid_i(m_rvalid), .m_rready_o(m_rready),
       .m_awid_o(m_awid), .m_awaddr_o(m_awaddr), .m_awlen_o(m_awlen), .m_awsize_o(m_awsize),
       .m_awburst_o(m_awburst), .m_awprot_o(m_awprot), .m_awcache_o(m_awcache), .m_awqos_o(m_awqos),
-      .m_awregion_o(m_awregion), .m_awvalid_o(m_awvalid), .m_awready_i(m_awready),
+      .m_awregion_o(m_awregion), .m_awuser_o(m_awuser_unused),
+      .m_awvalid_o(m_awvalid), .m_awready_i(m_awready),
       .m_wdata_o(m_wdata), .m_wstrb_o(m_wstrb), .m_wlast_o(m_wlast), .m_wvalid_o(m_wvalid), .m_wready_i(m_wready),
       .m_bid_i(m_bid), .m_bresp_i(m_bresp), .m_bvalid_i(m_bvalid), .m_bready_o(m_bready));
 
@@ -155,6 +160,6 @@ module gml_chipyard_rocc #(
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused;
-  assign unused = irq_unused;
+  assign unused = ^{irq_unused, m_aruser_unused, m_awuser_unused};
   /* verilator lint_on UNUSEDSIGNAL */
 endmodule

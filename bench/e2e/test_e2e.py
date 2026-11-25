@@ -36,6 +36,14 @@ def test_network_on_the_core_is_bit_exact(name, tile, seed, core_ops):
     assert [r["where"] for r in rows].count("core") == core_ops
 
 
+@pytest.mark.parametrize("tile,seed", [(8, 1), (8, 2), (4, 3)])
+def test_dscnn_with_depthwise_on_core_is_bit_exact(tile, seed):
+    rows, bad = network.run(NETS["dscnn"], seed, tile, depthwise_core=True)
+    assert not bad
+    assert [r["where"] for r in rows].count("core") == 10
+    assert sum(r["host_macs"] for r in rows) == 0
+
+
 def test_fully_connected_rounds_once():
     """ResNet-8, input 2: one classifier output is a tie after the first of two roundings (-106.499
     real). TFLite's FULLY_CONNECTED rounds once (-82), as the core does with MODE[10]; double

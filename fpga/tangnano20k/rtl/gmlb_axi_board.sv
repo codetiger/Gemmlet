@@ -18,9 +18,11 @@ module gmlb_axi_board #(
     parameter int CLK_HZ      = 27_000_000,
     parameter int BAUD        = 115_200,
     parameter int T           = 4,
+    parameter int BANKS       = 2,
     parameter int FIFO_DEPTH  = 4,
     parameter int MACQ_DEPTH  = 3,
     parameter int EPI_LANES   = 0,
+    parameter bit LOAD_C      = 1'b1,
     parameter int MAX_OUT     = 4,
     parameter int BURST_BEATS = 1,
     parameter int LINES       = 4,
@@ -71,8 +73,8 @@ module gmlb_axi_board #(
   logic        m_wlast, m_wvalid, m_wready, m_bvalid, m_bready;
   logic [VB-1:0] m_rdata, m_wdata;
   logic [W-1:0]  m_wstrb;
-  gml_top_axi #(.T(T), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH), .CLK_GATE(1'b0),
-               .EPI_LANES(EPI_LANES), .MAX_OUT(MAX_OUT), .BURST_BEATS(BURST_BEATS), .LINES(LINES)) u_gml (
+  gml_top_axi #(.T(T), .BANKS(BANKS), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH), .CLK_GATE(1'b0),
+               .EPI_LANES(EPI_LANES), .LOAD_C(LOAD_C), .MAX_OUT(MAX_OUT), .BURST_BEATS(BURST_BEATS), .LINES(LINES)) u_gml (
       .clk_i, .rst_ni(rst_n),
       .s_awaddr_i(s_awaddr), .s_awprot_i(3'b000), .s_awvalid_i(s_awvalid), .s_awready_o(s_awready),
       .s_wdata_i(s_wdata), .s_wstrb_i(4'hf), .s_wvalid_i(s_wvalid), .s_wready_o(s_wready),
@@ -82,18 +84,18 @@ module gmlb_axi_board #(
       .irq_o(irq),
       .m_arid_o(m_arid), .m_araddr_o(m_araddr), .m_arlen_o(m_arlen), .m_arsize_o(m_arsize),
       .m_arburst_o(m_arburst), .m_arprot_o(m_arprot), .m_arcache_o(m_arcache), .m_arqos_o(m_arqos),
-      .m_arregion_o(m_arregion), .m_arvalid_o(m_arvalid), .m_arready_i(m_arready),
+      .m_arregion_o(m_arregion), .m_aruser_o(), .m_arvalid_o(m_arvalid), .m_arready_i(m_arready),
       .m_rid_i(m_rid), .m_rdata_i(m_rdata), .m_rresp_i(m_rresp), .m_rlast_i(m_rlast), .m_rvalid_i(m_rvalid),
       .m_rready_o(m_rready),
       .m_awid_o(m_awid), .m_awaddr_o(m_awaddr), .m_awlen_o(m_awlen), .m_awsize_o(m_awsize),
       .m_awburst_o(m_awburst), .m_awprot_o(m_awprot), .m_awcache_o(m_awcache), .m_awqos_o(m_awqos),
-      .m_awregion_o(m_awregion), .m_awvalid_o(m_awvalid), .m_awready_i(m_awready),
+      .m_awregion_o(m_awregion), .m_awuser_o(), .m_awvalid_o(m_awvalid), .m_awready_i(m_awready),
       .m_wdata_o(m_wdata), .m_wstrb_o(m_wstrb), .m_wlast_o(m_wlast), .m_wvalid_o(m_wvalid), .m_wready_i(m_wready),
-      .m_bid_i(m_bid), .m_bresp_i(m_bresp), .m_bvalid_i(m_bvalid), .m_bready_o(m_bready));
+      .m_bid_i(m_bid), .m_bresp_i(m_bresp), .m_bvalid_i(m_bvalid), .m_bready_o(m_bready), .test_en_i(1'b0));
 
   // ---------------------------------------------------------------- SDRAM behind an AXI4 slave
   logic        h_req, h_we, h_gnt, h_rvalid, sd_req, sd_we, sd_gnt, sd_rvalid, sd_ready;
-  logic [15:0] h_addr;
+  logic [16:0] h_addr;
   logic [7:0]  h_wdata, h_rdata, sd_be;
   logic [19:0] sd_addr;
   logic [63:0] sd_wdata, sd_rdata;
@@ -105,7 +107,7 @@ module gmlb_axi_board #(
       .s_awid_i(m_awid), .s_awaddr_i(m_awaddr), .s_awlen_i(m_awlen), .s_awvalid_i(m_awvalid),
       .s_awready_o(m_awready), .s_wdata_i(m_wdata), .s_wstrb_i(m_wstrb), .s_wvalid_i(m_wvalid),
       .s_wready_o(m_wready), .s_bid_o(m_bid), .s_bresp_o(m_bresp), .s_bvalid_o(m_bvalid), .s_bready_i(m_bready),
-      .h_req_i(h_req), .h_we_i(h_we), .h_addr_i({7'd0, h_addr}), .h_wdata_i(h_wdata),
+      .h_req_i(h_req), .h_we_i(h_we), .h_addr_i({6'd0, h_addr}), .h_wdata_i(h_wdata),
       .h_gnt_o(h_gnt), .h_rvalid_o(h_rvalid), .h_rdata_o(h_rdata),
       .m_req_o(sd_req), .m_we_o(sd_we), .m_addr_o(sd_addr), .m_wdata_o(sd_wdata), .m_be_o(sd_be),
       .m_gnt_i(sd_gnt), .m_rvalid_i(sd_rvalid), .m_rdata_i(sd_rdata));
@@ -193,7 +195,9 @@ endmodule
 // Pin-level top: the in-package SDRAM's pins have fixed names (the Gowin tools and Apicula
 // place them by name, no constraints needed). The SDRAM clock is the inverted system clock.
 module gmlb_axi_top #(
+    parameter int BANKS       = 2,
     parameter int EPI_LANES   = 0,
+    parameter bit LOAD_C      = 1'b1,
     parameter int BURST_BEATS = 1,
     parameter int LINES       = 4,
     parameter int RD_CAP      = 2
@@ -218,7 +222,8 @@ module gmlb_axi_top #(
   logic        dq_oe;
   assign O_sdram_clk = ~clk_i;
   assign IO_sdram_dq = dq_oe ? dq_o : 32'bz;
-  gmlb_axi_board #(.EPI_LANES(EPI_LANES), .BURST_BEATS(BURST_BEATS), .LINES(LINES), .RD_CAP(RD_CAP)) u_board (
+  gmlb_axi_board #(.BANKS(BANKS), .EPI_LANES(EPI_LANES), .LOAD_C(LOAD_C),
+                  .BURST_BEATS(BURST_BEATS), .LINES(LINES), .RD_CAP(RD_CAP)) u_board (
       .clk_i, .key_i, .uart_rx_i, .uart_tx_o, .led_no,
       .sd_cke_o(O_sdram_cke), .sd_cs_no(O_sdram_cs_n), .sd_ras_no(O_sdram_ras_n), .sd_cas_no(O_sdram_cas_n),
       .sd_we_no(O_sdram_wen_n), .sd_ba_o(O_sdram_ba), .sd_addr_o(O_sdram_addr), .sd_dqm_o(O_sdram_dqm),

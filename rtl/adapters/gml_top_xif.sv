@@ -8,6 +8,7 @@
 module gml_top_xif #(
     parameter int T           = 8,
     parameter int BANKS       = 2,
+    parameter int K_DEPTH     = 1,
     parameter int FIFO_DEPTH  = 8,
     parameter int MACQ_DEPTH  = 4,
     parameter int SCMD_DEPTH  = 2,
@@ -22,13 +23,14 @@ module gml_top_xif #(
     parameter int MAC_PIPE    = 2,
     parameter bit PERF        = 1'b1,
     parameter int EPI_LANES   = 0,      // TFLite epilogue lanes, 0 = none (gml_top)
+    parameter bit LOAD_C      = 1'b1,
     parameter int MEM_ADDR_W  = 32,
     parameter int X_ID_WIDTH  = 4,
     parameter int X_HARTID_WIDTH = 1,
     parameter bit X_ISSUE_REGISTER_SPLIT = 1'b1, // 1: decoupled x_register (CVA6/generic); 0: sync with issue (CV32E40X)
     parameter logic [6:0] OPCODE = 7'b0001011,
     parameter logic [6:0] FUNCT7 = 7'b0000000,
-    localparam int W  = 2 * T,
+    localparam int W  = 2 * T * K_DEPTH,
     localparam int VB = W * 8
 ) (
     input  logic                  clk_i,
@@ -104,17 +106,19 @@ module gml_top_xif #(
       .reg_req_o(reg_req), .reg_gnt_i(reg_gnt), .reg_addr_o(reg_addr), .reg_we_o(reg_we),
       .reg_be_o(reg_be), .reg_wdata_o(reg_wdata), .reg_rvalid_i(reg_rvalid), .reg_rdata_i(reg_rdata));
 
-  gml_top #(.T(T), .BANKS(BANKS), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH), .SCMD_DEPTH(SCMD_DEPTH),
-           .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES), .ACC_FORM(ACC_FORM),
+  /* verilator lint_off PINCONNECTEMPTY */
+  gml_top #(.T(T), .BANKS(BANKS), .K_DEPTH(K_DEPTH), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH),
+           .SCMD_DEPTH(SCMD_DEPTH), .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES), .ACC_FORM(ACC_FORM),
            .CLK_GATE(CLK_GATE), .ROOT_CG(ROOT_CG), .WR_ACK(WR_ACK), .WR_OUT_MAX(WR_OUT_MAX),
            .PANEL_BYTES(PANEL_BYTES), .MAC_PIPE(MAC_PIPE), .PERF(PERF),
-           .EPI_LANES(EPI_LANES), .MEM_ADDR_W(MEM_ADDR_W)) u_gml (
+           .EPI_LANES(EPI_LANES), .LOAD_C(LOAD_C), .MEM_ADDR_W(MEM_ADDR_W)) u_gml (
       .clk_i, .rst_ni, .test_en_i,
       .reg_req_i(reg_req), .reg_gnt_o(reg_gnt), .reg_addr_i(reg_addr), .reg_we_i(reg_we),
       .reg_be_i(reg_be), .reg_wdata_i(reg_wdata), .reg_rvalid_o(reg_rvalid), .reg_rdata_o(reg_rdata),
       .irq_o,
       .rd_req_o, .rd_addr_o, .rd_gnt_i, .rd_rvalid_i, .rd_rdata_i,
       .wr_req_o, .wr_addr_o, .wr_be_o, .wr_wdata_o, .wr_gnt_i, .wr_done_i, .bus_err_i,
-      .flush_o, .ext_pending_i);
+      .flush_o, .mem_attr_o(), .mem_user_o(), .ext_pending_i);
+  /* verilator lint_on PINCONNECTEMPTY */
 
 endmodule

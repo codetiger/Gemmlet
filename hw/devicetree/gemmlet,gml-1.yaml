@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 Harishankar Narayanan
+# SPDX-License-Identifier: Apache-2.0
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/accelerator/gemmlet,gml-1.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Gemmlet Matrix Coprocessor for RISC-V SoCs
+
+maintainers:
+  - Harishankar Narayanan
+
+description: |
+  Bus-attached Gemmlet int8 outer-product matrix coprocessor (`gml_top_axi`,
+  `gml_top_axil`, `gml_top_apb`, `gml_top_obi`). Software discovers tile size T,
+  k-depth D, port width, queue depths, epilogue lanes, LOAD_C, and AXI sideband
+  capabilities dynamically through ID (0x000), HW_CONFIG (0x004), HW_CONFIG2
+  (0x018), and HW_CONFIG3 (0x034).
+
+properties:
+  compatible:
+    const: gemmlet,gml-1
+
+  reg:
+    maxItems: 1
+    description: 4 KiB control/status register and program buffer window.
+
+  interrupts:
+    maxItems: 1
+    description: Level-high DONE / ERROR / BUS_ERR interrupt line.
+
+  clocks:
+    maxItems: 1
+
+  resets:
+    maxItems: 1
+
+  iommus:
+    maxItems: 1
+    description: Optional RISC-V IOMMU v1.0 / SMMU specifier matching MEM_USER (AxUSER).
+
+  memory-region:
+    maxItems: 1
+    description: Optional reserved CMA / SRAM DMA workspace pool.
+
+  dma-coherent: true
+
+required:
+  - compatible
+  - reg
+  - interrupts
+  - clocks
+
+additionalProperties: false
+
+examples:
+  - |
+    gemmlet@10040000 {
+        compatible = "gemmlet,gml-1";
+        reg = <0x10040000 0x1000>;
+        interrupt-parent = <&plic0>;
+        interrupts = <1>;
+        clocks = <&sys_clk>;
+        dma-coherent;
+    };

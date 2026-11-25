@@ -133,11 +133,14 @@ class Params:
     # 4-bit B (MODE[11], spec 5.3): build_gemm packs B two values per byte
     # (packing.pack_b4) and sets MODE_B_INT4. B must hold int4 ([-8, 7], int8) or uint4 ([0, 15]).
     b_int4: bool = False
-    # k-depth D (model study, dse.md section 16; not in the RTL): every array cell
-    # sums D products per beat (D consecutive k steps of the D = 1 beat) into one accumulator
-    # update, so a beat is T*T*D MACs and the balanced port is 2*T*D bytes. Every shape's depth
-    # is D times the D = 1 one, Kp is a multiple of 8*D, and the per-quadrant arity limits scale
-    # by D. Plain int8 x int8 only (no 4-bit B, epilogue or chaining layout).
+    # In-core C += A x B (LOAD_C, opcode 0xA): loads each tile's int32 C from (C_BASE, C_LD)
+    # into the active accumulator bank before VOUTER_MAC; when False (RTL LOAD_C = 0), 0xA raises ERR_OPCODE.
+    load_c: bool = True
+    # k-depth D (K_DEPTH in RTL for D in {1, 2}; model also covers 4, 8 in dse.md section 16):
+    # every array cell sums D products per beat (D consecutive k steps of the D = 1 beat) into one
+    # accumulator update, so a beat is T*T*D MACs and the balanced port is 2*T*D bytes. Every shape's
+    # depth is D times the D = 1 one, Kp is a multiple of 8*D, and the per-quadrant arity limits scale
+    # by D. Supports int32, int8 shift, LOAD_C, and (at D <= 2) the TFLite epilogue; no 4-bit B or chaining.
     k_depth: int = 1
 
     def _auto_port(self):
@@ -161,7 +164,7 @@ class Params:
         if self.k_depth not in (1, 2, 4, 8):
             raise ValueError("k_depth must be 1, 2, 4 or 8")
         if self.k_depth > 1 and (self.b_int4 or self.chain_c):
-            raise ValueError("k_depth > 1 is a plain int8 study: no 4-bit B or chaining layout")
+            raise ValueError("k_depth > 1 does not support 4-bit B or chaining layout")
         if self.port_bytes < 4 or self.port_bytes % 4 != 0:
             raise ValueError("port must hold whole int32 lanes (multiple of 4 >= 4)")
         if self.mem_latency < 1:
@@ -172,8 +175,8 @@ class Params:
             raise ValueError("mac_queue_depth must be in [1, 15]")
         if self.stream_queue_depth < 1:
             raise ValueError("stream_queue_depth must be >= 1")
-        if self.mac_pipe not in (1, 2):
-            raise ValueError("mac_pipe must be 1 or 2")
+        if self.mac_pipe not in (1, 2, 3):
+            raise ValueError("mac_pipe must be 1, 2 or 3")
         if self.cpa_latency < 0:
             raise ValueError("cpa_latency must be >= 0")
         if self.banks not in (1, 2):
@@ -184,8 +187,8 @@ class Params:
             raise ValueError("wr_resp_latency must be >= 0 and wr_out_max >= 1")
         if self.prog_bytes < 50 or self.prog_bytes > 1020 or self.prog_bytes % 4 != 0:
             raise ValueError("prog_bytes must be a multiple of 4 in [50, 1020]")
-        if self.panel_bytes < 0 or self.panel_bytes % (2 * self.tile) != 0:
-            raise ValueError("panel_bytes must be >= 0 and a multiple of 2*tile")
+        if self.panel_bytes < 0 or self.panel_bytes % (2 * self.tile * self.k_depth) != 0:
+            raise ValueError("panel_bytes must be >= 0 and a multiple of 2*tile*k_depth")
         if self.panel_latency < 1:
             raise ValueError("panel_latency must be >= 1")
         if self.out_bytes not in (1, 4) or not (0 <= self.out_shift < 32) or self.drain_lanes < 0:
@@ -222,6 +225,7 @@ class Stats:
     panel_hits: int = 0          # A panels replayed from the panel buffer instead of read
     panel_vectors: int = 0       # W-byte vectors replayed from the panel buffer
     epi_reads: int = 0           # epilogue parameter words read (MODE[9])
+    ldc_reads: int = 0           # int32 C words read (LOAD_C)
 
     @property
     def ideal_cycles(self):
@@ -333,6 +337,7 @@ class GemmletCore:
         self.carry = np.zeros((2, self.T, self.T), np.uint32)
         self.last_write = [-1, -1]
         self.drain = None        # dict(bank, tile, ready, writes: deque)
+        self.ldc = None          # dict(bank, tile, cols, lanes, addrs: deque, pend, infl, from)
         self.swap_wait = False
         self.gnt = GrantSource(self.p.gnt_stall, self.p.gnt_seed)
         self.rd_pend = None             # stream of a read request held for gnt
@@ -409,13 +414,14 @@ class GemmletCore:
                 err = isa.ERR_CFG_REG
             elif self.loops:
                 err = isa.ERR_CFG_LOOP
-            elif (arg == isa.K and imm > ((0xFFFF_FFFF >> l2t) & ~7)) \
+            elif (arg == isa.K and imm > ((0xFFFF_FFFF >> l2t) & ~(8 * self.D - 1))) \
                     or (arg in (isa.M, isa.N) and imm > (0xFFFF << l2t)) \
                     or (arg == isa.MODE and (imm >> isa.MODE_RESERVED_SHIFT) != 0) \
                     or (arg == isa.MODE and imm & isa.MODE_EPI and not imm & isa.MODE_OUT_INT8) \
                     or (arg == isa.MODE and imm & isa.MODE_ROUND1 and not imm & isa.MODE_EPI) \
                     or (arg == isa.MODE and imm & isa.MODE_CHAIN_C and not imm & isa.MODE_OUT_INT8) \
-                    or (arg == isa.MODE and not self.p.epilogue and imm & (isa.MODE_EPI | isa.MODE_ROUND1)) \
+                    or (arg == isa.MODE and (not self.p.epilogue or self.D > 2) and imm & (isa.MODE_EPI | isa.MODE_ROUND1)) \
+                    or (arg == isa.MODE and self.D > 1 and imm & (isa.MODE_B_INT4 | isa.MODE_CHAIN_C)) \
                     or (arg == isa.EPI_OUT and (imm >> 24) != 0) \
                     or (arg == isa.MODE and (imm ^ self.cfg[isa.MODE]) & (isa.MODE_WALK_COLS | isa.MODE_B_INT4)
                         and (self.scmd_issued["A"] or self.scmd_issued["B"])):
@@ -438,6 +444,11 @@ class GemmletCore:
                 row_b = self.cfg[isa.N] * (1 if (self.cfg[isa.MODE] & isa.MODE_OUT_INT8) else 4)
                 if self.cfg[isa.C_LD] < row_b:
                     err = isa.ERR_CFG_VAL
+        elif op == isa.LOAD_C:
+            if not self.p.load_c or arg != 0:
+                err = isa.ERR_OPCODE
+            elif not (self.cfg[isa.M] and self.cfg[isa.N]) or self.chain_c or self.cfg[isa.C_LD] < 4 * self.cfg[isa.N]:
+                err = isa.ERR_CFG_VAL
         elif op in (isa.LOOP_K, isa.LOOP_T):
             if op == isa.LOOP_T:
                 count = self.dims[4] * self.dims[5]
@@ -458,12 +469,13 @@ class GemmletCore:
         self.ev("fe", "error", code=err)
 
     def queues_idle(self):
-        return not self.macq and self.cur is None and not self.scmd["A"] and not self.scmd["B"]
+        return not self.macq and self.cur is None and self.ldc is None and not self.scmd["A"] and not self.scmd["B"]
 
     def stream_idle(self):
         return (not self.scmd["A"] and not self.scmd["B"]
                 and self.stream["A"] is None and self.stream["B"] is None
-                and not self.inflight and not self.pinflight and self.epi_fetch is None)
+                and not self.inflight and not self.pinflight and self.epi_fetch is None
+                and self.ldc is None)
 
     def all_idle(self):
         return (not self.macq and self.cur is None and self.stream_idle()
@@ -472,7 +484,7 @@ class GemmletCore:
     def stream_stuck(self):
         """No stream can deliver anything more by itself: no reads or replays in flight, and each
         stream is idle or has a full FIFO (which only a MAC pop frees)."""
-        if self.inflight or self.pinflight or self.epi_fetch is not None:
+        if self.inflight or self.pinflight or self.epi_fetch is not None or self.ldc is not None:
             return False
         cap = self.p.fifo_depth * self.W
         return all(not (self.scmd[s] or self.stream[s] is not None) or self.fifo[s].n + self.W > cap
@@ -484,7 +496,7 @@ class GemmletCore:
         streams stuck (stream_stuck), and the MAC queue empty or its head a VOUTER_MAC whose
         operands are missing. A real deadlock, so ERR_OPERAND (spec 6.4); legal programs never
         get here."""
-        if not (not self.beat_ran and self.cur is None and self.stream_stuck()
+        if not (not self.beat_ran and self.cur is None and self.ldc is None and self.stream_stuck()
                 and self.drain is None and self.wr_out == 0):
             return False
         if not self.macq:
@@ -499,7 +511,7 @@ class GemmletCore:
         if self.halted:
             return
         if self.fence:
-            if not self.macq and self.cur is None and self.drain is None and self.wr_out == 0:
+            if not self.macq and self.cur is None and self.ldc is None and self.drain is None and self.wr_out == 0:
                 if self.stream_idle() and not self.fifo["A"].n and not self.fifo["B"].n:
                     self.halted = True
                     self.ev("fe", "halt")
@@ -515,7 +527,7 @@ class GemmletCore:
             if self.starved():
                 self.stop(isa.ERR_OPERAND)
             return
-        if op in (isa.VOUTER_MAC, isa.SWAP_C, isa.ZERO_C) and len(self.macq) >= self.p.mac_queue_depth:
+        if op in (isa.VOUTER_MAC, isa.SWAP_C, isa.ZERO_C, isa.LOAD_C) and len(self.macq) >= self.p.mac_queue_depth:
             self.stats.front_stall["mac_queue_full"] += 1
             if self.starved():
                 self.stop(isa.ERR_OPERAND)
@@ -556,6 +568,8 @@ class GemmletCore:
             self.macq.append(("MAC", r, c, d))
         elif op == isa.SWAP_C:
             self.macq.append(("SWAP", self.front_tile()))
+        elif op == isa.LOAD_C:
+            self.macq.append(("LOAD", self.front_tile()))
         elif op in (isa.LOOP_K, isa.LOOP_T):
             if op == isa.LOOP_T:
                 count, kind = self.dims[4] * self.dims[5], "T"
@@ -743,6 +757,39 @@ class GemmletCore:
         d["g_steps"] = g_steps
         d["ready"] = max(d["base_ready"] - 1, t) + g_steps - 1 + self.p.epi_latency
 
+    def start_load_c(self, bank, tile):
+        """Start loading int32 C of `tile` from (C_BASE, C_LD) into `bank` (LOAD_C, opcode 0xA)."""
+        m, n, *_ = self.dims
+        T = self.T
+        ti, tj = self.tile_coords(tile)
+        rows, cols = min(T, m - T * ti), min(T, n - T * tj)
+        if self.cfg[isa.C_BASE] % self.W or self.cfg[isa.C_LD] % self.W:
+            self.err_align = True
+        lanes_per_word = min(T, self.W // 4)
+        wpr = -(-cols // lanes_per_word)
+        base = self.cfg[isa.C_BASE] + T * ti * self.cfg[isa.C_LD] + 4 * T * tj
+        addrs = deque()
+        for rr in range(rows):
+            for v in range(wpr):
+                addrs.append((rr, v * lanes_per_word, base + rr * self.cfg[isa.C_LD] + v * self.W))
+        self.sum[bank] = 0
+        self.carry[bank] = 0
+        self.ldc = {"bank": bank, "tile": tile, "cols": cols, "lanes": lanes_per_word,
+                    "addrs": addrs, "pend": len(addrs), "infl": 0, "from": self.cycle + 1}
+        self.ev("mac", "load_start", bank=bank, tile=tile, reads=len(addrs))
+
+    def _ldc_arrive(self, payload):
+        rr, lo, raw = payload
+        d = self.ldc
+        vals = raw.view("<i4")
+        nlanes = min(d["lanes"], d["cols"] - lo)
+        self.sum[d["bank"], rr, lo:lo + nlanes] = vals[:nlanes].view(np.uint32)
+        d["infl"] -= 1
+        d["pend"] -= 1
+        if d["pend"] == 0:
+            self.ev("mac", "load_done", bank=d["bank"], tile=d["tile"])
+            self.ldc = None
+
     def step_mac(self):
         self.swap_wait = False
         self.beat_ran = False
@@ -752,10 +799,13 @@ class GemmletCore:
             self.do_beat()
             st["busy"] += 1
             return
-        ctl = False                                   # at most one ZERO_C / SWAP_C per cycle
+        if self.ldc is not None:
+            st["wait_load"] += 1
+            return
+        ctl = False                                   # at most one ZERO_C / SWAP_C / LOAD_C per cycle
         while self.macq:
             cmd = self.macq[0]
-            if cmd[0] in ("ZERO", "SWAP") and ctl:
+            if cmd[0] in ("ZERO", "SWAP", "LOAD") and ctl:
                 break
             if cmd[0] == "ZERO":
                 if self.drain is not None:           # would clear the bank being drained
@@ -781,6 +831,16 @@ class GemmletCore:
                 self.start_drain(old, cmd[1])
                 ctl = True
                 continue
+            if cmd[0] == "LOAD":
+                if (self.p.banks == 1 and self.drain is not None) or self.cycle < self.last_write[self.active]:
+                    if self.p.banks == 1 and self.drain is not None:
+                        self.swap_wait = True
+                    st["wait_drain"] += 1
+                    return
+                self.macq.popleft()
+                self.start_load_c(self.active, cmd[1])
+                st["wait_load"] += 1
+                return
             _, r, c, d = cmd
             if self.p.banks == 1 and self.drain is not None:   # the only bank is draining
                 st["wait_drain"] += 1
@@ -877,6 +937,17 @@ class GemmletCore:
             self.stats.epi_reads += 1
             self.ev("port", "rd", s="E", addr=addr, n=self.W)
             return
+        if s == "C":                                     # LOAD_C int32 tile word
+            rr, lo, addr = self.ldc["addrs"].popleft()
+            if addr < 0 or addr + self.W > len(self.mem):
+                raise ValueError(f"bus error: read out of bounds at 0x{addr:x} ({self.W} bytes, mem size 0x{len(self.mem):x})")
+            self.inflight.append((self.cycle + self.p.mem_latency, "C", (rr, lo, self.mem[addr:addr + self.W].copy())))
+            self.ldc["infl"] += 1
+            self.stats.read_vectors += 1
+            self.stats.read_bytes += self.W
+            self.stats.ldc_reads += 1
+            self.ev("port", "rd", s="C", addr=addr, n=self.W)
+            return
         addr = self.stream[s][0]
         nb = min(self.W, self.stream[s][1])
         if addr < 0 or addr + nb > len(self.mem):
@@ -938,7 +1009,9 @@ class GemmletCore:
         rd_gnt, wr_gnt = self.gnt.next()
         epi_rd = (self.epi_fetch is not None and self.epi_fetch["left"] > 0
                   and self.cycle >= self.epi_fetch["from"])
-        cand = self.rd_pend or ("E" if epi_rd else self._read_candidate())
+        ldc_rd = (self.ldc is not None and len(self.ldc["addrs"]) > 0
+                  and self.ldc["infl"] < self.p.fifo_depth and self.cycle >= self.ldc["from"])
+        cand = self.rd_pend or ("E" if epi_rd else "C" if ldc_rd else self._read_candidate())
         room = self.wr_pend or not self.p.wr_ack or self.wr_out < self.p.wr_out_max
         can_write = (self.drain is not None and self.drain["ready"] is not None
                      and self.cycle >= self.drain["ready"] and room)
@@ -962,6 +1035,9 @@ class GemmletCore:
             _, s, data = self.inflight.popleft()
             if s == "E":
                 self._epi_arrive(data)
+                continue
+            if s == "C":
+                self._ldc_arrive(data)
                 continue
             self.inflight_n[s] -= len(data)
             self.fifo[s].push(data)
@@ -991,7 +1067,7 @@ class GemmletCore:
                len(self.scmd["A"]), len(self.scmd["B"]), self.stream["A"] is not None,
                self.stream["B"] is not None)
         if (not self.halted and cur == prev and not self.inflight and not self.pinflight
-                and self.drain is None and self.wr_out == 0 and self.cur is None
+                and self.drain is None and self.ldc is None and self.wr_out == 0 and self.cur is None
                 and self.rd_pend is None and not self.wr_pend):
             self._no_progress += 1
             if self._no_progress > 64:
@@ -1013,9 +1089,11 @@ def _align(x, a=64):
     return -(-x // a) * a
 
 
-def reference(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """int64 matmul, then wrap to int32 exactly like a 32-bit accumulator."""
+def reference(a: np.ndarray, b: np.ndarray, c_init: np.ndarray | None = None) -> np.ndarray:
+    """int64 matmul (+ optional int32 c_init), then wrap to int32 exactly like a 32-bit accumulator."""
     full = a.astype(np.int64) @ b.astype(np.int64)
+    if c_init is not None:
+        full = full + np.asarray(c_init, dtype=np.int32).astype(np.int64)
     return ((full + 2**31) % 2**32 - 2**31).astype(np.int32)
 
 
@@ -1033,11 +1111,13 @@ def epi_table(epi: dict, n: int, tile: int, port_bytes: int) -> bytes:
     return bytes(out)
 
 
-def build_gemm(a: np.ndarray, b: np.ndarray, params: Params | None = None, epi: dict | None = None):
+def build_gemm(a: np.ndarray, b: np.ndarray, params: Params | None = None, epi: dict | None = None,
+               c_init: np.ndarray | None = None):
     """Pack operands and build the memory image and program. Returns (mem, prog, layout).
     epi: TFLite epilogue (MODE[9], needs out_bytes = 1): per-column bias, m0, shift (length n)
     and per-tensor zp, act_min, act_max; the parameter table follows C. epi["rounding"] = "single"
-    sets MODE[10] (TFLITE_SINGLE_ROUNDING; default "double")."""
+    sets MODE[10] (TFLITE_SINGLE_ROUNDING; default "double").
+    c_init: optional (m, n) int32 initial C matrix accumulated in-place via LOAD_C (gemm_acc_kernel)."""
     from .packing import pack_a, pack_b, pack_b4
     p = params or Params()
     p.validate()
@@ -1045,8 +1125,14 @@ def build_gemm(a: np.ndarray, b: np.ndarray, params: Params | None = None, epi: 
     k2, n = b.shape
     if not (k == k2 and m >= 0 and n >= 0 and k >= 0):
         raise ValueError(f"invalid GEMM dimensions: A={a.shape}, B={b.shape}")
-    if p.k_depth > 1 and epi is not None:
-        raise ValueError("k_depth > 1 is a plain int8 study: no epilogue")
+    if p.k_depth > 2 and epi is not None:
+        raise ValueError("k_depth > 2 does not support the epilogue")
+    if c_init is not None:
+        c_arr = np.asarray(c_init, dtype=np.int32)
+        if c_arr.shape != (m, n):
+            raise ValueError(f"c_init shape {c_arr.shape} does not match ({m}, {n})")
+        if p.chain_c:
+            raise ValueError("LOAD_C (c_init) does not combine with chain_c")
     kpad = kp(k, p.k_depth)
     pa = pack_a(a, kpad, p.tile)
     pb = pack_b4(b, kpad, p.tile) if p.b_int4 else pack_b(b, kpad, p.tile)
@@ -1060,7 +1146,8 @@ def build_gemm(a: np.ndarray, b: np.ndarray, params: Params | None = None, epi: 
         c_ld = kp(n)
         c_bytes = -(-m // p.tile) * p.tile * c_ld
     else:
-        c_ld = _align(n * p.out_bytes, int(p.port_bytes))   # C rows padded to whole port words
+        row_elem_b = 4 if c_init is not None else p.out_bytes
+        c_ld = _align(n * row_elem_b, int(p.port_bytes))   # C rows padded to whole port words
         c_bytes = m * c_ld
     table = b""
     if epi is not None:
@@ -1073,6 +1160,9 @@ def build_gemm(a: np.ndarray, b: np.ndarray, params: Params | None = None, epi: 
     mem[epi_base:epi_base + len(table)] = np.frombuffer(table, np.uint8)
     mem[a_base:a_base + len(pa)] = pa
     mem[b_base:b_base + len(pb)] = pb
+    if c_init is not None and m > 0 and n > 0:
+        c_view = mem[c_base:c_base + m * c_ld].view("<i4").reshape(m, c_ld // 4)
+        c_view[:, :n] = c_arr
     mode = (isa.MODE_A_SIGNED if a.dtype == np.int8 else 0) | (isa.MODE_B_SIGNED if b.dtype == np.int8 else 0)
     if p.out_bytes == 1:
         mode |= isa.mode_out_int8(p.out_shift)
@@ -1093,7 +1183,7 @@ def build_gemm(a: np.ndarray, b: np.ndarray, params: Params | None = None, epi: 
         prog = isa.gemm_config(a_base, b_base, c_base, c_ld, k, m, n, mode, epi_base, out_word)
     else:
         prog = isa.gemm_config(a_base, b_base, c_base, c_ld, k, m, n, mode)
-    prog += isa.gemm_kernel()
+    prog += isa.gemm_acc_kernel() if c_init is not None else isa.gemm_kernel()
     layout = dict(m=m, n=n, k=k, a_base=a_base, b_base=b_base, c_base=c_base, c_ld=c_ld, mode=mode,
                   out_bytes=p.out_bytes)
     if epi is not None:
@@ -1104,9 +1194,9 @@ def build_gemm(a: np.ndarray, b: np.ndarray, params: Params | None = None, epi: 
 
 
 def run_gemm(a: np.ndarray, b: np.ndarray, params: Params | None = None, trace=None,
-             epi: dict | None = None):
+             epi: dict | None = None, c_init: np.ndarray | None = None):
     p = params or Params()
-    mem, prog, L = build_gemm(a, b, p, epi)
+    mem, prog, L = build_gemm(a, b, p, epi, c_init=c_init)
     core = GemmletCore(mem, prog, p, trace)
     stats = core.run()
     stats.useful_macs = L["m"] * L["n"] * L["k"]

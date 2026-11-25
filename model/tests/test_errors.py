@@ -30,6 +30,7 @@ def run(name, m=20, n=24, k=27, **cfg_over):
     ("reserved_arg", isa.ERR_OPCODE),
     ("reserved_vouter", isa.ERR_OPCODE),
     ("reserved_zero_c", isa.ERR_OPCODE),
+    ("reserved_load_c", isa.ERR_OPCODE),
     ("reserved_stream_a", isa.ERR_OPCODE),
     ("reserved_stream_b", isa.ERR_OPCODE),
     ("reserved_swap_c", isa.ERR_OPCODE),
@@ -40,6 +41,8 @@ def run(name, m=20, n=24, k=27, **cfg_over):
     ("cfg_val_m", isa.ERR_CFG_VAL),
     ("cfg_val_mode", isa.ERR_CFG_VAL),
     ("chain_without_int8", isa.ERR_CFG_VAL),
+    ("load_c_chain", isa.ERR_CFG_VAL),
+    ("load_c_cld_int8", isa.ERR_CFG_VAL),
     ("walk_after_stream", isa.ERR_CFG_VAL),
     ("int4_after_stream", isa.ERR_CFG_VAL),
     ("mixed_shapes", isa.ERR_OPERAND),
@@ -144,7 +147,7 @@ def test_params_validation_and_port_bytes_sync():
     for bad in [
         dict(tile=12), dict(tile=256), dict(port_bytes=6), dict(mem_latency=0),
         dict(fifo_depth=1), dict(fifo_depth=256), dict(mac_queue_depth=0), dict(mac_queue_depth=16),
-        dict(stream_queue_depth=0), dict(mac_pipe=3), dict(banks=0), dict(banks=3),
+        dict(stream_queue_depth=0), dict(mac_pipe=0), dict(mac_pipe=4), dict(banks=0), dict(banks=3),
         dict(prog_bytes=50), dict(prog_bytes=1024), dict(panel_bytes=24),
     ]:
         with pytest.raises(ValueError):

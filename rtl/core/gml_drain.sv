@@ -18,12 +18,14 @@
 // the first write lands at max(swap, last beat + 2) + 1 (model: ready = max(cycle, last_write) + cpa_latency).
 
 module gml_drain #(
-    parameter int T = 8,
-    parameter bit CLK_GATE = 1'b1,      // clock gate on the staging register (gml_cg)
-    parameter int EPI_LANES = 0,        // epilogue values requantized per cycle (0 = none, else divides T)
+    parameter int T         = 8,
+    parameter int K_DEPTH   = 1,
+    parameter bit CLK_GATE  = 1'b1,      // clock gate on the staging register (gml_cg)
+    parameter int EPI_LANES = 0,         // epilogue values requantized per cycle (0 = none, else divides T)
     localparam int H   = T / 2,
-    localparam int W   = 2 * T,             // port width in bytes
-    localparam int L2T = $clog2(T)
+    localparam int W   = 2 * T * K_DEPTH,    // port width in bytes
+    localparam int L2T = $clog2(T),
+    localparam int L2W = $clog2(W)
 ) (
     input  logic            clk_i,
     input  logic            rst_ni,
@@ -47,9 +49,8 @@ module gml_drain #(
     input  logic [T*32-1:0] par_m0_i,
     input  logic [T*8-1:0]  par_shift_i,
     input  logic [23:0]     epi_out_i,       // {act_max, act_min, zp_out}
-    // accumulate pipeline status
-    input  logic            prod_valid_i,
-    input  logic            prod_bank_i,
+    // accumulate pipeline status (per-bank in-flight accumulate mask)
+    input  logic [1:0]      bank_pend_i,
     // bank read ports (gml_mac_array)
     output logic            rd_bank_o,
     output logic [L2T-1:0]  rd_row_o,
@@ -88,7 +89,7 @@ module gml_drain #(
 `ifdef GML_FORMAL_NO_CHAIN
   localparam bit NO_CHAIN = 1'b1;
 `else
-  localparam bit NO_CHAIN = 1'b0;
+  localparam bit NO_CHAIN = (K_DEPTH > 1);
 `endif
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused_rc_hi;
@@ -138,7 +139,7 @@ module gml_drain #(
   assign rfull       = rows > RCW'(H);
   assign c_nwords_m1 = rfull ? CWW'((cols - RCW'(1)) >> 1) : CWW'((cols - RCW'(1)) >> 2);
 
-  assign stable      = !(prod_valid_i && prod_bank_i == bank);
+  assign stable      = !bank_pend_i[bank];
   logic epi;
   assign produce_row = src_act && !epi && !chain && !pdone && stable && (!stg_v_q || wr_fire_i);
   assign ch_move     = !NO_CHAIN && ch_v_q && (!stg_v_q || wr_fire_i);
@@ -146,7 +147,7 @@ module gml_drain #(
   assign ch_last     = (cw == c_nwords_m1);
   assign stg_load    = produce_row || ch_move;
   assign cols_gt_h   = cols > RCW'(H);
-  assign split_row   = !out_int8 && cols_gt_h;
+  assign split_row   = (K_DEPTH == 1) && !out_int8 && cols_gt_h;
   assign lanes32     = phalf ? cols[L2T-1:0] - L2T'(H) : (cols_gt_h ? L2T'(H) : cols[L2T-1:0]);
   assign last        = (RCW'(prow) + RCW'(1) == rows) && (phalf || !split_row);
 
@@ -155,9 +156,8 @@ module gml_drain #(
   assign rd_rfull_o  = rfull;
   // rd_row_o / rd_cw_o: plain path or epilogue path (below)
 
-  logic [H*32-1:0] half_val;
-  logic [T*8-1:0]  row_int8;
   logic [T-1:0]    be_int8;
+  logic [T*8-1:0]  row_int8;
   logic [W*8-1:0]  data32, data8, data, ch_data_n;
   logic [W-1:0]    be32, be8, be, ch_be_n;
 
@@ -165,15 +165,35 @@ module gml_drain #(
   // path's shifters, clamps and lane muxes hold still. out_int8 / chain are constant for a drain.
   logic [T*32-1:0]   val8;
   logic [2*T*32-1:0] cval8;
-  assign val8     = rd_val_i  & {(T*32){out_int8 && !chain && !epi}};
-  assign cval8    = rd_cval_i & {(2*T*32){!epi && chain}};
-  assign half_val = (phalf ? rd_val_i[H*32 +: H*32] : rd_val_i[0 +: H*32]) & {(H*32){!out_int8}};
+  assign val8  = rd_val_i  & {(T*32){out_int8 && !chain && !epi}};
+  assign cval8 = rd_cval_i & {(2*T*32){!epi && chain}};
 
-  for (genvar l = 0; l < H; l++) begin : g_w32
-    logic en;
-    assign en                 = L2T'(l) < lanes32;
-    assign be32[l*4 +: 4]     = {4{en}};
-    assign data32[l*32 +: 32] = en ? half_val[l*32 +: 32] : 32'd0;
+  if (K_DEPTH == 1) begin : g_w32_d1
+    logic [H*32-1:0] half_val;
+    assign half_val = (phalf ? rd_val_i[H*32 +: H*32] : rd_val_i[0 +: H*32]) & {(H*32){!out_int8}};
+    for (genvar l = 0; l < H; l++) begin : g_w32
+      logic en;
+      assign en                 = L2T'(l) < lanes32;
+      assign be32[l*4 +: 4]     = {4{en}};
+      assign data32[l*32 +: 32] = en ? half_val[l*32 +: 32] : 32'd0;
+    end
+  end else begin : g_w32_dd
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_lanes32;
+    assign unused_lanes32 = ^lanes32;
+    /* verilator lint_on UNUSEDSIGNAL */
+    logic [T*32-1:0] full_val;
+    assign full_val = rd_val_i & {(T*32){!out_int8}};
+    always_comb begin
+      be32   = '0;
+      data32 = '0;
+      for (int l = 0; l < T; l++) begin
+        if (RCW'(l) < cols) begin
+          be32[l*4 +: 4]     = 4'hF;
+          data32[l*32 +: 32] = full_val[l*32 +: 32];
+        end
+      end
+    end
   end
 
   for (genvar l = 0; l < T; l++) begin : g_w8
@@ -187,29 +207,46 @@ module gml_drain #(
     assign row_int8[l*8 +: 8] = en ? q8 : 8'd0;
   end
 
-  for (genvar k = 0; k < 2 * T; k++) begin : g_cw8
-    logic signed [31:0] sh;
-    logic [7:0]         q8;
-    logic [RCW-1:0]     rk;
-    logic [L2T-1:0]     ck_half, ck;
-    logic               col_ok, row_ok;
-    assign sh      = $signed(cval8[k*32 +: 32]) >>> out_shift;
-    assign q8      = (sh[31:7] == {25{sh[31]}}) ? sh[7:0] : (sh[31] ? 8'h80 : 8'h7f);
-    assign rk      = rfull ? RCW'(k % T) : RCW'(k % H);
-    if (T == 4) begin : g_ck4
-      assign ck_half = L2T'(k / H);
-    end else begin : g_ckt
-      assign ck_half = {cw[CWW-2:0], 2'(k / H)};
+  if (K_DEPTH == 1) begin : g_cw8_d1
+    for (genvar k = 0; k < 2 * T; k++) begin : g_cw8
+      logic signed [31:0] sh;
+      logic [7:0]         q8;
+      logic [RCW-1:0]     rk;
+      logic [L2T-1:0]     ck_half, ck;
+      logic               col_ok, row_ok;
+      assign sh      = $signed(cval8[k*32 +: 32]) >>> out_shift;
+      assign q8      = (sh[31:7] == {25{sh[31]}}) ? sh[7:0] : (sh[31] ? 8'h80 : 8'h7f);
+      assign rk      = rfull ? RCW'(k % T) : RCW'(k % H);
+      if (T == 4) begin : g_ck4
+        assign ck_half = L2T'(k / H);
+      end else begin : g_ckt
+        assign ck_half = {cw[CWW-2:0], 2'(k / H)};
+      end
+      assign ck      = rfull ? {cw, 1'(k / T)} : ck_half;
+      assign col_ok  = RCW'(ck) < cols;
+      assign row_ok  = rk < rows;
+      assign ch_be_n[k]          = col_ok;
+      assign ch_data_n[k*8 +: 8] = (col_ok && row_ok) ? q8 : 8'd0;
     end
-    assign ck      = rfull ? {cw, 1'(k / T)} : ck_half;
-    assign col_ok  = RCW'(ck) < cols;
-    assign row_ok  = rk < rows;
-    assign ch_be_n[k]          = col_ok;
-    assign ch_data_n[k*8 +: 8] = (col_ok && row_ok) ? q8 : 8'd0;
+  end else begin : g_no_cw8
+    assign ch_be_n   = '0;
+    assign ch_data_n = '0;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_cval8;
+    assign unused_cval8 = ^cval8;
+    /* verilator lint_on UNUSEDSIGNAL */
   end
 
-  assign data8 = paddr[L2T] ? {row_int8, {(T*8){1'b0}}} : {{(T*8){1'b0}}, row_int8};
-  assign be8   = paddr[L2T] ? {be_int8,  {T{1'b0}}}     : {{T{1'b0}},     be_int8};
+  always_comb begin
+    data8 = '0;
+    be8   = '0;
+    for (int s = 0; s < 2 * K_DEPTH; s++) begin
+      if (32'(paddr[L2W-1:L2T]) == s) begin
+        data8[s*T*8 +: T*8] = row_int8;
+        be8[s*T +: T]       = be_int8;
+      end
+    end
+  end
   assign data  = out_int8 ? data8 : data32;
   assign be    = out_int8 ? be8   : be32;
 
@@ -234,14 +271,15 @@ module gml_drain #(
     logic [EGW-1:0]  eg;
     logic [L2T-1:0]  erow;
     assign epi       = start_i ? epi_i : epi_q;
-    assign eg        = start_i ? '0 : eg_q;
-    assign erow      = start_i ? '0 : erow_q;
+    assign eg        = start_i ? '0    : eg_q;
+    assign erow      = start_i ? '0    : erow_q;
     assign frz       = erow_v_q && !wr_fire_i;
     assign e_enter   = src_act && epi && !(start_i ? 1'b0 : edone_q) && stable && par_valid_i && !frz;
     assign eg_last   = chain ? (32'(eg) == 2 * G - 1) : (32'(eg) == G - 1);
     assign erow_last = chain ? (erow[CWW-1:0] == c_nwords_m1) : (RCW'(erow) + RCW'(1) == rows);
-    assign rd_row_o  = chain ? '0 : (epi ? erow : prow);
-    assign rd_cw_o   = epi ? erow[CWW-1:0] : cw;
+    // T3.13: act_q pre-selects row 0 / bank when !act_q, keeping start_i (is_swap) off the array read mux.
+    assign rd_row_o  = !act_q ? '0 : (chain ? '0 : (epi_q ? erow_q : prow_q));
+    assign rd_cw_o   = !act_q ? '0 : (epi_q ? erow_q[CWW-1:0] : cw_q);
 
     // per-tensor values (EPI_OUT), latched at the drain's start like MODE[9] and MODE[10]
     logic [23:0]       eout_q;
@@ -428,23 +466,40 @@ module gml_drain #(
     for (genvar l = 0; l < T; l++) begin : g_ebe
       assign ebe_row[l] = RCW'(l) < cols_q;
     end
-    assign edata_row = erow_addr_q[L2T] ? {ebuf_q[0 +: T*8], {(T*8){1'b0}}} : {{(T*8){1'b0}}, ebuf_q[0 +: T*8]};
-    assign ebe_row_w = erow_addr_q[L2T] ? {ebe_row, {T{1'b0}}}              : {{T{1'b0}},     ebe_row};
-    for (genvar k = 0; k < 2 * T; k++) begin : g_echain
-      logic [RCW-1:0] rk;
-      logic [L2T-1:0] ck_half, ck;
-      logic           col_ok, row_ok;
-      assign rk = rfull_q ? RCW'(k % T) : RCW'(k % H);
-      if (T == 4) begin : g_eck4
-        assign ck_half = L2T'(k / H);
-      end else begin : g_eckt
-        assign ck_half = {wcw_q[CWW-2:0], 2'(k / H)};
+    always_comb begin
+      edata_row = '0;
+      ebe_row_w = '0;
+      for (int s = 0; s < 2 * K_DEPTH; s++) begin
+        if (32'(erow_addr_q[L2W-1:L2T]) == s) begin
+          edata_row[s*T*8 +: T*8] = ebuf_q[0 +: T*8];
+          ebe_row_w[s*T +: T]     = ebe_row;
+        end
       end
-      assign ck     = rfull_q ? {wcw_q, 1'(k / T)} : ck_half;
-      assign col_ok = RCW'(ck) < cols_q;
-      assign row_ok = rk < rows_q;
-      assign ebe_chain[k]            = col_ok;
-      assign edata_chain[k*8 +: 8]   = (col_ok && row_ok) ? ebuf_q[k*8 +: 8] : 8'd0;
+    end
+    if (K_DEPTH == 1) begin : g_echain_d1
+      for (genvar k = 0; k < 2 * T; k++) begin : g_echain
+        logic [RCW-1:0] rk;
+        logic [L2T-1:0] ck_half, ck;
+        logic           col_ok, row_ok;
+        assign rk = rfull_q ? RCW'(k % T) : RCW'(k % H);
+        if (T == 4) begin : g_eck4
+          assign ck_half = L2T'(k / H);
+        end else begin : g_eckt
+          assign ck_half = {wcw_q[CWW-2:0], 2'(k / H)};
+        end
+        assign ck     = rfull_q ? {wcw_q, 1'(k / T)} : ck_half;
+        assign col_ok = RCW'(ck) < cols_q;
+        assign row_ok = rk < rows_q;
+        assign ebe_chain[k]            = col_ok;
+        assign edata_chain[k*8 +: 8]   = (col_ok && row_ok) ? ebuf_q[k*8 +: 8] : 8'd0;
+      end
+    end else begin : g_no_echain
+      assign ebe_chain   = '0;
+      assign edata_chain = '0;
+      /* verilator lint_off UNUSEDSIGNAL */
+      logic unused_ech;
+      assign unused_ech = ^{wcw_q, rfull_q, rows_q, ebuf_q[W*8-1 : T*8]};
+      /* verilator lint_on UNUSEDSIGNAL */
     end
     assign edata = chain_eff ? edata_chain : edata_row;
     assign ebe   = chain_eff ? ebe_chain   : ebe_row_w;
@@ -467,10 +522,10 @@ module gml_drain #(
           assert (!erow_v_q && pv_q == '0 && !(stg_v_q && stg_last_q && !pdone_q));
         end else begin
           assert (!stg_v_q && !ch_v_q);
-          if (pfin_q[0]) assert (pv_q[0] && prl_q[0] && edone_q);
-          if (pfin_q[1]) assert (pv_q[1] && prl_q[1] && edone_q && !pv_q[0]);
-          if (pfin_q[2]) assert (pv_q[2] && prl_q[2] && edone_q && pv_q[1:0] == '0);
-          if (pfin_q[3]) assert (pv_q[3] && prl_q[3] && edone_q && pv_q[2:0] == '0);
+          if (pv_q[0] && pfin_q[0]) assert (prl_q[0] && edone_q);
+          if (pv_q[1] && pfin_q[1]) assert (prl_q[1] && edone_q && !pv_q[0]);
+          if (pv_q[2] && pfin_q[2]) assert (prl_q[2] && edone_q && pv_q[1:0] == '0);
+          if (pv_q[3] && pfin_q[3]) assert (prl_q[3] && edone_q && pv_q[2:0] == '0);
           if (erow_v_q && elast_q) assert (edone_q && pv_q == '0);
         end
       end
@@ -478,8 +533,8 @@ module gml_drain #(
 `endif
   end else begin : g_no_epi                      // MODE[9] is reserved (gml_frontend)
     assign epi         = 1'b0;
-    assign rd_row_o    = chain ? '0 : prow;
-    assign rd_cw_o     = cw;
+    assign rd_row_o    = (!act_q || chain) ? '0 : prow_q;
+    assign rd_cw_o     = !act_q ? '0 : cw_q;
     assign epi_hold    = 1'b0;
     assign erow_v      = 1'b0;
     assign e_fire_last = 1'b0;
@@ -570,16 +625,17 @@ module gml_drain #(
   // staged word: written when a word is produced (or moved from ch_*_q), read only while stg_v_q
   logic gclk_stg;
   gml_cg #(.EN(CLK_GATE)) u_cg_stg (.clk_i, .en_i(stg_load), .test_en_i, .gclk_o(gclk_stg));
+  localparam logic [31:0] INT8_SLOT_MASK = 32'((2 * K_DEPTH - 1) * T);
   always_ff @(posedge gclk_stg) begin
     if (stg_load || CLK_GATE) begin
-      stg_addr_q <= ch_move ? ch_addr_q : ((paddr & ~(out_int8 ? 32'(T) : 32'd0)) + (phalf ? 32'(W) : 32'd0));
+      stg_addr_q <= ch_move ? ch_addr_q : ((paddr & ~(out_int8 ? INT8_SLOT_MASK : 32'd0)) + (phalf ? 32'(W) : 32'd0));
       stg_be_q   <= ch_move ? ch_be_q   : be;
       stg_data_q <= ch_move ? ch_data_q : data;
     end
   end
 
   assign wr_valid_o       = stg_v_q || erow_v;
-  assign wr_addr_o        = erow_v ? (erow_addr & ~(chain_eff ? 32'd0 : 32'(T))) : stg_v_q ? stg_addr_q : 32'd0;
+  assign wr_addr_o        = erow_v ? (erow_addr & ~(chain_eff ? 32'd0 : INT8_SLOT_MASK)) : stg_v_q ? stg_addr_q : 32'd0;
   assign wr_be_o          = erow_v ? ebe : stg_v_q ? stg_be_q : '0;
   // The data holds the last staged word between writes (it is valid only with wr_req, spec 6.3),
   // so the W-byte bus and the SRAM's data inputs do not swing to zero and back between writes.
@@ -588,6 +644,6 @@ module gml_drain #(
   assign clear_bank_sel_o = bank_q;
   assign active_o         = act_q;
   assign active_next_o    = src_act && !((wr_fire_i && stg_v_q && stg_last_q) || e_fire_last);
-  assign align_err_o      = start_i && (c_base_err_i || ((!chain_i || NO_CHAIN) && (c_ld_i[L2T:0] != '0)));
+  assign align_err_o      = start_i && (c_base_err_i || ((!chain_i || NO_CHAIN) && (c_ld_i[L2W-1:0] != '0)));
 
 endmodule

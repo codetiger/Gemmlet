@@ -144,10 +144,11 @@ CONFIGS = {
         dict(T=8),
         dict(tile=8),
         [dict(case(20, 24, 27), prog=pr) for pr in
-         ("opcode", "reserved_arg", "reserved_vouter", "reserved_zero_c", "reserved_stream_a",
+         ("opcode", "reserved_arg", "reserved_vouter", "reserved_zero_c", "reserved_load_c", "reserved_stream_a",
           "reserved_stream_b", "reserved_swap_c", "reserved_fence", "cfg_reg", "cfg_loop", "loop_depth", "loop_zero_body",
           "loop_nest_over", "second_loop_t", "pc", "pc_skip_loop", "cfg_val_k", "cfg_val_m",
-          "cfg_val_mode", "chain_without_int8", "cfg_val_cld", "walk_after_stream", "walk_before_stream",
+          "cfg_val_mode", "chain_without_int8", "load_c_chain", "load_c_cld_int8", "cfg_val_cld",
+          "walk_after_stream", "walk_before_stream",
           "operand_leftover", "operand_starved", "cfg_after_swap", "mode_after_swap",
           "zero_in_drain")]
         + [dict(case(4, 4, 8), prog="loop_t_in_k"), dict(case(3, 2, 5, stall=0.3), prog="loop_t_in_k")]
@@ -640,6 +641,59 @@ CONFIGS = {
         [dict(case(32, 32, 16, lat=2), wr_lat=2),
          dict(case(20, 24, 27, lat=2, stall=0.3), wr_lat=2, epi=True)],
     ),
+    "t8_axi_user": (
+        dict(T=8, BURST_BEATS=4, WR_BURST_BEATS=2, ID_W=3, WR_IDS=4, USER_W=12,
+             AXPROT=0b010, AXCACHE=0b1111, AXQOS=0b0101, AXREGION=0b0011, AXUSER=0x5A3),
+        dict(tile=8, wr_ack=True, wr_out_max=16),
+        [dict(case(32, 32, 16, lat=3), wr_lat=2),
+         dict(case(20, 24, 27, lat=2, stall=0.3), wr_lat=2, epi=True, c_init=True)],
+    ),
+    "t8_loadc": (
+        dict(T=8),
+        dict(tile=8),
+        [dict(c, c_init=True) for c in edge_cases(8, (1, 9, 33))[::2]]
+        + [dict(c, c_init=True) for c in signedness(8) + latency_sweep(8, (1, 2, 6))]
+        + [dict(case(64, 64, 64), c_init=True),
+           dict(case(20, 24, 27, lat=3, stall=0.4), c_init=True),
+           dict(case(20, 24, 27, lat=2, stall=0.3), c_init=True, walk=True),
+           dict(case(20, 24, 27, lat=2), c_init=True, shift=6),
+           dict(case(20, 24, 27, lat=2, stall=0.3), c_init=True, epi="clamp"),
+           dict(case(20, 24, 27, b="s4", lat=2), c_init=True, epi=True, round1=True, walk=True),
+           dict(case(9, 13, 0, lat=2), c_init=True)],
+    ),
+    "t8_noloadc": (
+        dict(T=8, LOAD_C=0),
+        dict(tile=8, load_c=False),
+        [case(32, 32, 16), dict(case(20, 24, 27, lat=2, stall=0.3), epi=True),
+         dict(case(20, 24, 27), c_init=True), case(16, 16, 8)],
+    ),
+    "t8_d2": (
+        dict(T=8, K_DEPTH=2),
+        dict(tile=8, k_depth=2),
+        edge_cases(8, (1, 8, 15, 16, 17, 49))[::2] + signedness(8) + latency_sweep(8, (1, 2, 5))
+        + [case(64, 64, 64), case(20, 24, 35, lat=3, stall=0.4),
+           dict(case(20, 24, 35, lat=2), shift=6),
+           dict(case(20, 24, 35, lat=2, stall=0.3), walk=True, epi="clamp"),
+           dict(case(64, 24, 64, lat=3), epi=True, round1=True),
+           dict(case(20, 24, 35, lat=2, stall=0.3), c_init=True),
+           dict(case(20, 24, 35, lat=2), c_init=True, epi=True, walk=True)],
+    ),
+    "t8_d2_csa_shared": (
+        dict(T=8, K_DEPTH=2, ACC_FORM=0, SHARED_PORT=1, PANEL_BYTES=1024),
+        dict(tile=8, k_depth=2, shared_port=True, panel_bytes=1024),
+        [case(20, 24, 35, lat=2, stall=0.3), case(1, 128, 64, lat=3),
+         dict(case(24, 20, 35, lat=2, stall=0.3), walk=True, epi=True),
+         dict(case(20, 24, 35, lat=2, stall=0.3), c_init=True, epi="clamp")],
+    ),
+    "t8_mac3": (
+        dict(T=8, MAC_PIPE=3, ACC_FORM=0),
+        dict(tile=8, mac_pipe=3),
+        edge_cases(8, (1, 9, 33))[::2] + signedness(8) + latency_sweep(8, (1, 2, 5))
+        + [case(64, 64, 64), case(64, 64, 8), case(20, 24, 27, lat=3, stall=0.4),
+           dict(case(20, 24, 27, lat=2, stall=0.3), epi="clamp", walk=True),
+           dict(case(19, 21, 24, b="s4", lat=2), epi=True, round1=True, chain=True),
+           dict(case(20, 24, 27, lat=2, stall=0.3), c_init=True, epi=True)],
+    ),
     "t32": (
         dict(T=32),
         dict(tile=32),
@@ -669,6 +723,7 @@ TOPS = {"t8_axil": ("gml_top_axil", "axil"), "t8_axil_prot": ("gml_top_axil", "a
         "t8_apb": ("gml_top_apb", "apb"), "t8_apb_prot": ("gml_top_apb", "apb"),
         "t8_obi_32": ("gml_top_obi", "obi"), "t8_obi_64_sram": ("gml_top_obi", "obi_sram"),
         "t8_axi": ("gml_top_axi", "axi"), "t8_axi_addr64": ("gml_top_axi", "axi_addr64"),
+        "t8_axi_user": ("gml_top_axi", "axi_user"),
         "t8_axi_burst": ("gml_top_axi", "axi_burst"), "t8_axi_ids": ("gml_top_axi", "axi_ids"),
         "t8_axi_ids8": ("gml_top_axi", "axi_ids"), "t8_axi_wburst": ("gml_top_axi", "axi_ids"),
         "t8_axi_narrow32": ("gml_top_axi", "axi_narrow"), "t8_axi_narrow64_ids": ("gml_top_axi", "axi_ids"),

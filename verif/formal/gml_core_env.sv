@@ -59,7 +59,7 @@ module gml_core_env #(
 
   logic          busy, done, error, rd_req, wr_req;
   logic [3:0]    err_code;
-  logic [255:0]  cfg;
+  logic [319:0]  cfg;
   logic [31:0]   p_cyc, p_ret, p_beat, p_rd, p_wr, rd_addr, wr_addr;
   logic [W-1:0]  wr_be;
   logic [VB-1:0] wr_wdata;
@@ -75,7 +75,14 @@ module gml_core_env #(
       .perf_reads_o(p_rd), .perf_writes_o(p_wr),
       .rd_req_o(rd_req), .rd_addr_o(rd_addr), .rd_gnt_i, .rd_rvalid_i, .rd_rdata_i,
       .wr_req_o(wr_req), .wr_addr_o(wr_addr), .wr_be_o(wr_be), .wr_wdata_o(wr_wdata), .wr_gnt_i,
+`ifdef GML_FORMAL_EPI_LEMMA
+      .f_outs_o(f_outs),
+`endif
       .wr_done_i(WR_ACK && wr_done_i));
+`ifdef GML_FORMAL_EPI_LEMMA
+  logic [5:0] f_outs;
+  always_comb if (rst_ni) assert (outstanding_q == f_outs);
+`endif
   // write responses only for granted, not yet completed writes (any latency, including 0)
   logic [2:0] wr_open_q;
   always_ff @(posedge clk_i or negedge rst_ni) begin

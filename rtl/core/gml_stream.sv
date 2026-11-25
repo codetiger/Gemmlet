@@ -31,27 +31,35 @@
 `else
 `define GML_EPI_INF gml_pkg::EPI_WORDS
 `endif
+`ifdef GML_FORMAL_NO_LOADC
+`define GML_LDC_ON 0
+`else
+`define GML_LDC_ON 1
+`endif
 module gml_stream #(
     parameter int T           = 8,
+    parameter int K_DEPTH     = 1,
     parameter int FIFO_DEPTH  = 8,
     parameter int SCMD_DEPTH  = 2,
     parameter bit SHARED_PORT = 1'b0,
     parameter bit CLK_GATE    = 1'b1,
     parameter bit EPI         = 1'b1,     // the epilogue is built: parameter reads (epi_*) exist
-    parameter int PANEL_BYTES = 0,     // A panel buffer; 0 = none (a multiple of 2T)
-    localparam int W   = 2 * T,
+    parameter bit LOAD_C      = 1'b1,     // LOAD_C int32 tile reads (ldc_*) exist
+    parameter int PANEL_BYTES = 0,     // A panel buffer; 0 = none (a multiple of 2T*K_DEPTH)
+    localparam int W   = 2 * T * K_DEPTH,
     localparam int VB  = W * 8,
-    localparam int L2T = $clog2(T),
+    localparam int L2W = $clog2(W),
     localparam int CRW = $clog2(FIFO_DEPTH + 1),
     // reads in flight: A/B are capped by the FIFO credits (2 x FIFO_DEPTH); epilogue parameter
-    // reads come on top, at most EPI_WORDS (a new fetch needs a new drain, which needs the last
-    // fetch's words)
+    // reads come on top (EPI_WORDS), and LOAD_C reads are capped at FIFO_DEPTH in flight.
     localparam int EPI_INF = EPI ? `GML_EPI_INF : 0,
-    localparam int MAXINF = 2 * FIFO_DEPTH + EPI_INF,
+    localparam int LDC_INF = (LOAD_C && `GML_LDC_ON != 0) ? FIFO_DEPTH : 0,
+    localparam int MAXINF  = 2 * FIFO_DEPTH + EPI_INF + LDC_INF,
     localparam int IFW = $clog2(MAXINF + 1),
     localparam bit PB  = PANEL_BYTES > 0,
     localparam int PV  = PB ? PANEL_BYTES / W : 1,     // buffer entries (W-byte vectors)
-    localparam int PIW = $clog2(PV + 1)
+    localparam int PIW = $clog2(PV + 1),
+    localparam int PAW = (PV > 1) ? $clog2(PV) : 1
 ) (
     input  logic          clk_i,
     input  logic          rst_ni,
@@ -65,6 +73,11 @@ module gml_stream #(
     input  logic [31:0]   epi_addr_i,
     output logic          epi_fire_o,
     output logic          epi_rvalid_o,    // a parameter word on rd_rdata_i this cycle
+    // LOAD_C int32 tile reads (OP_LOAD_C): after epilogue reads, ahead of A/B reads
+    input  logic          ldc_req_i,
+    input  logic [31:0]   ldc_addr_i,
+    output logic          ldc_fire_o,
+    output logic          ldc_rvalid_o,
     // stream commands from the front end
     input  logic          scmd_a_push_i,
     input  gml_pkg::scmd_t scmd_a_i,
@@ -114,6 +127,7 @@ module gml_stream #(
     output logic [CRW-1:0] f_cred_a_o,
     output logic [CRW-1:0] f_cred_b_o,
     output logic          f_stream_zero_o,
+    output logic [5:0]    f_outs_o,
 `endif
 `ifndef GML_NO_PORT_DEFAULTS
     input  logic          test_en_i = 1'b0
@@ -151,7 +165,7 @@ module gml_stream #(
   logic [IFW-1:0] infl_q, drop_q;                   // reads in flight; stale reads to discard
   logic           drop;
   assign drop = rd_rvalid_i && (drop_q != 0);
-  logic           rd_hold_q, rd_hold_b_q, rd_hold_e_q; // read request held for gnt, and its stream
+  logic           rd_hold_q, rd_hold_b_q, rd_hold_e_q, rd_hold_c_q; // read request held for gnt, and its stream
   /* verilator lint_off UNUSEDSIGNAL */
   logic           wr_hold_q;                         // write request held for gnt (shared port only)
   /* verilator lint_on UNUSEDSIGNAL */
@@ -198,22 +212,26 @@ module gml_stream #(
   // is not a candidate (model: the loop in _read_candidate returns early). A pending epilogue
   // parameter read takes the port instead, and then no panel is loaded (model: step_port).
   // The choice is made twice, [0] without this cycle's pops and [1] with them; pop_i selects.
-  logic sel_valid, sel_b, sel_e, cand_first, e_take;
+  logic sel_valid, sel_b, sel_e, sel_c, cand_first, e_take, c_take, c_ok, meta_req;
   logic [1:0] ca, cb, sb;
+  assign c_ok       = (LDC_INF > 0) && ldc_req_i;
   assign e_take     = EPI && !rd_hold_q && epi_req_i && (drop_q == 0);
+  assign c_take     = (LDC_INF > 0) && !rd_hold_q && !(EPI && epi_req_i) && c_ok && (drop_q == 0);
+  assign meta_req   = (EPI && epi_req_i) || c_ok;
   assign ca         = {xa && space(cred_a_q, qa_npop_i), xa && space(cred_a_q, 2'd0)};
   assign cb         = {xb && space(cred_b_q, qb_npop_i), xb && space(cred_b_q, 2'd0)};
   for (genvar k = 0; k < 2; k++) begin : g_choice
-    assign sb[k] = rd_hold_q ? rd_hold_b_q : !e_take && (rr ? cb[k] : !ca[k]);
+    assign sb[k] = rd_hold_q ? rd_hold_b_q : (!e_take && !c_take && (rr ? cb[k] : !ca[k]));
   end
   assign cand_a     = pop_i ? ca[1] : ca[0];
   assign cand_b     = pop_i ? cb[1] : cb[0];
   assign cand_first = rr ? cand_b : cand_a;
-  assign sel_valid  = rd_hold_q || e_take || (!epi_req_i && (cand_a || cand_b));
+  assign sel_valid  = rd_hold_q || e_take || c_take || (!meta_req && (cand_a || cand_b));
   assign sel_e      = rd_hold_q ? rd_hold_e_q : e_take;
-  assign sel_b      = rd_hold_q ? rd_hold_b_q : !e_take && (rr ? cand_b : !cand_a);
-  assign load_a     = !rd_hold_q && !epi_req_i && !act_a_q && (cnt_a != 0) && (!rr || !cand_first);
-  assign load_b     = !rd_hold_q && !epi_req_i && !act_b_q && (cnt_b != 0) && ( rr || !cand_first);
+  assign sel_c      = (LDC_INF > 0) ? (rd_hold_q ? rd_hold_c_q : c_take) : 1'b0;
+  assign sel_b      = rd_hold_q ? rd_hold_b_q : (!e_take && !c_take && (rr ? cand_b : !cand_a));
+  assign load_a     = !rd_hold_q && !meta_req && !act_a_q && (cnt_a != 0) && (!rr || !cand_first);
+  assign load_b     = !rd_hold_q && !meta_req && !act_b_q && (cnt_b != 0) && ( rr || !cand_first);
 
   logic [31:0] cur_addr_a, cur_addr_b, cur_vecs_a, cur_vecs_b;
   assign cur_addr_a = act_a_q ? addr_a_q : ha.addr;
@@ -234,35 +252,52 @@ module gml_stream #(
   assign wr_fire_o = wr_req_o && wr_gnt_i;
   assign rd_req_o  = rd_want;
   // rd_addr_o is only defined while rd_req_o, so it is not masked with rd_want (off its path)
-  assign rd_addr_o = sel_e ? epi_addr_i : pop_i ? (sb[1] ? cur_addr_b : cur_addr_a)
-                                                 : (sb[0] ? cur_addr_b : cur_addr_a);
+  assign rd_addr_o = sel_e ? epi_addr_i : sel_c ? ldc_addr_i
+                           : pop_i ? (sb[1] ? cur_addr_b : cur_addr_a)
+                                   : (sb[0] ? cur_addr_b : cur_addr_a);
   assign rd_fire_o = rd_want && rd_gnt_i;
 
   logic fire_a, fire_b;
-  assign fire_a = rd_fire_o && !sel_b && !sel_e;
-  assign fire_b = rd_fire_o && sel_b;
+  assign fire_a     = rd_fire_o && !sel_b && !sel_e && !sel_c;
+  assign fire_b     = rd_fire_o && sel_b;
   assign epi_fire_o = rd_fire_o && sel_e;
+  assign ldc_fire_o = rd_fire_o && sel_c;
+  if (LDC_INF == 0) begin : g_unused_ldc_st
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_ldc_st;
+    assign unused_ldc_st = ^{ldc_req_i, ldc_addr_i, rd_hold_c_q};
+    /* verilator lint_on UNUSEDSIGNAL */
+  end
 
   // ---------------------------------------------------------------- response routing
   // A zero-latency memory answers in the request cycle: the response then bypasses the tag FIFO.
   // With a buffer the tag also says whether an A response belongs to a fill, and whether it is
   // the fill's first vector (later responses of an earlier panel can still be in flight).
-  localparam int TGW = PB ? 4 : 2;                      // [0] B, [TGW-1] epilogue, PB: [2:1] fill
-  logic [TGW-1:0] tag_in, tag_v, tag_head, unused_tag1;
-  logic tag, bypass;
+  localparam int TGW_BASE = PB ? 4 : 2;
+  localparam int TGW      = TGW_BASE + ((LDC_INF > 0) ? 1 : 0);
+  logic [TGW-1:0]      tag_in, tag_v, tag_head, unused_tag1;
+  logic [TGW_BASE-1:0] tag_base;
+  logic                tag, tag_e, tag_c, bypass;
   /* verilator lint_off UNUSEDSIGNAL */
   logic fill_first;                                      // (used only with a buffer)
   /* verilator lint_on UNUSEDSIGNAL */
   logic [$clog2(MAXINF+1)-1:0] tag_cnt;
   assign fill_first = act_a_q ? a_first_q : 1'b1;        // this read is the fill's first
   if (PB) begin : g_tag3
-    assign tag_in = {sel_e, fire_a && a_fill && fill_first, fire_a && a_fill, sel_b};
+    assign tag_base = {sel_e, fire_a && a_fill && fill_first, fire_a && a_fill, sel_b};
   end else begin : g_tag1
-    assign tag_in = {sel_e, sel_b};
+    assign tag_base = {sel_e, sel_b};
+  end
+  if (LDC_INF > 0) begin : g_tag_ldc
+    assign tag_in = {sel_c, tag_base};
+  end else begin : g_tag_noldc
+    assign tag_in = tag_base;
   end
   assign bypass = (tag_cnt == 0) && (drop_q == 0);
   assign tag_v  = bypass ? tag_in : tag_head;
   assign tag    = tag_v[0];
+  assign tag_e  = tag_v[TGW_BASE-1];
+  assign tag_c  = (LDC_INF > 0) ? tag_v[TGW-1] : 1'b0;
   /* verilator lint_off PINCONNECTEMPTY */  // the next heads are for REG_HEADS users
   gml_fifo #(.WIDTH(TGW), .DEPTH(MAXINF)) u_tag (
       .clk_i, .rst_ni, .clear_i, .test_en_i,
@@ -276,39 +311,39 @@ module gml_stream #(
 
   logic             a_resp;                              // an A memory response this cycle
   logic [VB-1:0]    pb_data_q;
-  assign a_resp    = rd_rvalid_i && !drop && !tag && !tag_v[TGW-1];
-  assign qa_push_o = a_resp || pb_v_q;
-  assign qb_push_o = rd_rvalid_i && !drop && tag && !tag_v[TGW-1];
-  assign epi_rvalid_o = EPI && rd_rvalid_i && !drop && tag_v[TGW-1];
-  assign q_data_o  = rd_rdata_i;
-  assign qa_data_o = pb_v_q ? pb_data_q : rd_rdata_i;
+  assign a_resp       = rd_rvalid_i && !drop && !tag && !tag_e && !tag_c;
+  assign qa_push_o    = a_resp || pb_v_q;
+  assign qb_push_o    = rd_rvalid_i && !drop && tag && !tag_e && !tag_c;
+  assign epi_rvalid_o = EPI && rd_rvalid_i && !drop && tag_e;
+  assign ldc_rvalid_o = (LDC_INF > 0) && rd_rvalid_i && !drop && tag_c;
+  assign q_data_o     = rd_rdata_i;
+  assign qa_data_o    = pb_v_q ? pb_data_q : rd_rdata_i;
 
-  // ---------------------------------------------------------------- panel buffer
-  logic pb_fire;                                         // replay one vector this cycle
-  logic [PV-1:0][VB-1:0] pmem;                           // the buffer (module scope: Yosys)
-  logic [PIW-1:0]        pwr_idx_q, prd_idx_q, pwr_idx;
+  // ---------------------------------------------------------------- panel buffer (gml_sram_1rw)
+  logic           pb_fire;                               // replay one vector this cycle
+  logic [PIW-1:0] pwr_idx_q, prd_idx_q, pwr_idx;
   if (PB) begin : g_panel
-    logic                  wr_en;
+    logic           wr_en;
+    logic [PAW-1:0] pb_addr, rd_idx;
     // the replay of a loaded (or now loading) buffered panel, once no A read is in flight
     assign pb_fire = run_i && (act_a_q ? a_buf_q : (load_a && hit_h)) && (infl_a_q == 0) && space_a
                   && (drop_q == 0);
     assign wr_en   = a_resp && tag_v[1];
     assign pwr_idx = tag_v[2] ? '0 : pwr_idx_q;
-    for (genvar i = 0; i < PV; i++) begin : g_e
-      logic we, gclk;
-      logic [VB-1:0] q;
-      assign we = wr_en && 32'(pwr_idx) == i;
-      gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i, .en_i(we), .test_en_i, .gclk_o(gclk));
-      always_ff @(posedge gclk) begin
-        if (we || CLK_GATE) q <= rd_rdata_i;
-      end
-      assign pmem[i] = q;
-    end
-    logic gclk_rd;
-    gml_cg #(.EN(CLK_GATE)) u_cg_rd (.clk_i, .en_i(pb_fire), .test_en_i, .gclk_o(gclk_rd));
-    always_ff @(posedge gclk_rd) begin
-      if (pb_fire || CLK_GATE) pb_data_q <= pmem[act_a_q ? prd_idx_q : '0];
-    end
+    assign rd_idx  = act_a_q ? prd_idx_q[PAW-1:0] : '0;
+    assign pb_addr = wr_en ? pwr_idx[PAW-1:0] : rd_idx;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_piw_hi;
+    assign unused_piw_hi = ^{pwr_idx[PIW-1], prd_idx_q[PIW-1]};
+    /* verilator lint_on UNUSEDSIGNAL */
+    gml_sram_1rw #(.DEPTH(PV), .WIDTH(VB), .CLK_GATE(CLK_GATE)) u_panel_sram (
+        .clk_i, .test_en_i,
+        .req_i   (wr_en || pb_fire),
+        .we_i    (wr_en),
+        .addr_i  (pb_addr),
+        .wdata_i (rd_rdata_i),
+        .rdata_o (pb_data_q)
+    );
     always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
         pwr_idx_q <= '0; prd_idx_q <= '0;
@@ -321,13 +356,12 @@ module gml_stream #(
   end else begin : g_no_panel
     assign pb_fire   = 1'b0;
     assign pb_data_q = '0;
-    assign pmem      = '0;
     assign pwr_idx   = '0;
     assign pwr_idx_q = '0;
     assign prd_idx_q = '0;
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_pb;
-    assign unused_pb = ^{pmem, pwr_idx, pwr_idx_q, prd_idx_q};
+    assign unused_pb = ^{pwr_idx, pwr_idx_q, prd_idx_q};
     /* verilator lint_on UNUSEDSIGNAL */
   end
 
@@ -345,7 +379,7 @@ module gml_stream #(
       act_a_q <= 1'b0; act_b_q <= 1'b0; rr_q <= 1'b0;
       addr_a_q <= '0; addr_b_q <= '0; vecs_a_q <= '0; vecs_b_q <= '0;
       cred_a_q <= '0; cred_b_q <= '0; infl_q <= '0; drop_q <= '0;
-      rd_hold_q <= 1'b0; rd_hold_b_q <= 1'b0; rd_hold_e_q <= 1'b0; wr_hold_q <= 1'b0;
+      rd_hold_q <= 1'b0; rd_hold_b_q <= 1'b0; rd_hold_e_q <= 1'b0; rd_hold_c_q <= 1'b0; wr_hold_q <= 1'b0;
       pk_v_q <= 1'b0; pk_sw_q <= 1'b0; pk_addr_q <= '0; pk_vecs_q <= '0; a_fill_q <= 1'b0; a_buf_q <= 1'b0;
       pb_v_q <= 1'b0; infl_a_q <= '0; a_first_q <= 1'b0;
     end else if (clear_i) begin
@@ -378,10 +412,11 @@ module gml_stream #(
         addr_b_q <= fire_b ? cur_addr_b + 32'(W) : cur_addr_b;
         vecs_b_q <= fire_b ? cur_vecs_b - 32'd1  : cur_vecs_b;
       end
-      if (rd_fire_o && !sel_e) rr_q <= !sel_b ^ swap_i;
+      if (rd_fire_o && !sel_e && !sel_c) rr_q <= !sel_b ^ swap_i;
       rd_hold_q   <= rd_req_o && !rd_gnt_i;
       rd_hold_b_q <= sel_b;
       rd_hold_e_q <= sel_e;
+      rd_hold_c_q <= sel_c;
       wr_hold_q   <= wr_req_o && !wr_gnt_i;
       cred_a_q <= cred_a_q - CRW'(qa_pop) + CRW'(fire_a) + CRW'(pb_fire);
       cred_b_q <= cred_b_q - CRW'(qb_pop) + CRW'(fire_b);
@@ -422,6 +457,7 @@ module gml_stream #(
   assign f_cred_b_o      = cred_b_q;
   assign f_stream_zero_o = (cnt_a == '0) && (cnt_b == '0) && !act_a_q && !act_b_q
                         && (cred_a_q == '0) && (cred_b_q == '0);
+  assign f_outs_o        = 6'(infl_q) + 6'(drop_q);
   always_comb begin
     if (rst_ni) begin
       assert (32'(infl_q) == 32'(tag_cnt));
@@ -433,6 +469,16 @@ module gml_stream #(
       end
       if (rd_hold_q) begin
         assert (drop_q == '0 && !(rd_hold_e_q && rd_hold_b_q) && (!rd_hold_e_q || epi_req_i));
+        if (!rd_hold_e_q && !rd_hold_b_q) assert (act_a_q && !a_buf_q && 32'(cred_a_q) < FIFO_DEPTH);
+        if (!rd_hold_e_q &&  rd_hold_b_q) assert (act_b_q && 32'(cred_b_q) < FIFO_DEPTH);
+      end
+      if (act_a_q) assert (vecs_a_q != '0);
+      if (act_b_q) assert (vecs_b_q != '0);
+      if (!PB) assert (!a_buf_q && !pb_v_q);
+      if (past_ok_q) begin
+        assert (past_rd_q == rd_hold_q);
+        if (past_rd_q) assert (past_addr_q == (rd_hold_e_q ? epi_addr_i : (rd_hold_b_q ? addr_b_q : addr_a_q)));
+        if (past_wr_q) assert (wr_pending_i && (!SHARED_PORT || wr_hold_q));
       end
     end
   end
@@ -469,6 +515,6 @@ module gml_stream #(
   /* verilator lint_on SYNCASYNCNET */
 `endif
 
-  assign align_err_o = (load_a && ha.addr[L2T:0] != '0) || (load_b && hb.addr[L2T:0] != '0);
+  assign align_err_o = (load_a && ha.addr[L2W-1:0] != '0) || (load_b && hb.addr[L2W-1:0] != '0);
 
 endmodule

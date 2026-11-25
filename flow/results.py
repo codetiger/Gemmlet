@@ -28,6 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 RECORDS = ROOT / "flow" / "records"
 GEMMINI_RECORDS = ROOT / "bench" / "chipyard" / "gemmini" / "records"
+RVV_RECORDS = ROOT / "bench" / "rvv" / "records"
 RESULTS = ROOT / "flow" / "results.md"
 LOCK_FILE = ROOT / "flow" / "LAYOUT_LOCK.json"
 
@@ -229,7 +230,7 @@ def collect(platform, config, force=False):
 
     sram = sram_macro(platform)
     if sram:
-        w_bits = 2 * CONFIGS[config]["T"] * 8
+        w_bits = 2 * CONFIGS[config]["T"] * CONFIGS[config].get("K_DEPTH", 1) * 8
         assert w_bits % sram["word_bits"] == 0
         sram["macros_per_port_word"] = w_bits // sram["word_bits"]
         for wl, p in power.items():
@@ -243,6 +244,8 @@ def collect(platform, config, force=False):
     logo = json.loads(logo_f.read_text()) if logo_f.exists() else None
     logo_area = logo["logic_area_um2"] if logo else 0.0
     logo_cells = logo.get("logic_cells", 0) if logo else 0
+    macro_area = round(m.get("finish__design__instance__area__macros", 0.0), 3)
+    macro_cells = m.get("finish__design__instance__count__macros", 0)
     openroad, yosys = tool_versions(run, base)
     verilator_ver, cocotb_ver = sim_versions()
     rec = dict(
@@ -252,12 +255,15 @@ def collect(platform, config, force=False):
         repo_head=sh("git", "-C", str(ROOT), "rev-parse", "--short=7", "HEAD"),
         # collect's own outputs (other records, results.md) do not make the checkout dirty
         repo_dirty=bool(sh("git", "-C", str(ROOT), "status", "--porcelain", "--", ".",
-                           ":!flow/records", ":!flow/results.md", ":!bench/chipyard/gemmini/records")),
+                           ":!flow/records", ":!flow/results.md", ":!bench/chipyard/gemmini/records",
+                           ":!bench/rvv/records")),
         config_mk_sha256=hashlib.sha256(re.sub(r"\S+(?=/(?:rtl|flow)/)", ".", mk).encode()).hexdigest(),
         jobs=PLATFORMS[platform]["jobs"],
         platform=platform, config=config, params=CONFIGS[config],
         clock_period_ps=period * unit_ps, core_utilization_pct=util,
-        cell_area_um2=round(m["finish__design__instance__area__stdcell"] - logo_area, 3), area_split_um2=area_split,
+        cell_area_um2=round(m["finish__design__instance__area__stdcell"] + macro_area - logo_area, 3),
+        area_split_um2=area_split,
+        **({"macro_area_um2": macro_area, "macros": macro_cells} if macro_area > 0 else {}),
         core_area_um2=m["finish__design__core__area"],
         placement_density=m["finish__design__instance__utilization"],
         cells=m["finish__design__instance__count__stdcell"] - logo_cells,  # without fill or logo cells
@@ -310,9 +316,11 @@ def suite(power):
 
 def derived(r):
     t = r["params"]["T"]
+    d = r["params"].get("K_DEPTH", 1)
+    macs = t * t * d
     kge = r["cell_area_um2"] / r["nand2_um2"] / 1e3
-    peak_tops = 2 * t * t * r["fmax_hz"] / 1e12
-    return dict(macs=t * t, kge=kge, macs_per_kge=t * t / kge, tops_mm2=peak_tops / (r["cell_area_um2"] / 1e6))
+    peak_tops = 2 * macs * r["fmax_hz"] / 1e12
+    return dict(macs=macs, kge=kge, macs_per_kge=macs / kge, tops_mm2=peak_tops / (r["cell_area_um2"] / 1e6))
 
 
 def platform_section(platform, recs, row_fill_pct=None):
@@ -349,13 +357,17 @@ def platform_section(platform, recs, row_fill_pct=None):
                    f"| {num(r['flops'])} | {num(r['flops'] / d['macs'])} | {d['macs_per_kge']:.3f} "
                    f"| {num(r['fmax_hz'] / 1e6, 1)} MHz | {num(r['setup_ws_ps'])} ps "
                    f"| {d['tops_mm2']:.3f} | {r['drc_errors']} |")
+    has_macro = any(r.get("macro_area_um2", 0) > 0 for r in recs)
+    macro_hdr = " | sram macro" if has_macro else ""
+    macro_sep = " --- |" if has_macro else ""
     out += ["", "### Cell area by class", "",
-            "| Config | " + " | ".join(AREA_GROUPS) + " |",
-            "| --- |" + " --- |" * len(AREA_GROUPS)]
+            "| Config | " + " | ".join(AREA_GROUPS) + macro_hdr + " |",
+            "| --- |" + " --- |" * len(AREA_GROUPS) + macro_sep]
     for r in recs:
         a = r["area_split_um2"]
+        m_col = f" | {r.get('macro_area_um2', 0.0) / r['cell_area_um2'] * 100:.1f}%" if has_macro else ""
         out.append(f"| {r['config']} | " + " | ".join(
-            f"{a[g] / r['cell_area_um2'] * 100:.1f}%" for g in AREA_GROUPS) + " |")
+            f"{a[g] / r['cell_area_um2'] * 100:.1f}%" for g in AREA_GROUPS) + m_col + " |")
 
     at = f"at {num(1e6 / clocks[0])} MHz" if len(clocks) == 1 else "at each config's target clock"
     out += ["", f"### Energy, engine only, {at}", "",
@@ -434,19 +446,32 @@ def platform_section(platform, recs, row_fill_pct=None):
     return out + [""]
 
 
-def gemmini_section(gm_recs, gml_recs):
-    """Same-flow comparison tables (engine-only, and engine + OpenRAM SRAM) from bench/chipyard/gemmini/records/."""
-    out = ["## Same-flow baseline comparison: Gemmlet vs. Gemmini (8×8)", "",
-           "Both designs synthesize, place, and route with the same OpenROAD-flow-scripts commit, PDK, "
-           "floorplan settings, seeds, and NAND2 gate equivalent (`bench/chipyard/gemmini/`). Both have "
-           "64 int8 MACs/cycle peak (8×8). Gemmini (`leanConfig`) keeps its 16 KB scratchpad and 8 KB "
-           "int32 accumulator in external black-box SRAM banks (`engine.py`) and outputs scaled int8 C; "
-           "Gemmlet keeps its 8×8 int32 accumulator in flip-flops inside the engine and runs the 64×64×64 "
-           "GEMM with its TFLite per-channel int8 epilogue (`gemm64_epi`, `EPI_LANES = 2`) for a "
-           "like-for-like int8-output comparison (`t8_epi2` native ports, `t8_axi` with AXI4-Lite + AXI4 "
-           "bus adapters).", ""]
-    for gm in gm_recs:
-        plat = gm["platform"]
+def gemmini_section(gm_recs, gml_recs, rvv_recs=None):
+    """Same-flow comparison tables (engine-only, and engine + OpenRAM SRAM) from bench/chipyard/gemmini/records/
+    and bench/rvv/records/."""
+    rvv_by_plat = {r["platform"]: r for r in (rvv_recs or [])}
+    title = ("## Same-flow baseline comparison: Gemmlet vs. Gemmini (8×8) and Vicuna RVV 1.0"
+             if rvv_by_plat else "## Same-flow baseline comparison: Gemmlet vs. Gemmini (8×8)")
+    rvv_intro = (
+        " Vicuna (`vicuna_engine`, `Zve32x` RVV 1.0 coprocessor at `VLEN = 256`, `VMEM_W = 128` — the same "
+        "128-bit memory port width as Gemmlet `T = 8`, 1 KiB VRF in flip-flops, 16 `17×17` multiplier blocks; "
+        "`bench/rvv/`) runs the `64×64×64` int8 → int32 GEMM (`vle8.v` + `8× vwmul.vx` + `8× vwadd.wv`)."
+        if rvv_by_plat else ""
+    )
+    out = [title, "",
+           "All designs synthesize, place, and route with the same OpenROAD-flow-scripts commit, PDK, "
+           "floorplan settings, seeds, and NAND2 gate equivalent (`bench/chipyard/gemmini/`, `bench/rvv/`). "
+           "Gemmlet (`T = 8`) and Gemmini (`leanConfig`) have 64 int8 MACs/cycle peak (8×8). Gemmini keeps its "
+           "16 KB scratchpad and 8 KB int32 accumulator in external black-box SRAM banks (`engine.py`) and "
+           "outputs scaled int8 C; Gemmlet keeps its 8×8 int32 accumulator in flip-flops inside the engine and "
+           "runs the 64×64×64 GEMM both as raw int32 (`t8_cpa`) and with its TFLite per-channel int8 epilogue "
+           "(`gemm64_epi`, `EPI_LANES = 2`: `t8_epi2` native ports, `t8_axi` with AXI4-Lite + AXI4 bus "
+           "adapters)." + rvv_intro, ""]
+    plats = list(dict.fromkeys([gm["platform"] for gm in gm_recs] + list(rvv_by_plat)))
+    gm_by_plat = {gm["platform"]: gm for gm in gm_recs}
+    for plat in plats:
+        gm = gm_by_plat.get(plat)
+        rv = rvv_by_plat.get(plat)
         peers = [r for r in gml_recs if r["platform"] == plat and r["config"] in ("t8_cpa", "t8_epi2", "t8_axi")]
         order = {"t8_cpa": 0, "t8_epi2": 1, "t8_axi": 2}
         peers.sort(key=lambda r: order.get(r["config"], 9))
@@ -470,17 +495,28 @@ def gemmini_section(gm_recs, gml_recs):
                 f"| {num(p['cycles'])} ({p['utilization'] * 100:.1f}%) "
                 f"| {p['power_w']['total'] * 1e3:.2f} mW | {p['pj_per_mac']:.3f} | {r['drc_errors']} |"
             )
-        gm_kge = gm["cell_area_um2"] / gm["nand2_um2"] / 1e3
-        gp = gm["power"]["gemm64"]
-        out.append(
-            f"| Gemmini `{gm['config']}` | `Gemmini` (RoCC + TileLink DMA, int8 scale; 24 KB spad+acc in SRAM) "
-            f"| {num(1e6 / gm['clock_period_ps'], 1)} MHz | {num(gm['fmax_hz'] / 1e6, 1)} MHz "
-            f"| {num(gm['setup_ws_ps'])} ps | {area_str(gm['cell_area_um2'])} | {num(gm_kge, 1)} "
-            f"| {num(gm['flops'])} | {num(gp['gemm_cycles'])} ({gp['utilization_gemm'] * 100:.1f}%) "
-            f"| {gp['power_w']['total'] * 1e3:.2f} mW | {gp['pj_per_mac']:.3f} | {gm['drc_errors']} |"
-        )
-        if gm.get("sram") and "sram" in gp:
-            ms = gm["sram"]
+        if gm:
+            gm_kge = gm["cell_area_um2"] / gm["nand2_um2"] / 1e3
+            gp = gm["power"]["gemm64"]
+            out.append(
+                f"| Gemmini `{gm['config']}` | `Gemmini` (RoCC + TileLink DMA, int8 scale; 24 KB spad+acc in SRAM) "
+                f"| {num(1e6 / gm['clock_period_ps'], 1)} MHz | {num(gm['fmax_hz'] / 1e6, 1)} MHz "
+                f"| {num(gm['setup_ws_ps'])} ps | {area_str(gm['cell_area_um2'])} | {num(gm_kge, 1)} "
+                f"| {num(gm['flops'])} | {num(gp['gemm_cycles'])} ({gp['utilization_gemm'] * 100:.1f}%) "
+                f"| {gp['power_w']['total'] * 1e3:.2f} mW | {gp['pj_per_mac']:.3f} | {gm['drc_errors']} |"
+            )
+        if rv:
+            rv_kge = rv["cell_area_um2"] / rv["nand2_um2"] / 1e3
+            rp = rv["power"]["gemm64"]
+            out.append(
+                f"| Vicuna `{rv['config']}` | `vicuna_engine` (CV-X-IF + 128-bit VLSU, int32 C; 1 KB VRF in flops) "
+                f"| {num(1e6 / rv['clock_period_ps'], 1)} MHz | {num(rv['fmax_hz'] / 1e6, 1)} MHz "
+                f"| {num(rv['setup_ws_ps'])} ps | {area_str(rv['cell_area_um2'])} | {num(rv_kge, 1)} "
+                f"| {num(rv['flops'])} | {num(rp['gemm_cycles'])} ({rp['utilization_gemm'] * 100:.1f}%) "
+                f"| {rp['power_w']['total'] * 1e3:.2f} mW | {rp['pj_per_mac']:.3f} | {rv['drc_errors']} |"
+            )
+        ms = (gm.get("sram") if gm else None) or (rv.get("sram") if rv else None)
+        if ms and ((gm and "sram" in gm["power"]["gemm64"]) or (rv and rv["power"]["gemm64"].get("sram"))):
             out += ["", f"### {plat} — Engine + SRAM (`{ms['cell']}`, {ms['access_pj']:.1f} pJ/access)", "",
                     "| Design | SRAM macros (macro area) | Macro accesses (64³) | SRAM pJ/MAC "
                     "| Engine pJ/MAC | Engine + SRAM pJ/MAC | TOPS/W |",
@@ -499,13 +535,24 @@ def gemmini_section(gm_recs, gml_recs):
                     f"| Gemmlet `{r['config']}` ({wl_key}) | {n_mac} operand port slice ({area_str(rs['area_um2'] * n_mac)}) "
                     f"| {num(m_acc)} | {s_pj:.3f} | {p['pj_per_mac']:.3f} | {t_pj:.3f} | {2 / t_pj:.3f} |"
                 )
-            gs = gp["sram"]
-            gt_pj = gp["pj_per_mac"] + gs["pj_per_mac"]
-            out.append(
-                f"| Gemmini `{gm['config']}` | {gs['macros']} spad + acc ({area_str(ms['area_um2'] * gs['macros'])}) "
-                f"| {num(gs['macro_accesses'])} | {gs['pj_per_mac']:.3f} | {gp['pj_per_mac']:.3f} "
-                f"| {gt_pj:.3f} | {2 / gt_pj:.3f} |"
-            )
+            if gm and "sram" in gm["power"]["gemm64"]:
+                gp = gm["power"]["gemm64"]
+                gs = gp["sram"]
+                gt_pj = gp["pj_per_mac"] + gs["pj_per_mac"]
+                out.append(
+                    f"| Gemmini `{gm['config']}` | {gs['macros']} spad + acc ({area_str(ms['area_um2'] * gs['macros'])}) "
+                    f"| {num(gs['macro_accesses'])} | {gs['pj_per_mac']:.3f} | {gp['pj_per_mac']:.3f} "
+                    f"| {gt_pj:.3f} | {2 / gt_pj:.3f} |"
+                )
+            if rv and rv["power"]["gemm64"].get("sram"):
+                rp = rv["power"]["gemm64"]
+                rvs = rp["sram"]
+                rt_pj = rp["pj_per_mac"] + rvs["pj_per_mac"]
+                out.append(
+                    f"| Vicuna `{rv['config']}` | {rvs['macros']} operand port slice ({area_str(ms['area_um2'] * rvs['macros'])}) "
+                    f"| {num(rvs['macro_accesses'])} | {rvs['pj_per_mac']:.3f} | {rp['pj_per_mac']:.3f} "
+                    f"| {rt_pj:.3f} | {2 / rt_pj:.3f} |"
+                )
         out.append("")
     return out
 
@@ -513,6 +560,7 @@ def gemmini_section(gm_recs, gml_recs):
 def write_results():
     recs = [json.loads(f.read_text()) for f in sorted(RECORDS.glob("*/*.json"))]
     gm_recs = [json.loads(f.read_text()) for f in sorted(GEMMINI_RECORDS.glob("*.json"))] if GEMMINI_RECORDS.exists() else []
+    rvv_recs = [json.loads(f.read_text()) for f in sorted(RVV_RECORDS.glob("*.json"))] if RVV_RECORDS.exists() else []
     order = {"sky130hd": 0, "asap7": 1}
     recs.sort(key=lambda r: (order.get(r["platform"], 9), r["params"]["T"], r["config"]))
     lock_plats = {}
@@ -553,8 +601,8 @@ def write_results():
     for plat in dict.fromkeys(r["platform"] for r in recs):
         fill_pct = lock_plats.get(plat, {}).get("core_row_fill_pct")
         out += platform_section(plat, [r for r in recs if r["platform"] == plat], row_fill_pct=fill_pct)
-    if gm_recs:
-        out += gemmini_section(gm_recs, recs)
+    if gm_recs or rvv_recs:
+        out += gemmini_section(gm_recs, recs, rvv_recs)
     RESULTS.write_text("\n".join(out).rstrip() + "\n")
     print(f"[results] wrote {RESULTS.relative_to(ROOT)} ({len(recs)} runs)")
 

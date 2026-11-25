@@ -54,7 +54,57 @@ def activations(net: tr.Net, op: dict) -> list:
     return op["inputs"][:2] if op["kind"] == "ADD" else op["inputs"][:1]
 
 
-def run(net: tr.Net, seed: int, tile: int):
+def run_depthwise_on_core(net: tr.Net, op: dict, x: np.ndarray, tile: int):
+    """Runs DEPTHWISE_CONV_2D on the core via channel-grouped block-diagonal B (sw/gml.c
+    gml_depthwise_run): groups of grp = tile // 2 channels use the T x (T/2) x 2 half-column
+    outer-product shape plus hardware MODE[9] per-channel requantization."""
+    i_in, i_w, i_b = op["inputs"][:3]
+    o = op["outputs"][0]
+    (s_in,), (zp_in,) = net.q(i_in)
+    w_scales, _ = net.q(i_w)
+    (s_out,), (zp_out,) = net.q(o)
+    w = net.const(i_w).astype(np.int8)[0]                # kh x kw x c
+    _, h, wd, c = x.shape
+    kh, kw, _ = w.shape
+    sh, sw = op["options"]["stride"]
+    if op["options"]["padding"] == "same":
+        (ho, ph), (wo, pw) = tr.same_padding(h, kh, sh), tr.same_padding(wd, kw, sw)
+    else:
+        ho, wo, ph, pw = (h - kh) // sh + 1, (wd - kw) // sw + 1, 0, 0
+    xp = np.full((h + kh + sh * ho, wd + kw + sw * wo, c), zp_in, np.int8)
+    xp[ph:ph + h, pw:pw + wd] = x[0]
+    m = ho * wo
+    khw = kh * kw
+    w2 = w.reshape(khw, c)
+    raw_bias = net.const(i_b).astype(np.int64) if i_b >= 0 else np.zeros(c, np.int64)
+    bias = tr.wrap32(raw_bias - zp_in * w2.astype(np.int64).sum(0))
+    m0, shift = tr.multipliers(s_in, w_scales, s_out, c)
+    lo, hi = tr.act_range(op["options"]["activation"], s_out, zp_out)
+
+    grp = tile // 2
+    out = np.zeros((m, c), np.int8)
+    tot_cycles = 0
+    tot_host_bytes = 0
+    for c0 in range(0, c, grp):
+        g_ch = min(grp, c - c0)
+        patches = np.stack([xp[oy * sh:oy * sh + kh, ox * sw:ox * sw + kw, c0:c0 + g_ch].reshape(-1)
+                            for oy in range(ho) for ox in range(wo)])
+        b_blk = np.zeros((khw * g_ch, g_ch), np.int8)
+        for tap in range(khw):
+            for ch in range(g_ch):
+                b_blk[tap * g_ch + ch, ch] = w2[tap, c0 + ch]
+        epi = dict(bias=bias[c0:c0 + g_ch], m0=m0[c0:c0 + g_ch], shift=shift[c0:c0 + g_ch],
+                   zp=zp_out, act_min=lo, act_max=hi, rounding="double")
+        p = Params(tile=tile, out_bytes=1, out_shift=0, walk_cols=walk_cols(m, tile))
+        yc, st = run_gemm(patches, b_blk, p, epi=epi)
+        assert st.error == 0
+        out[:, c0:c0 + g_ch] = yc
+        tot_cycles += st.cycles
+        tot_host_bytes += len(pack_a(patches, kp(khw * g_ch), tile)) + m * g_ch
+    return out.reshape(1, ho, wo, c), tot_cycles, tot_host_bytes
+
+
+def run(net: tr.Net, seed: int, tile: int, depthwise_core: bool = False):
     """Runs one input through the network. Returns (rows, mismatches): one row per op."""
     val = {net.inputs[0]: net.golden(seed, net.inputs[0])}
     rows, bad = [], []
@@ -80,6 +130,15 @@ def run(net: tr.Net, seed: int, tile: int):
             row.update(where="core", m=m, n=n, k=kk, macs=m * n * kk, cycles=s.cycles, rounding=g.epi["rounding"],
                        util=m * n * kk / (s.cycles * tile * tile), walk="cols" if p.walk_cols else "rows",
                        host_bytes=len(pack_a(g.a, kp(kk), tile)))      # im2col fused into packing (gml_pack_a_conv)
+        elif depthwise_core and op["kind"] == "DEPTHWISE_CONV_2D":
+            y, dw_cyc, dw_hb = run_depthwise_on_core(net, op, x[0], tile)
+            kh, kw, cin = net.tensors[op["inputs"][1]]["shape"][1:4]
+            m_dw = y.size // cin
+            if not np.array_equal(y, net.golden(seed, o)):
+                bad.append((k, "DEPTHWISE_CONV_2D on core vs TFLite"))
+            row.update(where="core", m=m_dw, n=cin, k=kh * kw * (tile // 2), macs=y.size * kh * kw,
+                       cycles=dw_cyc, rounding="double", util=(y.size * kh * kw) / (dw_cyc * tile * tile),
+                       walk="cols" if walk_cols(m_dw, tile) else "rows", host_bytes=dw_hb)
         else:
             y = host_op(net, op, x)
             row.update(where="host", macs=0)
@@ -164,6 +223,30 @@ def report(names=tr.NETS) -> str:
            "written once.", ""]
     for name in names:
         out += section(name, tr.load(name))
+    dscnn = tr.load("dscnn")
+    out += ["## Depthwise convolution offload via block-diagonal B (`gml_depthwise_run`)", "",
+            "Optional 100%-compute offload for MCU targets (`sw/gml.c` `gml_depthwise_run`): each "
+            "`DEPTHWISE_CONV_2D` layer partitions its `C` channels into groups of `T / 2` channels "
+            "and runs on the unmodified outer-product core (`T × (T/2) × 2` shape + hardware `MODE[9]` "
+            "per-channel TFLite requantization) with an ~8 KiB SRAM workspace.", "",
+            "| Tile | Engine + depthwise ops on core | Bit-exact vs TFLite | Depthwise core cycles (4 ops) "
+            "| Total core cycles (all 10 MAC ops) | Scalar RV32IMC depthwise (~8 cyc/MAC + requant) |",
+            "| --- | ---: | --- | ---: | ---: | ---: |"]
+    for tile in TILES:
+        res_dw = [run(dscnn, s, tile, depthwise_core=True) for s in dscnn.seeds]
+        bad_dw = [b for _, bb in res_dw for b in bb]
+        rows_dw = res_dw[0][0]
+        dw_cyc = sum(r["cycles"] for r in rows_dw if r["kind"] == "DEPTHWISE_CONV_2D")
+        all_cyc = sum(r.get("cycles", 0) for r in rows_dw)
+        dw_macs = sum(r["macs"] for r in rows_dw if r["kind"] == "DEPTHWISE_CONV_2D")
+        dw_out = sum(dscnn.tensors[dscnn.ops[r["idx"]]["outputs"][0]]["shape"][1]
+                     * dscnn.tensors[dscnn.ops[r["idx"]]["outputs"][0]]["shape"][2]
+                     * dscnn.tensors[dscnn.ops[r["idx"]]["outputs"][0]]["shape"][3]
+                     for r in rows_dw if r["kind"] == "DEPTHWISE_CONV_2D")
+        rv_est = 8 * dw_macs + 24 * dw_out
+        ok_txt = f"yes ({sum(len(r) for r, _ in res_dw)} tensors)" if not bad_dw else f"NO: {bad_dw}"
+        out.append(f"| T = {tile} | 10 / 10 (100% MACs) | {ok_txt} | {dw_cyc:,} | {all_cyc:,} | ~{rv_est:,} |")
+    out.append("")
     out += ["## Notes", "",
             "**Rounding.** TFLite's reference int8 kernels do not all round the same way: in the "
             "LiteRT build used here (ai-edge-litert 2.1.6) `CONV_2D` uses the default "

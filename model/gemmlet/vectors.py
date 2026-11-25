@@ -93,7 +93,8 @@ def main(argv=None):
     ap.add_argument("--port-bytes", type=int, default=0, help="0 = 2 x tile")
     ap.add_argument("--mem-latency", type=int, default=2)
     ap.add_argument("--fifo-depth", type=int, default=8)
-    ap.add_argument("--mac-pipe", type=int, default=2, choices=(1, 2))
+    ap.add_argument("--mac-pipe", type=int, default=2, choices=(1, 2, 3))
+    ap.add_argument("--k-depth", type=int, default=1, choices=(1, 2))
     ap.add_argument("--shared-port", action="store_true")
     ap.add_argument("--panel-bytes", type=int, default=0)
     ap.add_argument("--walk-cols", action="store_true", help="column-major tile walk (MODE[8])")
@@ -115,7 +116,8 @@ def main(argv=None):
 
     a, b = rand((args.m, args.k), args.a), rand((args.k, args.n), args.b)
     p = Params(tile=args.tile, port_bytes=args.port_bytes, mem_latency=args.mem_latency,
-               fifo_depth=args.fifo_depth, mac_pipe=args.mac_pipe, shared_port=args.shared_port,
+               fifo_depth=args.fifo_depth, mac_pipe=args.mac_pipe, k_depth=args.k_depth,
+               shared_port=args.shared_port,
                panel_bytes=args.panel_bytes, out_bytes=1 if (args.out_int8 or args.chain_c) else 4,
                out_shift=args.out_shift, chain_c=args.chain_c, wr_ack=args.wr_ack,
                wr_resp_latency=args.wr_resp_latency, wr_out_max=args.wr_out_max,

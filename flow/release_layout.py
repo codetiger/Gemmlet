@@ -136,11 +136,14 @@ def main() -> int:
     # 4. Compute SHA-256 hashes of all locked silicon files
     gm_dir = ROOT / "bench" / "chipyard" / "gemmini" / "records"
     gm_records = sorted(p.relative_to(ROOT) for p in gm_dir.glob("*.json")) if gm_dir.exists() else []
+    rvv_dir = ROOT / "bench" / "rvv" / "records"
+    rvv_records = sorted(p.relative_to(ROOT) for p in rvv_dir.glob("*.json")) if rvv_dir.exists() else []
     tracked_paths = [
         Path("flow/tcl/constraint.sdc"),
         Path("flow/tcl/io_constraints.tcl"),
         *sorted(p.relative_to(ROOT) for p in (ROOT / "flow" / "records").glob("*/*.json")),
         *gm_records,
+        *rvv_records,
         Path("ui/data/chip_asap7.js"),
         Path("ui/data/chip_sky130hd.js"),
     ]

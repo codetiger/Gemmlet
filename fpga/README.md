@@ -23,95 +23,74 @@ Synthesis at T = 8 (`EPI_LANES = 0` baseline, Yosys 0.70+post):
 | `t8_shared` | `ACC_FORM=1`, `SHARED_PORT=1` | 18,423 | 8,564 | 2,340 | 64 |
 | `t8_csa` | `ACC_FORM=0` (carry-save) | 33,314 | 12,531 | 853 | 64 |
 
-`t8_cpa` is 23% of the 85F's 83,640 LUT4 and 41% of its 156 multipliers, with one `MULT18X18D` per 9×9 multiplier (flip-flops are within a few flags of the 8,571 ASIC `t8_cpa` record in `flow/results.md`, measured before the 8 lazy-clear zero flags). Carry-save costs 14,366 more LUT4 and 3,968 more flip-flops than the default adder, which is why the plain adder is the default (spec §10.2).
+`t8_cpa` is 23% of the 85F's 83,640 LUT4 and 41% of its 156 multipliers, with one `MULT18X18D` per 9×9 multiplier (historical v0.1 synthesis check). Carry-save costs 14,366 more LUT4 and 3,968 more flip-flops than the default adder, which is why the plain adder is the default (spec §10.2).
 
 These are synthesis-only figures: `nextpnr-ecp5` place and route has not been run, so there is no Fmax or utilization result here yet. They are not area, power or a board result.
 
 ## Tang Nano 20K board (GW2AR-18, open tools)
 
-`fpga/tangnano20k/` runs the core on a Sipeed Tang Nano 20K: `gml_top` at T = 4 with a 64 KiB
-block-RAM operand memory and a UART command bridge to the host (`rtl/gmlb_board.sv`, `rtl/gmlb_bridge.sv`,
-`rtl/gmlb_uart.sv`; pins in `board.cst`). The core's RTL is unchanged. The board's memory answers a
-read the next cycle and takes a write in its grant cycle, the regression's SRAM latency 1, so the
-host (`fpga/tangnano20k/host/gml_board.py`) runs the regression's own case lists (`verif/test_rtl.py`) on the
-board and checks every case as the regression does: the final memory equals the cycle model's,
-the five `PERF_*` counters equal the model's `Stats` (`PERF_CYCLES` is the cycle count, so the run
-is cycle-exact on silicon), and `STATUS`'s error code is the model's. Cases that need grant
-back-pressure or another memory latency are skipped. This is functional and timing validation on
-an FPGA, not a PPA result.
+`fpga/tangnano20k/` runs the core on a Sipeed Tang Nano 20K: `gml_top` at T = 4 (`EPI_LANES = 2`,
+`LOAD_C = 1`, `BANKS = 1`, `FIFO_DEPTH = 2`, `MACQ_DEPTH = 2`, `CLK_GATE = 0`) with a **92 KiB**
+block-RAM operand memory (all 46 / 46 GW2AR-18 BSRAMs: `32 DPB + 12 DPX9B + 2 SDPX9B` spanning
+`0x00000..0x16FFF`) and a LUT-RAM (`8 RAM16SDP4`) UART command bridge to the host
+(`rtl/gmlb_board.sv`, `rtl/gmlb_bridge.sv`, `rtl/gmlb_uart.sv`; pins in `board.cst`). The core's
+`rtl/` is unchanged. Moving the bridge's 64-byte frame buffer from flip-flops to `RAM16SDP4` SSRAM
+and synthesising with `-nowidelut` frees ~5,400 LUT4 slots, fitting the full `EPI_LANES = T / 2 = 2`
+TFLite epilogue, `LOAD_C = 1` in-core `C += A × B` accumulate, and 92 KiB BSRAM at 81.9% LUT4.
+
+The board's memory answers a read the next cycle and takes a write in its grant cycle (the
+regression's SRAM latency 1, model `mem_latency = 2`), so the host (`fpga/tangnano20k/host/gml_board.py`)
+runs the regression's case lists, full end-to-end MLPerf Tiny DS-CNN and ResNet-8 inferences
+(`e2e`), and long seeded fuzz soaks (`soak`), checking every run three ways: final memory bit-exact
+against `GemmletCore` (and TFLite's golden tensors on `e2e`), all five `PERF_*` counters equal to
+`Stats` (`PERF_CYCLES` is cycle-exact), and `STATUS` error codes equal to the model's.
 
 ```
-python3 fpga/tangnano20k/board.py all board              # Yosys synth_gowin, nextpnr-himbaechel, gowin_pack, load to SRAM
-python3 fpga/tangnano20k/host/gml_board.py info          # ID, HW_CONFIG, HW_CONFIG2 over the UART
-python3 fpga/tangnano20k/host/gml_board.py regress t4 t4_epi  # regression case lists on the board
-python3 fpga/tangnano20k/sim/sim_board.py t4             # the same host code against the board design in Verilator
+python3 fpga/tangnano20k/board.py all board                  # synth_gowin -nowidelut, nextpnr-himbaechel, gowin_pack, load
+python3 fpga/tangnano20k/board.py all board --mhz 31.5       # synthesize core clock above 27 MHz via Gowin rPLL
+python3 fpga/tangnano20k/host/gml_board.py info              # ID, HW_CONFIG, HW_CONFIG2, HW_CONFIG3 over UART
+python3 fpga/tangnano20k/host/gml_board.py e2e dscnn resnet8 # full MLPerf Tiny DS-CNN & ResNet-8 end-to-end
+python3 fpga/tangnano20k/host/gml_board.py soak --count 200  # seeded fuzz + LOAD_C + epilogue + W4 + chaining soak
+python3 fpga/tangnano20k/host/gml_board.py regress t4 t4_epi # regression case lists on the board
+python3 fpga/tangnano20k/sim/sim_board.py e2e:dscnn e2e:resnet8 soak:15  # exact bit-level UART board co-sim in Verilator
 ```
 
-The link is the onboard BL616 USB-UART bridge at 115,200 baud. The BL616 loses data with more
-than about 64 bytes in flight (`fpga/tangnano20k/host/smoke.py` and the `smoke` design measure it: 1 MiB
-echoed without error in 64-byte chunks, data lost from 96-byte chunks up), so the bridge takes
-CRC-checked frames of at most 64 bytes and the host waits for each reply.
+The link is the onboard BL616 USB-UART bridge at 115,200 baud (CRC-8 frames up to 64 bytes; commands
+`0x04`/`0x05` address `0..64 KiB` and `0x14`/`0x15` address `64..92 KiB`).
 
-Measured with Yosys 0.71+77, nextpnr-himbaechel 0.11.1-121, Apicula
-0.36.dev64 (OSS CAD Suite 20261122):
+Measured with OSS CAD Suite (`synth_gowin -abc9 -nowidelut`, `nextpnr-himbaechel`, `gowin_pack`):
 
 | | |
 | --- | --- |
-| Configuration | T = 4, `EPI_LANES = 1`, `FIFO_DEPTH = 4`, `MACQ_DEPTH = 3`, `CLK_GATE = 0`, split ports, 64 KiB memory |
-| Utilization | LUT4 17,804 / 20,736 (86%), ALU 2,354, DFF 5,435 (35%), BSRAM 32 / 46, MULT9X9 16, MULT18X18 4 |
-| Clock | 27 MHz crystal, no PLL; nextpnr Fmax 35.3 MHz |
-| Regression lists `t4`, `t4_epi`, `t4_w4`, `t4_walk_panel`, `t4_panel`, `t4_fuzz` | **715 / 715** cases pass all three checks (143 skipped: back-pressure or other latencies) |
-| Network layers (`t4_dscnn`, `t4_resnet8`, `t8_dscnn`, `t8_resnet8` lists) | **18 / 18** pass, C equal to the TFLite interpreter's tensors (5 ResNet-8 layers need more than 64 KiB: skipped) |
-| 64 × 64 × 64 GEMM | 16,410 cycles, as the model (99.8% of the 16 MACs per cycle) |
+| Configuration | T = 4, `EPI_LANES = 2`, `LOAD_C = 1`, `BANKS = 1`, `FIFO_DEPTH = 2`, `MACQ_DEPTH = 2`, `CLK_GATE = 0`, split ports, **92 KiB** memory |
+| Utilization (`27.0 MHz`) | LUT4 16,982 / 20,736 (81.9%), ALU 2,828, DFF 4,674 (30%), BSRAM **46 / 46 (100%)**, RAM16SDP4 8 / 648, MULT9X9 16, MULT18X18 8 |
+| Clock & rPLL sweep | 27.0 MHz crystal bypass: nextpnr Fmax **34.9 MHz**; `--mhz 31.5` (`rPLL` `27 × 7 / 6`, `rPLL 1 / 2`, LUT4 17,120 = 82.6%): Fmax **34.1 MHz** (timing met) |
+| MLPerf Tiny DS-CNN (`e2e dscnn`) | **PASS** bit-exact against TFLite across all layers (6 core ops, 6 unsplit runs, **201,200** exact core cycles = 7.45 ms core time at 27 MHz, 6.39 ms at 31.5 MHz) |
+| MLPerf Tiny ResNet-8 (`e2e resnet8`) | **PASS** bit-exact against TFLite across all 10 core ops in 92 KiB (ops 5 & 9 run unsplit > 64 KiB; ops 1 & 2 tile `M = 1024` as `2 × 512`; 12 core dispatches, **894,331** exact core cycles = 33.12 ms core time at 27 MHz) |
+| Fuzz & feature soak (`soak`) | Seeded fuzz + `LOAD_C` (`c_init`) + `MODE[9]`/`MODE[10]` epilogue + 4-bit B + `MODE[12]` chaining verified cycle-exact against `GemmletCore` |
 
-With `EPI_LANES = T / 2 = 2` the design does not place (LUT4 79% plus ALU 19%: nextpnr
-finds no legal placement), so the board build uses one lane; the host reads the lane count from
-`HW_CONFIG2` and the model predicts the cycles for it. T = 8 needs about 160% of the device's
-logic and does not fit.
-
-The onboard BL616 also carries JTAG, and it sometimes stops answering after the first SRAM load
-of a session (`openFPGALoader --detect` then finds no device) until the board is replugged.
-`board.py load` gives up after 180 s instead of hanging; `--jtag-hz` lowers the JTAG clock.
+**JTAG second-load note (BL616 bridge):** Early Tang Nano 20K onboard BL616 USB-JTAG firmware
+locks up its JTAG state machine after the first SRAM load of a USB session (`openFPGALoader --detect`
+either times out or returns `0xFFFFFF`). `board.py load` runs a 5-second pre-flight `--detect`
+check so a locked BL616 fails immediately with actionable recovery guidance instead of hanging for
+180 s, and accepts `--jtag-hz 1000000` (slower TCK) or `--cable dirtyJtag` (an external RP2040
+DirtyJTAG probe wired to the header JTAG pins, or updating the onboard BL616 to Sipeed firmware
+`>= 20250123` / `bl616_dirtyjtag`) for unlimited back-to-back reloads without USB replugging.
 
 ### AXI board: `gml_axi_mem` on the in-package SDRAM
 
 The `axi` design (`gmlb_axi_board.sv`) is the hardware check of the AXI adapters: `gml_top_axi`
-at T = 4 with its registers on AXI4-Lite (`gml_axil_regs`) and both memory ports through
-`gml_axi_mem` (AXI4, 64-bit data, `WR_ACK = 1`), whose slave is the GW2AR-18's in-package SDRAM
-(64 Mbit, 2M × 32): `gmlb_axi_sdram.sv` (AXI4 slave: INCR bursts beat by beat, R and B in
-order, IDs echoed, reads and writes alternate, plus a byte port for the host) on
-`gmlb_sdram.sv` (SDR controller: one 64-bit word per request as a burst of two columns, CAS
-latency 2, auto-precharge, refresh every 7.8 µs; the SDRAM clock is the inverted system clock).
-The open tools place the SDRAM's pins by name (`O_sdram_*`, `IO_sdram_dq`), with no constraints.
-The bridge is the same, with a handshake for the slower memory, and answers PING with version 2.
-
-The SDRAM's latency varies (refresh, one word in flight), so the host cannot expect the model's
-cycle count: on this board it runs every case of a list whatever timing the case was written
-for (grant stalls, write-response latencies), checks the final memory, C, `STATUS`'s error code
-and four PERF counters (instructions, MAC beats, reads, writes) against the model, and prints the
-cycle count next to the model's. A case that stops on an error is checked by its error code only,
-since how far it got depends on the timing. The build has no epilogue (`EPI_LANES = 0`, the
-default), so epilogue cases are skipped.
+at T = 4 (`BANKS = 2`, `LOAD_C = 1`, `EPI_LANES = 0`) with its registers on AXI4-Lite
+(`gml_axil_regs`) and both memory ports through `gml_axi_mem` (AXI4, 64-bit data, `WR_ACK = 1`)
+driving the GW2AR-18's in-package 64 Mbit SDRAM (`gmlb_axi_sdram.sv` + `gmlb_sdram.sv`).
 
 ```
 python3 fpga/tangnano20k/board.py all axi
-python3 fpga/tangnano20k/host/gml_board.py memtest
-python3 fpga/tangnano20k/host/gml_board.py regress t4 t4_w4 t4_walk_panel t4_panel t4_fuzz
-python3 fpga/tangnano20k/sim/sim_board.py axi t4         # the same in Verilator, with an SDRAM model
+python3 fpga/tangnano20k/board.py all axi_burst
+python3 fpga/tangnano20k/sim/sim_board.py axi              # Verilator co-sim with timing-checked SDRAM model
 ```
-
-`fpga/tangnano20k/sim/sim_board.py axi` runs the design against `fpga/tangnano20k/sim/gmlb_sdram_model.sv`, which
-stops the simulation on any command or timing the SDRAM does not allow (init order, bank state,
-tRCD, tRP, tRC, tWR, tRFC, the refresh interval).
-
-Measured with the same open Gowin toolchain:
 
 | | |
 | --- | --- |
-| Configuration | `gml_top_axi` T = 4, `EPI_LANES = 0`, `FIFO_DEPTH = 4`, `MACQ_DEPTH = 3`, `MAX_OUT = 4`, `CLK_GATE = 0`, single-beat reads |
-| Utilization | LUT4 16,555 / 20,736 (80%), ALU 2,060, DFF 5,320 (34%), MULT9X9 16, IOB 33 + 32 bidirectional |
-| Clock | 27 MHz; nextpnr Fmax 32.9 MHz |
-| SDRAM memory test | 64 KiB × 3 patterns, 0 bad bytes |
-| Regression lists `t4`, `t4_w4`, `t4_walk_panel`, `t4_panel`, `t4_fuzz` | **561 / 561** pass (150 epilogue cases skipped); 2.2–14× the model's cycles (median 7.2×) |
-| `axi_burst` (read bursts: `BURST_BEATS = 2`, `LINES = 2`) | LUT4 17,228 (83%), DFF 5,814, Fmax 28.9 MHz; memory test clean, the same lists **561 / 561** (median 6.9× the model's cycles). 4-beat bursts into 4 line slots do not place (LUT4 87%, no legal placement) |
-
+| `axi` (`BURST_BEATS = 1`, `BANKS = 2`, `LOAD_C = 1`) | LUT4 15,835 / 20,736 (76.4%), ALU 2,318, DFF 5,073 (33%), RAM16SDP4 8 / 648, MULT9X9 16, Fmax **33.7 MHz** |
+| `axi_burst` (`BURST_BEATS = 2`, `LINES = 2`, `LOAD_C = 1`) | LUT4 16,796 / 20,736 (81.0%), ALU 2,452, DFF 5,594 (36%), RAM16SDP4 8 / 648, MULT9X9 16, Fmax **31.0 MHz** |

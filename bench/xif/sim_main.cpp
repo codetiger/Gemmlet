@@ -1,15 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
 // SPDX-License-Identifier: Apache-2.0
 //
-// Verilator C++ driver for gml_cv32e40x_soc (bench/xif/).
+// Verilator C++ driver for gml_cv32e40x_soc / gml_cva6_soc (bench/xif/).
 #include <cstdint>
 #include <cstdio>
-#include "Vgml_cv32e40x_soc.h"
+#ifndef TOP_HEADER
+#define TOP_HEADER "Vgml_cv32e40x_soc.h"
+#endif
+#ifndef TOP_CLASS
+#define TOP_CLASS Vgml_cv32e40x_soc
+#endif
+#include TOP_HEADER
 #include "verilated.h"
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
-    Vgml_cv32e40x_soc top;
+    TOP_CLASS top;
     top.clk_i = 0;
     top.rst_ni = 0;
     for (int i = 0; i < 8; i++) {

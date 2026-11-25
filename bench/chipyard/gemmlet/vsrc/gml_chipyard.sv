@@ -98,6 +98,7 @@ module gml_chipyard #(
   assign s_rlast = 1'b1;
 
   localparam int BEATS = 4;
+  logic m_aruser_unused, m_awuser_unused;
   gml_top_axi #(.T(T), .BURST_BEATS(BEATS), .ADDR_W(12), .ID_W(MID_W), .LINES(LINES), .WR_IDS(WR_IDS),
                .FIFO_DEPTH(FIFO_DEPTH), .MAX_OUT(MAX_OUT), .EPI_LANES(EPI_LANES)) u_gml (
       .clk_i(clock), .rst_ni(!reset), .test_en_i(1'b0),
@@ -109,11 +110,13 @@ module gml_chipyard #(
       .irq_o(irq),
       .m_arid_o(m_arid), .m_araddr_o(m_araddr), .m_arlen_o(m_arlen), .m_arsize_o(m_arsize),
       .m_arburst_o(m_arburst), .m_arprot_o(m_arprot), .m_arcache_o(m_arcache), .m_arqos_o(m_arqos),
-      .m_arregion_o(m_arregion), .m_arvalid_o(m_arvalid), .m_arready_i(m_arready), .m_rid_i(m_rid),
+      .m_arregion_o(m_arregion), .m_aruser_o(m_aruser_unused),
+      .m_arvalid_o(m_arvalid), .m_arready_i(m_arready), .m_rid_i(m_rid),
       .m_rdata_i(m_rdata), .m_rresp_i(m_rresp), .m_rlast_i(m_rlast), .m_rvalid_i(m_rvalid), .m_rready_o(m_rready),
       .m_awid_o(m_awid), .m_awaddr_o(m_awaddr), .m_awlen_o(m_awlen), .m_awsize_o(m_awsize),
       .m_awburst_o(m_awburst), .m_awprot_o(m_awprot), .m_awcache_o(m_awcache), .m_awqos_o(m_awqos),
-      .m_awregion_o(m_awregion), .m_awvalid_o(m_awvalid), .m_awready_i(m_awready),
+      .m_awregion_o(m_awregion), .m_awuser_o(m_awuser_unused),
+      .m_awvalid_o(m_awvalid), .m_awready_i(m_awready),
       .m_wdata_o(m_wdata), .m_wstrb_o(m_wstrb), .m_wlast_o(m_wlast), .m_wvalid_o(m_wvalid), .m_wready_i(m_wready),
       .m_bid_i(m_bid), .m_bresp_i(m_bresp), .m_bvalid_i(m_bvalid), .m_bready_o(m_bready));
 
@@ -159,6 +162,6 @@ module gml_chipyard #(
 
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused;
-  assign unused = ^{s_awaddr[31:12], s_araddr[31:12]};
+  assign unused = ^{s_awaddr[31:12], s_araddr[31:12], m_aruser_unused, m_awuser_unused};
   /* verilator lint_on UNUSEDSIGNAL */
 endmodule

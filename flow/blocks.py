@@ -39,7 +39,7 @@ BLOCKS = [
 BLOCK_NAMES = [b for b, _ in BLOCKS]
 
 _RULES = [
-    (r"^u_core\.u_array\.(g_qi|g_pipe2|g_pipe1|prod_)", "array_mult"),
+    (r"^u_core\.u_array\.(g_qi|g_s1_pipe|g_pipe2|g_pipe1|prod_)", "array_mult"),
     (r"^u_core\.u_array\.(g_i_acc|g_bank_cg|sum[01]|car[01])", "array_acc"),
     (r"^u_core\.u_array\.(rs|rc|cs|cc|rd_val|rd_cval|rd_csum|rd_ccar|base|g_drain|g_cdrain|g_c_rd|g_cmask)", "drain"),
     (r"^u_core\.u_array\.", "array_ctl"),

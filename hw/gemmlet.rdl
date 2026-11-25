@@ -1,0 +1,121 @@
+// SPDX-FileCopyrightText: 2026 Harishankar Narayanan
+// SPDX-License-Identifier: Apache-2.0
+//
+// SystemRDL 2.0 register description for Gemmlet (`rtl/core/gml_regs.sv`, `docs/specification.md` §6.4).
+// 4 KiB peripheral window (`0x000..0xFFF`), 32-bit little-endian registers.
+
+addrmap gemmlet_regs #(
+    longint unsigned PROG_WORDS = 16
+) {
+    name = "Gemmlet Matrix Coprocessor";
+    desc = "Parameterized int8 outer-product matrix coprocessor for RISC-V SoCs.";
+    default regwidth = 32;
+    default accesswidth = 32;
+    default sw = r;
+    default hw = r;
+
+    reg {
+        name = "Device Identification";
+        field { desc = "ASCII 'GM' (0x474D) + architecture revision 0x0001."; } ID[31:0] = 32'h474D0001;
+    } ID @ 0x000;
+
+    reg {
+        name = "Hardware Configuration 1";
+        field { desc = "Output tile dimension T (T x T accumulator tile)."; hw = w; } TILE[7:0];
+        field { desc = "Operand FIFO depth in port words (QA / QB)."; hw = w; } FIFO_DEPTH[15:8];
+        field { desc = "MAC command queue depth."; hw = w; } MACQ_DEPTH[19:16];
+        field { desc = "1 when drain writes share the read port."; hw = w; } SHARED_PORT[20:20];
+        field { desc = "1 when ADDR_HI (0x01C) extends addresses above 32 bits."; hw = w; } ADDR_HI_EN[21:21];
+        field { desc = "1 when single-bank accumulator profile (BANKS = 1)."; hw = w; } SINGLE_BANK[22:22];
+        field { desc = "1 when MODE[12] chaining output layout is synthesized."; hw = w; } CHAIN_C[23:23];
+        field { desc = "Program buffer capacity in 32-bit words (PROG_BYTES / 4)."; hw = w; } PROG_WORDS_F[31:24];
+    } HW_CONFIG @ 0x004;
+
+    reg {
+        name = "Control";
+        field { sw = w; singlepulse; desc = "Start program execution from PC = 0 when idle."; } START[0:0] = 1'b0;
+        field { sw = w; singlepulse; desc = "Abort active run and discard in-flight reads."; } ABORT[1:1] = 1'b0;
+    } CTRL @ 0x008;
+
+    reg {
+        name = "Status";
+        field { hw = w; desc = "1 while the core is executing a program."; } BUSY[0:0];
+        field { hw = w; desc = "1 after program completion or error stop until next START/ABORT."; } DONE[1:1];
+        field { hw = w; desc = "1 if the run halted due to an architectural error."; } ERROR[2:2];
+        field { hw = w; desc = "1 if an interconnect bus error (SLVERR/DECERR) occurred."; } BUS_ERR[3:3];
+        field { hw = w; desc = "1 while BUSY or draining orphaned memory transactions."; } PENDING[4:4];
+        field { hw = w; desc = "Architectural error code (gml_err: 1..8)."; } ERR_CODE[11:8];
+    } STATUS @ 0x00C;
+
+    reg {
+        name = "Interrupt Enable";
+        field { sw = rw; desc = "Enable interrupt on DONE."; } DONE[0:0] = 1'b0;
+        field { sw = rw; desc = "Enable interrupt on ERROR."; } ERROR[1:1] = 1'b0;
+        field { sw = rw; desc = "Enable interrupt on BUS_ERR."; } BUS_ERR[2:2] = 1'b0;
+    } IRQ_EN @ 0x010;
+
+    reg {
+        name = "Interrupt Status";
+        field { sw = rw; onwrite = woclr; hw = w; desc = "Sticky DONE event (W1C)."; } DONE[0:0] = 1'b0;
+        field { sw = rw; onwrite = woclr; hw = w; desc = "Sticky ERROR event (W1C)."; } ERROR[1:1] = 1'b0;
+        field { sw = rw; onwrite = woclr; hw = w; desc = "Sticky BUS_ERR event (W1C)."; } BUS_ERR[2:2] = 1'b0;
+    } IRQ_STATUS @ 0x014;
+
+    reg {
+        name = "Hardware Configuration 2";
+        field { hw = w; desc = "MODE[8] column-major tile walk supported."; } WALK_COLS[0:0];
+        field { hw = w; desc = "MODE[9] TFLite int8 requantization epilogue synthesized."; } EPILOGUE[1:1];
+        field { hw = w; desc = "MODE[10] single-rounding epilogue supported."; } ROUND1[2:2];
+        field { hw = w; desc = "MODE[11] 4-bit B (W4A8) supported."; } B_INT4[3:3];
+        field { hw = w; desc = "1 when PERF_* counters are synthesized."; } PERF[4:4];
+        field { hw = w; desc = "1 when writes complete on explicit response (WR_ACK)."; } WR_ACK[5:5];
+        field { hw = w; desc = "1 when carry-save accumulator form (ACC_CSA) is selected."; } ACC_CSA[6:6];
+        field { hw = w; desc = "1 when single-stage MAC_PIPE = 1 is selected."; } MAC_PIPE1[7:7];
+        field { hw = w; desc = "Maximum outstanding writes when WR_ACK = 1."; } WR_OUT_MAX[15:8];
+        field { hw = w; desc = "log2(EPI_LANES) when EPILOGUE = 1."; } EPI_LANES_LOG2[19:16];
+        field { hw = w; desc = "Panel buffer size in W-byte port words."; } PANEL_WORDS[31:20];
+    } HW_CONFIG2 @ 0x018;
+
+    reg {
+        name = "Upper Physical Address";
+        field { sw = rw; desc = "Upper 32 bits of 64-bit DMA physical addresses (idle-writable)."; } ADDR_HI[31:0] = 32'h0;
+    } ADDR_HI @ 0x01C;
+
+    reg { name = "Busy Cycles Counter"; field { hw = w; } COUNT[31:0]; } PERF_CYCLES  @ 0x020;
+    reg { name = "Retired Instructions Counter"; field { hw = w; } COUNT[31:0]; } PERF_INSTRET @ 0x024;
+    reg { name = "MAC Beats Counter"; field { hw = w; } COUNT[31:0]; } PERF_BEATS   @ 0x028;
+    reg { name = "Read Vectors Counter"; field { hw = w; } COUNT[31:0]; } PERF_READS   @ 0x02C;
+    reg { name = "Write Vectors Counter"; field { hw = w; } COUNT[31:0]; } PERF_WRITES  @ 0x030;
+
+    reg {
+        name = "Hardware Configuration 3";
+        field { hw = w; desc = "OP_LOAD_C (0xA) in-core C += A*B accumulate synthesized."; } LOAD_C[0:0];
+        field { hw = w; desc = "log2(K_DEPTH) (0: D=1, 1: D=2)."; } K_DEPTH_LOG2[2:1];
+        field { hw = w; desc = "1 when 3-stage MAC_PIPE = 3 is selected."; } MAC_PIPE3[3:3];
+        field { hw = w; desc = "1 when MEM_ATTR (0x038) is implemented."; } HAS_MEM_ATTR[4:4];
+        field { hw = w; desc = "Implemented width of MEM_USER / AxUSER [0..32]."; } USER_W[10:5];
+    } HW_CONFIG3 @ 0x034;
+
+    reg {
+        name = "AXI Memory Bus Attributes";
+        field { sw = rw; desc = "AXI4 m_arprot_o / m_awprot_o (idle-writable)."; } AXPROT[2:0] = 3'h0;
+        field { sw = rw; desc = "AXI4 m_arcache_o / m_awcache_o (idle-writable)."; } AXCACHE[7:4] = 4'h0;
+        field { sw = rw; desc = "AXI4 m_arqos_o / m_awqos_o (idle-writable)."; } AXQOS[11:8] = 4'h0;
+        field { sw = rw; desc = "AXI4 m_arregion_o / m_awregion_o (idle-writable)."; } AXREGION[15:12] = 4'h0;
+    } MEM_ATTR @ 0x038;
+
+    reg {
+        name = "AXI Memory User Sideband";
+        field { sw = rw; desc = "AXI4 m_aruser_o / m_awuser_o (IOMMU device_id / WorldGuard WGID / SMMU StreamID)."; } AXUSER[31:0] = 32'h0;
+    } MEM_USER @ 0x03C;
+
+    reg {
+        name = "Decoded CFG Shadow Register";
+        field { hw = w; desc = "Active core configuration register value."; } VALUE[31:0];
+    } CFG[10] @ 0x040 += 0x4;
+
+    reg {
+        name = "Program Buffer Word";
+        field { sw = rw; desc = "Four little-endian instruction bytes (idle-writable)."; } BYTES[31:0] = 32'h0;
+    } PROG[PROG_WORDS] @ 0x100 += 0x4;
+};

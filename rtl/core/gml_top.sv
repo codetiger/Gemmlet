@@ -3,31 +3,38 @@
 //
 // Gemmlet top level: register port + core. This is the unit an SoC integrates, through an
 // adapter for its bus (spec 6.4) and its memory (spec 6.3).
-//   * MEM_ADDR_W (32..64): when > 32, ADDR_HI (0x01C) supplies the upper physical address bits.
-//   * ROOT_CG: when 1, gates gml_core's root clock once idle while keeping gml_regs awake.
-//   * test_en_i: DFT scan-enable overriding all clock gates (defaults to 0 unless GML_NO_PORT_DEFAULTS).
 
 module gml_top #(
-    parameter int T           = 8,
-    parameter int BANKS       = 2,            // accumulator banks: 2 (default) or 1 (single-bank MCU build)
-    parameter int FIFO_DEPTH  = 8,
-    parameter int MACQ_DEPTH  = 4,
-    parameter int SCMD_DEPTH  = 2,
-    parameter bit SHARED_PORT = 1'b0,
-    parameter int PROG_BYTES  = 64,
-    parameter int ACC_FORM    = gml_pkg::ACC_CPA,
-    parameter bit CLK_GATE    = 1'b1,
-    parameter bit ROOT_CG     = 1'b0,         // 1: gate gml_core's root clock when idle
-    parameter bit WR_ACK      = 1'b0,
-    parameter int WR_OUT_MAX  = 15,
-    parameter int PANEL_BYTES = 0,
-    parameter int MAC_PIPE    = 2,
-    parameter bit PERF        = 1'b1,
-    parameter int EPI_LANES   = 0,            // TFLite epilogue lanes (MODE[9], spec 10.1): 0 = none, else divides T (T/2 or T/4)
-    parameter int MEM_ADDR_W  = 32,           // memory address width [32, 64]
-    localparam int W    = 2 * T,
+    parameter int T              = 8,
+    parameter int BANKS          = 2,
+    parameter int K_DEPTH        = 1,
+    parameter int FIFO_DEPTH     = 8,
+    parameter int MACQ_DEPTH     = 4,
+    parameter int SCMD_DEPTH     = 2,
+    parameter bit SHARED_PORT    = 1'b0,
+    parameter int PROG_BYTES     = 64,
+    parameter int ACC_FORM       = gml_pkg::ACC_CPA,
+    parameter bit CLK_GATE       = 1'b1,
+    parameter bit ROOT_CG        = 1'b0,
+    parameter bit WR_ACK         = 1'b0,
+    parameter int WR_OUT_MAX     = 15,
+    parameter int PANEL_BYTES    = 0,
+    parameter int MAC_PIPE       = 2,
+    parameter bit PERF           = 1'b1,
+    parameter int EPI_LANES      = 0,
+    parameter bit LOAD_C         = 1'b1,
+    parameter int MEM_ADDR_W     = 32,
+    parameter bit HAS_MEM_ATTR   = 1'b0,
+    parameter int USER_W         = 0,
+    parameter int AXPROT         = 0,
+    parameter int AXCACHE        = 0,
+    parameter int AXQOS          = 0,
+    parameter int AXREGION       = 0,
+    parameter int AXUSER         = 0,
+    localparam int W    = 2 * T * K_DEPTH,
     localparam int VB   = W * 8,
-    localparam int HI_W = (MEM_ADDR_W > 32) ? (MEM_ADDR_W - 32) : 1
+    localparam int HI_W = (MEM_ADDR_W > 32) ? (MEM_ADDR_W - 32) : 1,
+    localparam int UW   = (USER_W > 0) ? USER_W : 1
 ) (
     input  logic                  clk_i,
     input  logic                  rst_ni,
@@ -53,11 +60,11 @@ module gml_top #(
     output logic [W-1:0]          wr_be_o,
     output logic [VB-1:0]         wr_wdata_o,
     input  logic                  wr_gnt_i,
-    input  logic                  wr_done_i,     // write response (WR_ACK = 1); tie 0 for an SRAM
-    input  logic                  bus_err_i,     // pulse: an interconnect error response (STATUS.BUS_ERR); tie 0 for an SRAM
-    output logic                  flush_o,       // pulse on START or ABORT (flushes external read-burst buffers)
-    // external adapter transactions still in flight (STATUS.PENDING) and DFT scan-enable; default 0
-    // unless GML_NO_PORT_DEFAULTS is defined (for tools without input port defaults; then connect them).
+    input  logic                  wr_done_i,
+    input  logic                  bus_err_i,
+    output logic                  flush_o,
+    output logic [15:0]           mem_attr_o,
+    output logic [UW-1:0]         mem_user_o,
 `ifndef GML_NO_PORT_DEFAULTS
     input  logic                  ext_pending_i = 1'b0,
     input  logic                  test_en_i     = 1'b0
@@ -89,23 +96,26 @@ module gml_top #(
     assign core_clk = clk_i;
   end
 
-  gml_regs #(.T(T), .BANKS(BANKS), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH), .SHARED_PORT(SHARED_PORT),
-            .PROG_BYTES(PROG_BYTES), .CLK_GATE(CLK_GATE), .MEM_ADDR_W(MEM_ADDR_W),
-            .ACC_FORM(ACC_FORM), .WR_ACK(WR_ACK),
-            .WR_OUT_MAX(WR_OUT_MAX), .PANEL_BYTES(PANEL_BYTES), .MAC_PIPE(MAC_PIPE), .PERF(PERF),
-            .EPI_LANES(EPI_LANES)) u_regs (
+  gml_regs #(.T(T), .BANKS(BANKS), .K_DEPTH(K_DEPTH), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH),
+             .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES), .CLK_GATE(CLK_GATE),
+             .MEM_ADDR_W(MEM_ADDR_W), .ACC_FORM(ACC_FORM), .WR_ACK(WR_ACK),
+             .WR_OUT_MAX(WR_OUT_MAX), .PANEL_BYTES(PANEL_BYTES), .MAC_PIPE(MAC_PIPE), .PERF(PERF),
+             .EPI_LANES(EPI_LANES), .LOAD_C(LOAD_C), .HAS_MEM_ATTR(HAS_MEM_ATTR), .USER_W(USER_W),
+             .AXPROT(AXPROT), .AXCACHE(AXCACHE), .AXQOS(AXQOS), .AXREGION(AXREGION), .AXUSER(AXUSER)) u_regs (
       .clk_i, .rst_ni, .test_en_i,
       .reg_req_i, .reg_gnt_o, .reg_addr_i, .reg_we_i, .reg_be_i, .reg_wdata_i,
       .reg_rvalid_o, .reg_rdata_o, .irq_o,
       .start_o(start), .abort_o(abort), .prog_o(prog), .addr_hi_o(addr_hi),
+      .mem_attr_o, .mem_user_o,
       .busy_i(busy), .pending_i(core_pending || ext_pending_i),
       .done_i(done), .error_i(error), .err_code_i(err_code), .bus_err_i, .cfg_i(cfg),
       .perf_i({p_wr, p_rd, p_beat, p_ret, p_cyc}));
 
-  gml_core #(.T(T), .BANKS(BANKS), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH), .SCMD_DEPTH(SCMD_DEPTH),
-            .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES), .ACC_FORM(ACC_FORM),
-            .CLK_GATE(CLK_GATE), .WR_ACK(WR_ACK), .WR_OUT_MAX(WR_OUT_MAX),
-            .PANEL_BYTES(PANEL_BYTES), .MAC_PIPE(MAC_PIPE), .PERF(PERF), .EPI_LANES(EPI_LANES)) u_core (
+  gml_core #(.T(T), .BANKS(BANKS), .K_DEPTH(K_DEPTH), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH),
+             .SCMD_DEPTH(SCMD_DEPTH), .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES),
+             .ACC_FORM(ACC_FORM), .CLK_GATE(CLK_GATE), .WR_ACK(WR_ACK), .WR_OUT_MAX(WR_OUT_MAX),
+             .PANEL_BYTES(PANEL_BYTES), .MAC_PIPE(MAC_PIPE), .PERF(PERF),
+             .EPI_LANES(EPI_LANES), .LOAD_C(LOAD_C)) u_core (
       .clk_i(core_clk), .rst_ni, .test_en_i,
       .start_i(start), .abort_i(abort), .prog_i(prog),
       .clear_o(flush_o), .busy_o(busy), .pending_o(core_pending),
@@ -131,6 +141,9 @@ module gml_top #(
     if (T < 4 || T > 128 || (T & (T - 1)) != 0) begin : g_bad_t
       $error("gml_top: T must be a power of two in [4, 128]");
     end
+    if (K_DEPTH != 1 && K_DEPTH != 2) begin : g_bad_kdepth
+      $error("gml_top: K_DEPTH must be 1 or 2");
+    end
     if (FIFO_DEPTH < 2 || FIFO_DEPTH > 255) begin : g_bad_fifo
       $error("gml_top: FIFO_DEPTH must be in [2, 255]");
     end
@@ -143,17 +156,17 @@ module gml_top #(
     if (PROG_BYTES < 50 || PROG_BYTES > 1020 || (PROG_BYTES % 4) != 0) begin : g_bad_prog
       $error("gml_top: PROG_BYTES must be in [50, 1020] and a multiple of 4");
     end
-    if (PANEL_BYTES < 0 || (PANEL_BYTES % (2 * T)) != 0) begin : g_bad_panel
-      $error("gml_top: PANEL_BYTES must be a non-negative multiple of 2T");
+    if (PANEL_BYTES < 0 || (PANEL_BYTES % W) != 0) begin : g_bad_panel
+      $error("gml_top: PANEL_BYTES must be a non-negative multiple of 2*T*K_DEPTH");
     end
     if (WR_OUT_MAX < 1) begin : g_bad_wrout
       $error("gml_top: WR_OUT_MAX must be at least 1");
     end
-    if (PANEL_BYTES / (2 * T) > 4095) begin : g_bad_panel_rep
-      $error("gml_top: PANEL_BYTES / 2T must fit HW_CONFIG2[31:20] (at most 4095)");
+    if (PANEL_BYTES / W > 4095) begin : g_bad_panel_rep
+      $error("gml_top: PANEL_BYTES / W must fit HW_CONFIG2[31:20] (at most 4095)");
     end
-    if (MAC_PIPE != 1 && MAC_PIPE != 2) begin : g_bad_macpipe
-      $error("gml_top: MAC_PIPE must be 1 or 2");
+    if (MAC_PIPE != 1 && MAC_PIPE != 2 && MAC_PIPE != 3) begin : g_bad_macpipe
+      $error("gml_top: MAC_PIPE must be 1, 2 or 3");
     end
     if (ACC_FORM != gml_pkg::ACC_CSA && ACC_FORM != gml_pkg::ACC_CPA) begin : g_bad_acc
       $error("gml_top: ACC_FORM must be gml_pkg::ACC_CSA or gml_pkg::ACC_CPA");
@@ -166,6 +179,9 @@ module gml_top #(
     end
     if (BANKS != 1 && BANKS != 2) begin : g_bad_banks
       $error("gml_top: BANKS must be 1 or 2");
+    end
+    if (USER_W < 0 || USER_W > 32) begin : g_bad_userw
+      $error("gml_top: USER_W must be in [0, 32]");
     end
   endgenerate
 

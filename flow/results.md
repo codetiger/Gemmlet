@@ -294,9 +294,9 @@ Target clock per config (column *Clock*; a config that cannot close the platform
 | --- | --- | --- | --- | --- |
 | 8 | -16.5% | -31.5% | +0.6% | -15.3% |
 
-## Same-flow baseline comparison: Gemmlet vs. Gemmini (8×8)
+## Same-flow baseline comparison: Gemmlet vs. Gemmini (8×8) and Vicuna RVV 1.0
 
-Both designs synthesize, place, and route with the same OpenROAD-flow-scripts commit, PDK, floorplan settings, seeds, and NAND2 gate equivalent (`bench/chipyard/gemmini/`). Both have 64 int8 MACs/cycle peak (8×8). Gemmini (`leanConfig`) keeps its 16 KB scratchpad and 8 KB int32 accumulator in external black-box SRAM banks (`engine.py`) and outputs scaled int8 C; Gemmlet keeps its 8×8 int32 accumulator in flip-flops inside the engine and runs the 64×64×64 GEMM with its TFLite per-channel int8 epilogue (`gemm64_epi`, `EPI_LANES = 2`) for a like-for-like int8-output comparison (`t8_epi2` native ports, `t8_axi` with AXI4-Lite + AXI4 bus adapters).
+All designs synthesize, place, and route with the same OpenROAD-flow-scripts commit, PDK, floorplan settings, seeds, and NAND2 gate equivalent (`bench/chipyard/gemmini/`, `bench/rvv/`). Gemmlet (`T = 8`) and Gemmini (`leanConfig`) have 64 int8 MACs/cycle peak (8×8). Gemmini keeps its 16 KB scratchpad and 8 KB int32 accumulator in external black-box SRAM banks (`engine.py`) and outputs scaled int8 C; Gemmlet keeps its 8×8 int32 accumulator in flip-flops inside the engine and runs the 64×64×64 GEMM both as raw int32 (`t8_cpa`) and with its TFLite per-channel int8 epilogue (`gemm64_epi`, `EPI_LANES = 2`: `t8_epi2` native ports, `t8_axi` with AXI4-Lite + AXI4 bus adapters). Vicuna (`vicuna_engine`, `Zve32x` RVV 1.0 coprocessor at `VLEN = 256`, `VMEM_W = 128` — the same 128-bit memory port width as Gemmlet `T = 8`, 1 KiB VRF in flip-flops, 16 `17×17` multiplier blocks; `bench/rvv/`) runs the `64×64×64` int8 → int32 GEMM (`vle8.v` + `8× vwmul.vx` + `8× vwadd.wv`).
 
 ### sky130hd — Engine only (64×64×64 GEMM)
 
@@ -306,6 +306,7 @@ Both designs synthesize, place, and route with the same OpenROAD-flow-scripts co
 | Gemmlet `t8_epi2` | `gml_top` (native ports, int8 epilogue; 8×8 int32 acc in flops) | 100 MHz | 100.5 MHz | 55 ps | 0.868 mm² | 231.2 | 10,021 | 4,576 (89.5%) | 114.84 mW | 20.047 | 0 |
 | Gemmlet `t8_axi` | `gml_top_axi` (AXI4-Lite + AXI4 bus; int8 epilogue; 8×8 int32 acc in flops) | 100 MHz | 102.8 MHz | 271 ps | 0.875 mm² | 233.0 | 10,384 | 4,758 (86.1%) | 113.98 mW | 20.688 | 0 |
 | Gemmini `gemmini8x8_p30` | `Gemmini` (RoCC + TileLink DMA, int8 scale; 24 KB spad+acc in SRAM) | 33.3 MHz | 33.6 MHz | 217 ps | 3.946 mm² | 1,051.4 | 43,971 | 5,472 (74.9%) | 153.56 mW | 100.611 | 0 |
+| Vicuna `vicuna128_p14` | `vicuna_engine` (CV-X-IF + 128-bit VLSU, int32 C; 1 KB VRF in flops) | 71.4 MHz | 73.8 MHz | 454 ps | 1.305 mm² | 347.6 | 18,718 | 140,295 (11.7%) | 152.66 mW | 1143.805 | 0 |
 
 ### sky130hd — Engine + SRAM (`sky130_sram_1rw1r_128x256_8`, 179.1 pJ/access)
 
@@ -315,3 +316,4 @@ Both designs synthesize, place, and route with the same OpenROAD-flow-scripts co
 | Gemmlet `t8_epi2` (gemm64_epi) | 1 operand port slice (0.722 mm²) | 4,928 | 3.374 | 20.047 | 23.421 | 0.085 |
 | Gemmlet `t8_axi` (gemm64_epi) | 1 operand port slice (0.722 mm²) | 4,928 | 3.374 | 20.688 | 24.062 | 0.083 |
 | Gemmini `gemmini8x8_p30` | 8 spad + acc (5.777 mm²) | 22,528 | 15.600 | 100.611 | 116.212 | 0.017 |
+| Vicuna `vicuna128_p14` | 1 operand port slice (0.722 mm²) | 3,072 | 2.398 | 1143.805 | 1146.203 | 0.002 |

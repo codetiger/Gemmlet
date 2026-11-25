@@ -30,6 +30,7 @@ sim_build/
 *.saif
 *.log
 results.xml
+trace_hart_*.dasm
 flow/**/runs/
 
 # Generated golden vectors
