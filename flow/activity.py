@@ -68,7 +68,7 @@ WORKLOADS = _build_workloads()
 
 TB_PERIOD_PS = 10_000                                   # clock in verif/tb/gml_tb.py
 
-MODEL_FIELDS = {"T": "tile", "SHARED_PORT": "shared_port", "FIFO_DEPTH": "fifo_depth",
+MODEL_FIELDS = {"T": "tile", "BANKS": "banks", "SHARED_PORT": "shared_port", "FIFO_DEPTH": "fifo_depth",
                 "MACQ_DEPTH": "mac_queue_depth", "SCMD_DEPTH": "stream_queue_depth",
                 "PANEL_BYTES": "panel_bytes", "MAC_PIPE": "mac_pipe"}
 

@@ -45,7 +45,8 @@ package gml_pkg;
   localparam int MODE_EPI       = 9;   // 1: TFLite int8 epilogue in the drain (needs MODE_OUT_INT8)
   localparam int MODE_ROUND1    = 10;  // 1: epilogue single rounding, TFLITE_SINGLE_ROUNDING (needs MODE_EPI)
   localparam int MODE_B_INT4    = 11;  // 1: B is 4-bit, two columns per byte (int4 with MODE_B_SIGNED, else uint4)
-  localparam int MODE_RSVD_LSB  = 12;  // MODE[31:12] reserved (ERR_CFG_VAL)
+  localparam int MODE_CHAIN_C   = 12;  // 1: write int8 C in next layer's A-panel order (needs MODE_OUT_INT8)
+  localparam int MODE_RSVD_LSB  = 13;  // MODE[31:13] reserved (ERR_CFG_VAL)
 
   // ---- error codes (STATUS.err_code) ----
   localparam logic [3:0] ERR_NONE      = 4'd0;

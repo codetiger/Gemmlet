@@ -91,7 +91,8 @@ automates clearing/enabling `IRQ_EN = 0x7` around `START` for `wfi` or RTOS slee
 ### Capability discovery
 
 `HW_CONFIG` reports `T`, `FIFO_DEPTH`, `MACQ_DEPTH`, `SHARED_PORT`, `ADDR_HI` (`[21]`, 1 when
-`MEM_ADDR_W > 32`), `SINGLE_BANK` (`[22]`, 1 when `BANKS = 1`; `info.banks` = 1 or 2), and `PROG_BYTES`. On RV64 systems with `MEM_ADDR_W > 32`, write the upper physical
+`MEM_ADDR_W > 32`), `SINGLE_BANK` (`[22]`, 1 when `BANKS = 1`; `info.banks` = 1 or 2), `CHAIN_C`
+(`[23]`, 1 when `MODE[12]` chaining output layout is supported; `info.chain_c` = 1), and `PROG_BYTES`. On RV64 systems with `MEM_ADDR_W > 32`, write the upper physical
 address bits `[MEM_ADDR_W-1:32]` to `ADDR_HI` (`0x01C`, idle-writable) via `gml_set_addr_hi` or
 `gml_set_ws_addr` before `START`. `HW_CONFIG2`
 reports the features (`[0]` column-major walk, `MODE[8]`; `[1]` TFLite epilogue, `MODE[9]`;
@@ -128,9 +129,13 @@ model (88.7% with int8 output).
   `gml_c_ld_int8(n, W)` for int8.
 - int32 C tile `(ti, tj)` starts at `C_BASE + T*ti*C_LD + 4*T*tj`. int8 starts at
   `C_BASE + T*ti*C_LD + T*tj`.
-- In int8 mode a write is one W-byte word carrying one T-byte tile row in the low or high half. Odd
-  tile columns use the high half. The SRAM or bus bridge must honor `wr_be_o` starting at byte 0 or
-  byte T; it cannot assume strobes always start at the low byte.
+- In int8 row mode (`MODE[2]`, `MODE[12] = 0`) a write is one W-byte word carrying one T-byte tile row
+  in the low or high half. Odd tile columns use the high half. The SRAM or bus bridge must honor
+  `wr_be_o` starting at byte 0 or byte T; it cannot assume strobes always start at the low byte.
+- With the chaining output layout (`MODE[12]`, `GML_MODE_CHAIN_C`; needs `MODE[2]`), tile `(ti, tj)`
+  starts at `C_BASE + T*ti*kp(N) + T*tj*w` (`w = panel_width(rows, T)`, `C_LD` unused), writing `W/w`
+  columns per `W`-byte word directly in the next layer's A-panel order (`gml_layer_prepare_chain`,
+  `gml_layer_bind_chained_input`).
 - With 4-bit B (`MODE[11]`, W4A8) the B panels are half the bytes (`gml_pack_b4`,
   `gml_packed_b4_bytes`): two columns per byte, the even column in the low nibble. `B_BASE` and the
   program do not change.

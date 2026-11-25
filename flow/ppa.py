@@ -52,6 +52,10 @@ CONFIGS = {
     "t8_panel4k":  dict(T=8, ACC_FORM=1, PANEL_BYTES=4096, **Q),
     # one MAC stage (no product register): fewer flops, a longer path (sky130 at 100 MHz)
     "t8_mac1":     dict(T=8, ACC_FORM=1, MAC_PIPE=1, **Q),
+    # ultra-compact single-bank RV32 TCM MCU profiles (BANKS = 1, shared port, minimal queues, no epilogue)
+    "t8_mcu":      dict(T=8, BANKS=1, ACC_FORM=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1),
+    "t8_mcu_mac1": dict(T=8, BANKS=1, ACC_FORM=1, MAC_PIPE=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1),
+    "t4_mcu":      dict(T=4, BANKS=1, ACC_FORM=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1),
     "t8_epi2":     dict(T=8, ACC_FORM=1, EPI_LANES=2, **Q),    # inference profile (T/4 lanes)
     "t8_epi4":     dict(T=8, ACC_FORM=1, EPI_LANES=4, **Q),    # maximum-speed epilogue (T/2)
     "t16_csa":     dict(T=16, ACC_FORM=0, **Q),

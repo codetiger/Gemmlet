@@ -164,11 +164,20 @@ module gml_frontend #(
 `else
   localparam bit NO_INT4 = 1'b0;
 `endif
-  // first reserved MODE bit: with NO_INT4 MODE[11] is reserved too, in the single-range form of the check
-  // (imm[31:11] != 0; gml_core.sby split converges with it, not with a separate bit-11 term)
-  localparam int RSVD_LSB = NO_INT4 ? gml_pkg::MODE_B_INT4 : gml_pkg::MODE_RSVD_LSB;
-  logic        wc;
-  assign wc = cfg_q[gml_pkg::CFG_MODE][gml_pkg::MODE_WALK_COLS];
+  // GML_FORMAL_NO_CHAIN (formal only): MODE[12] is reserved in the non-chaining core proofs so
+  // their cone stays unchanged; gml_core.sby chain_bmc checks MODE[12] live alongside MODE[8..11].
+`ifdef GML_FORMAL_NO_CHAIN
+  localparam bit NO_CHAIN = 1'b1;
+`else
+  localparam bit NO_CHAIN = 1'b0;
+`endif
+  // first reserved MODE bit: with NO_INT4 / NO_CHAIN the excluded mode bits sit in the single-range
+  // check (imm[31:RSVD_LSB] != 0; gml_core.sby split converges with it)
+  localparam int RSVD_LSB = NO_INT4  ? gml_pkg::MODE_B_INT4 :
+                            NO_CHAIN ? gml_pkg::MODE_CHAIN_C : gml_pkg::MODE_RSVD_LSB;
+  logic        wc, chain_c;
+  assign wc      = cfg_q[gml_pkg::CFG_MODE][gml_pkg::MODE_WALK_COLS];
+  assign chain_c = !NO_CHAIN && cfg_q[gml_pkg::CFG_MODE][gml_pkg::MODE_CHAIN_C];
 
   // stream counters: shared datapath for STREAM_A and STREAM_B
   logic        is_sb, s_exh, s_cols_more, s_rows_more, s_full;
@@ -285,7 +294,8 @@ module gml_frontend #(
                                                     // (gml_core.sby split) converges with this form
                                                     (NO_EPI && (imm[gml_pkg::MODE_EPI] || imm[gml_pkg::MODE_ROUND1])) ||
                                                     (imm[gml_pkg::MODE_EPI] && !imm[gml_pkg::MODE_OUT_INT8]) ||
-                                                    (imm[gml_pkg::MODE_ROUND1] && !imm[gml_pkg::MODE_EPI]))) ||
+                                                    (imm[gml_pkg::MODE_ROUND1] && !imm[gml_pkg::MODE_EPI]) ||
+                                                    (!NO_CHAIN && imm[gml_pkg::MODE_CHAIN_C] && !imm[gml_pkg::MODE_OUT_INT8]))) ||
                    (arg == 4'(gml_pkg::CFG_EPI_OUT) && imm[31:24] != 8'd0) ||
                    // MODE[8] and MODE[11] may change only before the run's first STREAM: the
                    // stream engine's state (panels, reads in flight, FIFO credits) belongs to one
@@ -370,19 +380,21 @@ module gml_frontend #(
           if (arg != 4'h0) begin
             err = 1'b1; err_code = gml_pkg::ERR_OPCODE;
 `ifdef GML_FORMAL_NO_DEADLOCK
-          end else if (m != 32'd0 && n != 32'd0 &&
+          end else if (m != 32'd0 && n != 32'd0 && !chain_c &&
                        cfg_q[gml_pkg::CFG_C_LD] < (cfg_q[gml_pkg::CFG_MODE][gml_pkg::MODE_OUT_INT8] ? n : (n << 2))) begin
 `else
           end else if (m == 32'd0 || n == 32'd0 ||       // no tile to drain
-                       cfg_q[gml_pkg::CFG_C_LD] < (cfg_q[gml_pkg::CFG_MODE][gml_pkg::MODE_OUT_INT8] ? n : (n << 2))) begin
+                       (!chain_c && cfg_q[gml_pkg::CFG_C_LD] < (cfg_q[gml_pkg::CFG_MODE][gml_pkg::MODE_OUT_INT8] ? n : (n << 2)))) begin
 `endif
             err = 1'b1; err_code = gml_pkg::ERR_CFG_VAL;
           end else begin
             macq_push_o        = !err;
             macq_data_o.kind   = gml_pkg::MC_SWAP;
             macq_data_o.c_addr = cfg_q[gml_pkg::CFG_C_BASE] + {fe_crow_q[31:L2T], {L2T{1'b0}}}
-                               + (cfg_q[gml_pkg::CFG_MODE][gml_pkg::MODE_OUT_INT8]
-                                  ? ({16'b0, fe_tj_q} << L2T) : ({16'b0, fe_tj_q} << (L2T + 2)));
+                               + (chain_c ? (fe_rfull ? ({16'b0, fe_tj_q} << (2 * L2T))
+                                                      : ({16'b0, fe_tj_q} << (2 * L2T - 1)))
+                                          : (cfg_q[gml_pkg::CFG_MODE][gml_pkg::MODE_OUT_INT8]
+                                             ? ({16'b0, fe_tj_q} << L2T) : ({16'b0, fe_tj_q} << (L2T + 2))));
             macq_data_o.rows   = fe_r_ge_t ? 8'(T) : 8'(m_lo);
             macq_data_o.cols   = fe_c_ge_t ? 8'(T) : 8'(n_lo);
           end
@@ -446,6 +458,8 @@ module gml_frontend #(
   end
 
   // front-end tile walker
+  logic [THW-1:0] crow_step;
+  assign crow_step = chain_c ? THW'((n + 32'd7) & ~32'd7) : cfg_q[gml_pkg::CFG_C_LD][THW-1:0];
   always_comb begin
     fe_ti_n   = fe_ti_q;
     fe_tj_n   = fe_tj_q;
@@ -457,7 +471,7 @@ module gml_frontend #(
     end else if (fe_advance && wc) begin              // column walk: down the tile column
       if (!fe_r_le_t) begin
         fe_ti_n   = fe_ti_inc[15:0];
-        fe_crow_n = {fe_crow_q[31:L2T] + cfg_q[gml_pkg::CFG_C_LD][31-L2T:0], {L2T{1'b0}}};
+        fe_crow_n = {fe_crow_q[31:L2T] + crow_step[31-L2T:0], {L2T{1'b0}}};
       end else begin
         fe_ti_n   = '0;
         fe_tj_n   = fe_tj_inc[15:0];
@@ -468,7 +482,7 @@ module gml_frontend #(
       else begin
         fe_tj_n   = '0;
         fe_ti_n   = fe_ti_inc[15:0];
-        fe_crow_n = {fe_crow_q[31:L2T] + cfg_q[gml_pkg::CFG_C_LD][31-L2T:0], {L2T{1'b0}}};
+        fe_crow_n = {fe_crow_q[31:L2T] + crow_step[31-L2T:0], {L2T{1'b0}}};
       end
     end
   end

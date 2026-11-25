@@ -106,6 +106,7 @@ enum gml_err {
 #define GML_MODE_EPI          0x200u  // TFLite epilogue (needs GML_MODE_OUT_INT8; CFG 8, 9)
 #define GML_MODE_ROUND1       0x400u  // epilogue single rounding, TFLITE_SINGLE_ROUNDING (needs GML_MODE_EPI)
 #define GML_MODE_B_INT4       0x800u  // B is 4-bit (gml_pack_b4): int4 with GML_MODE_B_SIGNED, else uint4
+#define GML_MODE_CHAIN_C      0x1000u // write int8 C in next layer's A-panel order (needs GML_MODE_OUT_INT8)
 
 // Size of the program gml_gemm_program builds: 8 x CFG (5 bytes) + 10-byte kernel, and with
 // GML_MODE_EPI 10 x CFG + kernel.
@@ -134,6 +135,7 @@ typedef struct {
     uint32_t b_int4;        // MODE[11] 4-bit B (W4A8, GML_MODE_B_INT4)
     uint32_t addr_hi;       // HW_CONFIG[21]: 1 if GML_REG_ADDR_HI extends addresses above 4 GiB
     uint32_t banks;         // accumulator banks: 2 (default) or 1 (HW_CONFIG[22] single-bank MCU build)
+    uint32_t chain_c;       // HW_CONFIG[23]: MODE[12] chaining output layout (GML_MODE_CHAIN_C)
 } gml_info;
 
 typedef struct {
@@ -201,6 +203,10 @@ uint32_t gml_c_ld(uint32_t n, uint32_t port_bytes);           // C row stride: 4
 uint32_t gml_c_ld_int8(uint32_t n, uint32_t port_bytes);      // int8 C row stride: n up to whole port words
 size_t gml_packed_a_bytes(uint32_t m, uint32_t k, uint32_t tile);
 size_t gml_packed_b_bytes(uint32_t k, uint32_t n, uint32_t tile);
+// Chaining output layout (GML_MODE_CHAIN_C, MODE[12]): C covers ceil(m / tile) * tile * gml_kp(n)
+// bytes, written directly in the next layer's A-panel order; gml_unpack_chain_c extracts m x n int8 C.
+size_t gml_chained_c_bytes(uint32_t m, uint32_t n, uint32_t tile);
+void gml_unpack_chain_c(int8_t *dst, size_t ldc, const uint8_t *src, uint32_t m, uint32_t n, uint32_t tile);
 // A (m x k, row stride lda bytes) -> column panels, B (k x n, row stride ldb bytes) -> row panels.
 // int8 and uint8 pack the same way (bytes); dst must hold gml_packed_*_bytes().
 void gml_pack_a(uint8_t *dst, const uint8_t *a, uint32_t m, uint32_t k, size_t lda, uint32_t tile);
@@ -338,6 +344,21 @@ int gml_layer_prepare_w4(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, con
 int gml_layer_run_w4(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
                     const int8_t *a, size_t lda, const int8_t *b, size_t ldb, int8_t *c, size_t ldc,
                     uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq, uint32_t max_polls);
+// Chained int8 layers (GML_MODE_CHAIN_C, MODE[12]; needs gml_info.chain_c): writes C directly in
+// the next layer's A-panel layout (halving full-height or quartering half-height write transactions
+// and skipping host gml_pack_a). gml_layer_bind_chained_input repoints dst_plan's A_BASE to
+// src_ws_addr + src_plan->c_off (src m == dst m, src n == dst k) so dst runs directly on src's output.
+size_t gml_layer_workspace_bytes_chain(uint32_t m, uint32_t n, uint32_t k, uint32_t tile);
+int gml_layer_prepare_chain(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
+                           const int8_t *a, size_t lda, const int8_t *b, size_t ldb,
+                           uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq);
+int gml_layer_prepare_chain_w4(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
+                              const int8_t *a, size_t lda, const int8_t *b, size_t ldb,
+                              uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq);
+void gml_layer_finish_chain(const gml_gemm_plan *plan, const uint8_t *ws, int8_t *c, size_t ldc,
+                           uint32_t m, uint32_t n, uint32_t tile);
+int gml_layer_bind_chained_input(gml_gemm_plan *dst_plan, const gml_gemm_plan *src_plan,
+                                uint32_t src_ws_addr, const gml_info *info);
 
 #ifdef __cplusplus
 }

@@ -103,7 +103,7 @@ quick: rtl-lint
 	$(MAKE) -j2 quick-formal rtl-test-par
 
 quick-formal:
-	cd verif/formal && $(SBY) -f gml_fifo.sby && $(SBY) -f gml_mac_array.sby cpa2 cpa2_b1 cpa1 csa2 && $(SBY) -f gml_requant.sby pre post && $(SBY) -f gml_core.sby split_bmc
+	cd verif/formal && $(SBY) -f gml_fifo.sby && $(SBY) -f gml_mac_array.sby cpa2 cpa2_b1 cpa1 cpa1_b1 csa2 && $(SBY) -f gml_requant.sby pre post && $(SBY) -f gml_core.sby split_bmc
 
 # The regression again with Verilator line + toggle coverage (build/rtl-cov/), merged into
 # build/rtl-cov/summary.md, coverage.info (lcov) and annotated/. A report, not a gate (nightly CI).
@@ -112,13 +112,13 @@ rtl-coverage:
 	GML_COVERAGE=1 $(PYTHON) -m pytest verif -q
 	$(PYTHON) tools/rtl_coverage.py
 
-# formal: clock-gating template (pattern check + gml_cg.sby), FIFO, AXI4-Lite/APB/CV-X-IF/RoCC/OBI adapters, AXI master (cover, burst BMC, unbounded prove/narrow_prove/wburst_prove/wburst_ids_prove/burst_prove, and with an ID per line slot and write: ids_cover, ids BMC, ids_prove including read data at MAX_OUT = 3), lazy accumulator clear for BANKS = 2 and 1 (gml_mac_array.sby), epilogue lane equal to TFLite's output stage in both roundings (gml_requant.sby), core proof (split port). formal-nightly: csa1 lazy clear, core proofs for single-bank (bank1_split, bank1), shared port, WR_ACK and panel buffer, bounded depth-16 epilogue/int4/deadlock, and single-ID AXI burst read data at MAX_OUT = 3 (burst_data).
+# formal: clock-gating template (pattern check + gml_cg.sby), FIFO, AXI4-Lite/APB/CV-X-IF/RoCC/OBI adapters, AXI master (cover, burst BMC, unbounded prove/narrow_prove/wburst_prove/wburst_ids_prove/burst_prove, and with an ID per line slot and write: ids_cover, ids BMC, ids_prove including read data at MAX_OUT = 3), lazy accumulator clear for BANKS = 2 and 1 (gml_mac_array.sby), epilogue lane equal to TFLite's output stage in both roundings (gml_requant.sby), core proof (split port). formal-nightly: csa1 lazy clear, core proofs for single-bank (bank1_split, bank1), shared port, WR_ACK and panel buffer, bounded depth-16 epilogue/int4/chain/deadlock, and single-ID AXI burst read data at MAX_OUT = 3 (burst_data).
 formal:
 	$(PYTHON) verif/formal/check_cg_pattern.py
-	cd verif/formal && $(SBY) -f gml_cg.sby && $(SBY) -f gml_fifo.sby && $(SBY) -f gml_axil_regs.sby && $(SBY) -f gml_apb_regs.sby && $(SBY) -f gml_xif_regs.sby && $(SBY) -f gml_rocc_regs.sby && $(SBY) -f gml_obi_mem.sby && $(SBY) -f gml_axi_mem.sby cover burst prove narrow_prove wburst_cover wburst_prove wburst_ids_prove burst_prove ids_cover ids ids_prove && $(SBY) -f gml_mac_array.sby cpa2 cpa2_b1 cpa1 csa2 csa2_b1 && $(SBY) -f gml_requant.sby pre post && $(SBY) -f gml_core.sby split
+	cd verif/formal && $(SBY) -f gml_cg.sby && $(SBY) -f gml_fifo.sby && $(SBY) -f gml_axil_regs.sby && $(SBY) -f gml_apb_regs.sby && $(SBY) -f gml_xif_regs.sby && $(SBY) -f gml_rocc_regs.sby && $(SBY) -f gml_obi_mem.sby && $(SBY) -f gml_axi_mem.sby cover burst prove narrow_prove wburst_cover wburst_prove wburst_ids_prove burst_prove ids_cover ids ids_prove && $(SBY) -f gml_mac_array.sby cpa2 cpa2_b1 cpa1 cpa1_b1 csa2 csa2_b1 && $(SBY) -f gml_requant.sby pre post && $(SBY) -f gml_core.sby split
 
 formal-nightly:
-	cd verif/formal && $(SBY) -f gml_mac_array.sby csa1 && $(SBY) -f gml_core.sby bank1_split && $(SBY) -f gml_core.sby bank1 && $(SBY) -f gml_core.sby shared && $(SBY) -f gml_core.sby ack && $(SBY) -f gml_core.sby ack_split && $(SBY) -f gml_core.sby panel && $(SBY) -f gml_core.sby epi_bmc && $(SBY) -f gml_core.sby int4_bmc && $(SBY) -f gml_core.sby deadlock_bmc && $(SBY) -f gml_axi_mem.sby burst_data
+	cd verif/formal && $(SBY) -f gml_mac_array.sby csa1 && $(SBY) -f gml_core.sby bank1_split && $(SBY) -f gml_core.sby bank1 && $(SBY) -f gml_core.sby shared && $(SBY) -f gml_core.sby ack && $(SBY) -f gml_core.sby ack_split && $(SBY) -f gml_core.sby panel && $(SBY) -f gml_core.sby epi_bmc && $(SBY) -f gml_core.sby int4_bmc && $(SBY) -f gml_core.sby chain_bmc && $(SBY) -f gml_core.sby deadlock_bmc && $(SBY) -f gml_axi_mem.sby burst_data
 
 # Synthesizability check with generic Yosys cells: no latches, no loops, no undriven nets.
 # The clock-gating cell (gml_icg, a latch by design) is kept as its own module and is the only

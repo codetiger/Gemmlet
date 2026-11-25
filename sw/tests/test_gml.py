@@ -36,7 +36,7 @@ class Info(ctypes.Structure):
     _fields_ = [(f, ctypes.c_uint32) for f in
                 ("tile", "port_bytes", "fifo_depth", "macq_depth", "shared_port", "prog_bytes",
                  "walk_cols", "epilogue", "epi_lanes", "perf", "wr_ack", "wr_out_max", "acc_csa",
-                 "mac_pipe", "panel_bytes", "round1", "b_int4", "addr_hi", "banks")]
+                 "mac_pipe", "panel_bytes", "round1", "b_int4", "addr_hi", "banks", "chain_c")]
 
 
 class Requant(ctypes.Structure):
@@ -231,9 +231,11 @@ def test_probe_and_run(lib):
     assert (info.tile, info.port_bytes, info.fifo_depth, info.macq_depth, info.shared_port, info.prog_bytes, info.banks) \
         == (8, 16, 4, 3, 1, 64, 2)
     regs[1] |= (1 << 22)                                                        # HW_CONFIG[22]: single-bank MCU build
-    assert lib.gml_probe(regs, ctypes.byref(info)) == 0 and info.banks == 1
-    regs[1] &= ~(1 << 22)
-    assert lib.gml_probe(regs, ctypes.byref(info)) == 0 and info.banks == 2
+    assert lib.gml_probe(regs, ctypes.byref(info)) == 0 and info.banks == 1 and info.chain_c == 0
+    regs[1] |= (1 << 23)                                                        # HW_CONFIG[23]: MODE[12] chain_c
+    assert lib.gml_probe(regs, ctypes.byref(info)) == 0 and info.chain_c == 1
+    regs[1] &= ~((1 << 22) | (1 << 23))
+    assert lib.gml_probe(regs, ctypes.byref(info)) == 0 and info.banks == 2 and info.chain_c == 0
     assert (info.walk_cols, info.epilogue, info.epi_lanes, info.wr_ack, info.panel_bytes) == (0, 0, 0, 0, 0)
     regs[6] = 64 << 20 | 2 << 16 | 16 << 8 | 1 << 7 | 1 << 6 | 1 << 5 | 1 << 4 | 0b1111  # HW_CONFIG2
     assert lib.gml_probe(regs, ctypes.byref(info)) == 0
@@ -742,5 +744,81 @@ def test_wait_fn_and_addr_hi(lib):
         assert regs[0x008 // 4] == 0x2 and regs[0x010 // 4] == 0               # ABORT issued & IRQ_EN cleared
     finally:
         lib.gml_set_wait_fn(WAIT_CB(0), None)
+
+
+@pytest.mark.parametrize("tile", [4, 8])
+@pytest.mark.parametrize("m,n1,k,n2", [(19, 21, 24, 13), (3, 5, 9, 7), (32, 16, 32, 24)])
+@pytest.mark.parametrize("w4", [0, 1])
+def test_layer_chain_zero_repack_end_to_end(lib, tile, m, n1, k, n2, w4):
+    """Chained int8 layers (MODE[12]): C prepares Layer 1 with gml_layer_prepare_chain(_w4) on a
+    dirty workspace (0xAA), binds Layer 2's A_BASE directly to Layer 1's C via
+    gml_layer_bind_chained_input (zero host pack_a between layers), and runs twice back to back."""
+    u8p = ctypes.POINTER(ctypes.c_uint8)
+    lib.gml_chained_c_bytes.restype = lib.gml_layer_workspace_bytes_chain.restype = ctypes.c_size_t
+    lib.gml_chained_c_bytes.argtypes = [ctypes.c_uint32] * 3
+    lib.gml_layer_workspace_bytes_chain.argtypes = [ctypes.c_uint32] * 4
+    lib.gml_layer_prepare_chain.argtypes = lib.gml_layer_prepare.argtypes
+    lib.gml_layer_prepare_chain_w4.argtypes = lib.gml_layer_prepare.argtypes
+    lib.gml_layer_finish_chain.argtypes = [ctypes.POINTER(Plan), u8p, u8p, ctypes.c_size_t,
+                                           ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32]
+    lib.gml_layer_bind_chained_input.argtypes = [ctypes.POINTER(Plan), ctypes.POINTER(Plan),
+                                                 ctypes.c_uint32, ctypes.POINTER(Info)]
+
+    rng = np.random.default_rng(tile * 100 + m * 7 + n1 * 3 + n2 + w4)
+    b1 = rng.integers(-8 if w4 else -128, 8 if w4 else 128, (k, n1)).astype(np.int8)
+    b2 = rng.integers(-128, 128, (n1, n2)).astype(np.int8)
+    e1 = requant_args(rng, n1, True, "double")
+    e2 = requant_args(rng, n2, False, "single")
+    rq1, _k1 = make_requant(e1)
+    rq2, _k2 = make_requant(e2)
+    info = Info(tile, 2 * tile, 4, 3, 0, 64, 1, 1, tile // 2, 1, 0, 0, 0, 2, 0, 1, w4, 0, 2, 1)
+
+    # Unsupported check when info.chain_c == 0
+    info_no_chain = Info(tile, 2 * tile, 4, 3, 0, 64, 1, 1, tile // 2, 1, 0, 0, 0, 2, 0, 1, w4, 0, 2, 0)
+    tmp_ws = np.zeros(lib.gml_layer_workspace_bytes_chain(m, n1, k, tile) + 64, np.uint8)
+    tmp_a = np.zeros((m, k), np.int8)
+    assert lib.gml_layer_prepare_chain(ctypes.byref(Plan()), ptr(tmp_ws), 0, ctypes.byref(info_no_chain),
+                                       ptr(tmp_a), k, ptr(b1), n1, m, n1, k, ctypes.byref(rq1)) == 22
+
+    ws1_sz = lib.gml_layer_workspace_bytes_chain(m, n1, k, tile)
+    ws2_sz = lib.gml_layer_workspace_bytes(m, n2, n1, tile)
+    al = 64
+    ws2_off = -(-ws1_sz // al) * al
+    mem = np.full(ws2_off + ws2_sz + 128, 0xAA, np.uint8)   # dirty memory verifies [n1, kp(n1)) tail zeroing
+    plan1, plan2 = Plan(), Plan()
+    prep1 = lib.gml_layer_prepare_chain_w4 if w4 else lib.gml_layer_prepare_chain
+    dummy_a2 = np.zeros((m, n1), np.int8)
+
+    for step in range(2):
+        a1 = rng.integers(-128, 128, (m, k)).astype(np.int8)
+        if step == 0:
+            assert prep1(ctypes.byref(plan1), ptr(mem), 0, ctypes.byref(info), ptr(a1), k, ptr(b1), n1,
+                         m, n1, k, ctypes.byref(rq1)) == 0
+            ws2_slice = mem[ws2_off:]
+            assert lib.gml_layer_prepare(ctypes.byref(plan2), ptr(ws2_slice), ws2_off, ctypes.byref(info),
+                                         ptr(dummy_a2), n1, ptr(b2), n2, m, n2, n1, ctypes.byref(rq2)) == 0
+            assert lib.gml_layer_bind_chained_input(ctypes.byref(plan2), ctypes.byref(plan1), 0,
+                                                    ctypes.byref(info)) == 0
+            # Poison plan2's unused local A buffer to prove Layer 2 reads directly from plan1's C!
+            mem[ws2_off:ws2_off + plan2.b_off] = 0x5A
+        else:
+            assert lib.gml_layer_prepare_input(ctypes.byref(plan1), ptr(mem), ctypes.byref(info),
+                                               ptr(a1), k, m, k) == 0
+
+        s1 = GemmletCore(mem, bytes(plan1.prog[:plan1.prog_len]), Params(tile=tile)).run()
+        assert s1.error == 0
+        c1_out = np.full((m, n1 + 3), 0x77, np.uint8)
+        lib.gml_layer_finish_chain(ctypes.byref(plan1), ptr(mem), ptr(c1_out), n1 + 3, m, n1, tile)
+        want1 = requant.requantize(reference(a1, b1), e1["bias"], e1["m0"], np.clip(e1["shift"], -31, 30),
+                                   e1["zp"], e1["act_min"], e1["act_max"], "double")
+        assert np.array_equal(c1_out[:, :n1].view(np.int8), want1) and np.all(c1_out[:, n1:] == 0x77)
+
+        s2 = GemmletCore(mem, bytes(plan2.prog[:plan2.prog_len]), Params(tile=tile)).run()
+        assert s2.error == 0
+        c2_out = np.zeros((m, n2), np.uint8)
+        lib.gml_layer_finish(ctypes.byref(plan2), ptr(mem[ws2_off:]), ptr(c2_out), n2, m, n2)
+        want2 = requant.requantize(reference(want1, b2), e2["bias"], e2["m0"], np.clip(e2["shift"], -31, 30),
+                                   e2["zp"], e2["act_min"], e2["act_max"], "single")
+        assert np.array_equal(c2_out.view(np.int8), want2)
 
 

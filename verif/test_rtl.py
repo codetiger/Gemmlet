@@ -147,7 +147,7 @@ CONFIGS = {
          ("opcode", "reserved_arg", "reserved_vouter", "reserved_zero_c", "reserved_stream_a",
           "reserved_stream_b", "reserved_swap_c", "reserved_fence", "cfg_reg", "cfg_loop", "loop_depth", "loop_zero_body",
           "loop_nest_over", "second_loop_t", "pc", "pc_skip_loop", "cfg_val_k", "cfg_val_m",
-          "cfg_val_mode", "cfg_val_cld", "walk_after_stream", "walk_before_stream",
+          "cfg_val_mode", "chain_without_int8", "cfg_val_cld", "walk_after_stream", "walk_before_stream",
           "operand_leftover", "operand_starved", "cfg_after_swap", "mode_after_swap",
           "zero_in_drain")]
         + [dict(case(4, 4, 8), prog="loop_t_in_k"), dict(case(3, 2, 5, stall=0.3), prog="loop_t_in_k")]
@@ -160,7 +160,9 @@ CONFIGS = {
            dict(case(4, 4, 27), prog="explicit_4x4")]
         + [dict(case(20, 24, 27, lat=lat, stall=0.3), prog="zero_in_drain") for lat in (1, 4)]
         + [dict(case(20, 24, 27), misalign=f) for f in ("a_base", "b_base", "c_base", "c_ld")]
-        + [dict(case(20, 24, 27), misalign="c_base", shift=6), dict(case(20, 24, 27), misalign="c_ld", shift=6)]
+        + [dict(case(20, 24, 27), misalign="c_base", shift=6), dict(case(20, 24, 27), misalign="c_ld", shift=6),
+           dict(case(20, 24, 27), misalign="c_base", shift=6, chain=True),
+           dict(case(20, 24, 27), misalign="c_ld", shift=6, chain=True)]
         + [case(9, 13, 0), dict(case(9, 13, 0), shift=4), case(16, 16, 0, lat=3), case(1, 1, 0),
            case(0, 8, 8), case(8, 0, 8)]
         + [dict(case(64, 64, 64), prog_poke=True), dict(case(20, 24, 27, stall=0.4), prog_poke=True)]
@@ -190,6 +192,16 @@ CONFIGS = {
         + [case(64, 64, 8), case(64, 64, 16), case(64, 64, 64), case(20, 24, 27, lat=3, stall=0.4)]
         + w4([case(32, 32, 16), case(20, 24, 27, "u8", "u8", lat=2, stall=0.3)])
         + [dict(case(20, 24, 27), shift=6), dict(case(20, 24, 27), walk=True, shift=5),
+           dict(case(20, 24, 27, lat=2, stall=0.3), prog="zero_in_drain")],
+    ),
+    "t8_mcu_mac1": (
+        # Single-bank 1-stage MCU/FPGA profile (BANKS = 1, MAC_PIPE = 1, shared port, minimal queues, no epilogue)
+        dict(T=8, BANKS=1, MAC_PIPE=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, EPI_LANES=0, PERF=0, ROOT_CG=1),
+        dict(tile=8, banks=1, mac_pipe=1, fifo_depth=2, mac_queue_depth=2, shared_port=True, epilogue=False, perf_off=True),
+        edge_cases(8, (1, 9, 33))[::4] + latency_sweep(8, (1, 2, 5))
+        + [case(64, 64, 8), case(20, 24, 27, lat=3, stall=0.4)]
+        + w4([case(32, 32, 16), case(20, 24, 27, "u8", "u8", lat=2, stall=0.3)])
+        + [dict(case(20, 24, 27), shift=6, chain=True),
            dict(case(20, 24, 27, lat=2, stall=0.3), prog="zero_in_drain")],
     ),
     "t4_mcu": (
@@ -357,7 +369,42 @@ CONFIGS = {
         dict(T=8, EPI_LANES=8),
         dict(tile=8, epi_lanes=8),
         [dict(case(m, n, k, lat=lat, stall=st), epi=True) for (m, n, k) in ((20, 24, 27), (64, 64, 8), (9, 9, 9))
-         for lat, st in ((1, 0.0), (3, 0.4))] + [dict(case(20, 24, 27, lat=3, stall=0.4), epi=True, round1=True)],
+         for lat, st in ((1, 0.0), (3, 0.4))] + [dict(case(20, 24, 27, lat=3, stall=0.4), epi=True, round1=True),
+                                                 dict(case(19, 21, 24, lat=2, stall=0.3), epi=True, chain=True),
+                                                 dict(case(3, 13, 9, lat=2), epi="clamp", round1=True, chain=True)],
+    ),
+    "t8_chain": (
+        # MODE[12] chaining output layout (shift-only int8, 1-cycle wide snapshot): full/half height & width,
+        # row & column walk, W4A8, K = 0, and gnt back-pressure
+        dict(T=8),
+        dict(tile=8),
+        [dict(c, shift=sh, chain=True) for c, sh in zip(edge_cases(8, (1, 9, 33)), itertools.cycle((0, 3, 6, 8, 15)))]
+        + [dict(c, shift=6, chain=True) for c in latency_sweep(8, (1, 2, 5))]
+        + [dict(case(64, 64, 8), shift=5, chain=True), dict(case(2304, 16, 8), shift=7, chain=True),
+           dict(case(19, 21, 24, lat=3, stall=0.4), shift=6, chain=True),
+           dict(case(3, 13, 9, lat=2, stall=0.5), shift=4, chain=True),
+           dict(case(19, 21, 24, lat=2, stall=0.3), shift=6, walk=True, chain=True),
+           dict(case(9, 13, 0), shift=4, chain=True)]
+        + [dict(c, shift=5, chain=True) for c in w4([case(37, 41, 16), case(3, 21, 24, lat=3, stall=0.4)])],
+    ),
+    "t8_chain_epi": (
+        # MODE[12] + MODE[9] TFLite epilogue on carry-save, shared port, WR_ACK, and panel buffer
+        dict(T=8, ACC_FORM=0, SHARED_PORT=1, WR_ACK=1, WR_OUT_MAX=2, PANEL_BYTES=512),
+        dict(tile=8, shared_port=True, wr_ack=True, wr_out_max=2, panel_bytes=512),
+        [dict(c, epi=True, chain=True, wr_lat=2) for c in edge_cases(8, (1, 9))[::3]]
+        + [dict(case(19, 21, 24, lat=2, stall=0.3), wr_lat=3, epi="clamp", chain=True),
+           dict(case(3, 13, 9, lat=3, stall=0.4), wr_lat=2, epi="clamp", round1=True, chain=True),
+           dict(case(64, 16, 32, lat=2), wr_lat=1, epi=True, walk=True, chain=True),
+           dict(case(37, 41, 16, b="s4", lat=2, stall=0.3), wr_lat=2, epi=True, round1=True, walk=True, chain=True)],
+    ),
+    "t4_chain": (
+        # MODE[12] at T = 4 (shift-only and TFLite epilogue, exercising T == 4 half-height 4-col word packing)
+        dict(T=4),
+        dict(tile=4),
+        [dict(c, shift=5, chain=True) for c in edge_cases(4, (1, 8, 33))[::2]]
+        + [dict(c, epi="clamp", chain=True) for c in edge_cases(4, (1, 8))[::3]]
+        + [dict(case(9, 11, 17, lat=3, stall=0.4), epi=True, round1=True, walk=True, chain=True),
+           dict(case(2, 7, 9, b="s4", lat=2, stall=0.3), epi="clamp", chain=True)],
     ),
     "t8_epi_shared": (
         dict(T=8, SHARED_PORT=1, WR_ACK=1, WR_OUT_MAX=2),
@@ -603,7 +650,9 @@ CONFIGS = {
         dict(T=16),
         dict(tile=16),
         edge_cases(16, (1, 9, 40)) + signedness(16) + latency_sweep(16, (1, 2, 7)) + [case(64, 64, 64)]
-        + [dict(case(37, 41, 16), shift=6), dict(case(64, 64, 8), shift=5)]
+        + [dict(case(37, 41, 16), shift=6), dict(case(64, 64, 8), shift=5),
+           dict(case(37, 41, 16, lat=2, stall=0.3), shift=6, chain=True),
+           dict(case(7, 21, 24), epi="clamp", chain=True)]
         + w4([case(64, 64, 64), case(17, 33, 40, "u8", "u8", lat=3, stall=0.3), case(1, 64, 64)]),
     ),
     "t4": (
@@ -641,7 +690,7 @@ def test_rtl(name):
     coverage = os.environ.get("GML_COVERAGE") == "1"
     build_dir = ROOT / "build" / ("rtl-cov" if coverage else "rtl") / name
     runner = get_runner("verilator")
-    x_mode = "unique" if name in ("t8_no_clock_gating", "t8_mcu_custom", "t8_mcu", "t4_mcu") else "fast"
+    x_mode = "unique" if name in ("t8_no_clock_gating", "t8_mcu_custom", "t8_mcu", "t8_mcu_mac1", "t4_mcu") else "fast"
     runner.build(
         sources=SOURCES,
         hdl_toplevel=top,

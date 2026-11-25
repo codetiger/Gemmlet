@@ -43,6 +43,7 @@ epi_nw
 epi_bmc: bmc
 int4
 int4_bmc: bmc
+chain_bmc: bmc
 deadlock_bmc: bmc
 split_bmc: bmc
 
@@ -56,20 +57,21 @@ bmc: depth 16
 bmc: smtbmc yices
 
 [script]
-ack_split: verilog_defines -DGML_FORMAL_NO_WALK -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_NO_HEAD_LEMMA
-epi_nw:    verilog_defines -DGML_FORMAL_NO_WALK -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_FIFO_INV -DGML_FORMAL_EPI_LEMMA
-epi:       verilog_defines -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_FIFO_INV -DGML_FORMAL_EPI_LEMMA
-epi_bmc:   verilog_defines -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK
-split:     verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK
-bank1_split: verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK
-bank1:     verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK
-split_bmc: verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK
-shared:    verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK
-ack:       verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_NO_HEAD_LEMMA
-panel:     verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_NO_HEAD_LEMMA
-int4:      verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_DEADLOCK
-int4_bmc:  verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_DEADLOCK
-deadlock_bmc: verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4
+ack_split: verilog_defines -DGML_FORMAL_NO_WALK -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_CHAIN -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_NO_HEAD_LEMMA
+epi_nw:    verilog_defines -DGML_FORMAL_NO_WALK -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_CHAIN -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_FIFO_INV -DGML_FORMAL_EPI_LEMMA
+epi:       verilog_defines -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_CHAIN -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_FIFO_INV -DGML_FORMAL_EPI_LEMMA
+epi_bmc:   verilog_defines -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_CHAIN -DGML_FORMAL_NO_DEADLOCK
+split:     verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_CHAIN -DGML_FORMAL_NO_DEADLOCK
+bank1_split: verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_CHAIN -DGML_FORMAL_NO_DEADLOCK
+bank1:     verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_CHAIN -DGML_FORMAL_NO_DEADLOCK
+split_bmc: verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_CHAIN -DGML_FORMAL_NO_DEADLOCK
+shared:    verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_CHAIN -DGML_FORMAL_NO_DEADLOCK
+ack:       verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_CHAIN -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_NO_HEAD_LEMMA
+panel:     verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_CHAIN -DGML_FORMAL_NO_DEADLOCK -DGML_FORMAL_NO_HEAD_LEMMA
+int4:      verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_CHAIN -DGML_FORMAL_NO_DEADLOCK
+int4_bmc:  verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_CHAIN -DGML_FORMAL_NO_DEADLOCK
+chain_bmc: verilog_defines -DGML_FORMAL_NO_DEADLOCK
+deadlock_bmc: verilog_defines -DGML_FORMAL_NO_EPI -DGML_FORMAL_NO_INT4 -DGML_FORMAL_NO_CHAIN
 read_verilog -sv -formal -DSYNTHESIS -DGML_FORMAL_CORE gml_pkg.sv gml_icg.sv gml_cg.sv gml_fifo.sv gml_frontend.sv gml_stream.sv gml_mac_array.sv gml_requant_pre.sv gml_requant_mul.sv gml_requant_sum.sv gml_requant_post.sv gml_requant_out.sv gml_drain.sv gml_core.sv gml_core_env.sv
 split:     chparam -set KERNEL 0 -set SHARED_PORT 0 gml_core_env
 bank1_split: chparam -set KERNEL 0 -set BANKS 1 -set SHARED_PORT 0 gml_core_env
@@ -84,6 +86,7 @@ epi_nw:    chparam -set KERNEL 0 -set SHARED_PORT 0 gml_core_env
 epi_bmc:   chparam -set KERNEL 0 -set SHARED_PORT 0 gml_core_env
 int4:      chparam -set KERNEL 0 -set SHARED_PORT 0 gml_core_env
 int4_bmc:  chparam -set KERNEL 0 -set SHARED_PORT 0 gml_core_env
+chain_bmc: chparam -set KERNEL 0 -set SHARED_PORT 0 gml_core_env
 deadlock_bmc: chparam -set KERNEL 0 -set SHARED_PORT 0 gml_core_env
 prep -top gml_core_env
 flatten

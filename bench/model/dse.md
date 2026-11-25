@@ -219,11 +219,11 @@ A-panel buffer vs K (int32 output). A panel is `panel_width(M) × Kp` bytes, so 
 | 1×256×4096 | 16,384 | 16.7% | 16.7% | 16.7% | 24.6% |
 | 2304×16×8 | 64 | 46.9% | 46.9% | 46.9% | 46.9% |
 
-## 10. Chaining output layout (model study, not in the RTL)
+## 10. Chaining output layout (`MODE[12]`, spec §10.5)
 
-C is written in the next layer's A-panel order (column-major, `W/w` columns per word, `w = panel_width(rows)`), so one layer's int8 C is already packed as the next layer's A: no host repacking between chained layers. A tile is contiguous in that layout, so no cross-tile write combining is needed; padding rows and columns are zero in the accumulator bank and in `pack_a`, so partial tiles are written whole. The baseline drain reads one bank row per cycle, so the first word needs T−1 cycles (`chain`); `chain + snapshot` models a wide bank read that forms the first word one cycle after the bank is stable. `Params.chain_c` is a model study, not in the RTL.
+C is written in the next layer's A-panel order (column-major, `W/w` columns per word, `w = panel_width(rows)`), so one layer's int8 C is already packed as the next layer's A: no host repacking between chained layers, and half (full-height) or a quarter (half-height) of the int8 row-layout write transactions. A tile is contiguous in that layout, so no cross-tile write combining is needed; padding rows within `w` are written as zero, so partial tiles match `pack_a`. A row-serial read needs T−1 cycles before the first word (`chain_snapshot=False`); `MODE[12]` implements a 1-cycle wide bank snapshot of 2T elements (`Params(out_bytes=1, chain_c=True)`).
 
-| M×N×K | int32 rows | int8 rows | int8 chain | int8 chain + snapshot | Write words, int8 rows → chain | Write bytes, int8 rows → chain |
+| M×N×K | int32 rows | int8 rows | int8 chain (row-serial) | int8 chain (`MODE[12]`) | Write words, int8 rows → chain | Write bytes, int8 rows → chain |
 | --- | --- | --- | --- | --- | --- | --- |
 | 4×512×512 | 66.6% (24,599 cyc) | 66.6% (24,595 cyc) | 66.6% (24,600 cyc) | 66.6% (24,594 cyc) | 256 → 128 | 2,048 → 2,048 |
 | 8×512×512 | 99.9% (32,802 cyc) | 99.9% (32,794 cyc) | 99.9% (32,797 cyc) | 99.9% (32,791 cyc) | 512 → 256 | 4,096 → 4,096 |
@@ -236,7 +236,7 @@ The layout writes the next layer's padded panel, so where M ≤ T/2 the tile has
 
 Drain exposure, 64×64×K (M = N = 8T, 64 tiles): utilization and `wait_drain` cycles.
 
-| K | int8 rows | int8 chain | int8 chain + snapshot |
+| K | int8 rows | int8 chain (row-serial) | int8 chain (`MODE[12]`) |
 | --- | --- | --- | --- |
 | 8 | 85.2%, 64 | 64.6%, 253 | 95.7%, 0 |
 | 16 | 97.5%, 0 | 97.2%, 0 | 97.8%, 0 |

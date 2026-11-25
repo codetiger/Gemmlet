@@ -60,6 +60,13 @@ module gml_mac_array #(
     output logic [T*32-1:0]   rd_val_o,
     output logic [T*32-1:0]   rd_sum_o,     // the same row as (sum, carry) before the adders,
     output logic [T*32-1:0]   rd_car_o,     // carry 0 in the CPA form (for the epilogue lanes)
+    // column-group drain read port (MODE[12], chaining output layout: 2T values per W-byte word)
+    input  logic              rd_chain_i,
+    input  logic              rd_rfull_i,
+    input  logic [L2T-2:0]    rd_cw_i,
+    output logic [2*T*32-1:0] rd_cval_o,
+    output logic [2*T*32-1:0] rd_csum_o,
+    output logic [2*T*32-1:0] rd_ccar_o,
     // product register status (drain must not read a bank with an accumulate still pending)
     output logic              prod_valid_o,
     output logic              prod_bank_o,
@@ -142,14 +149,28 @@ module gml_mac_array #(
         pcf_q   <= cfull_i;
       end
     end
+    localparam int PCG = (T >= 16) ? (H * H / 8) : 1;   // <= 136 FFs per product-register ICG at T >= 16
+    localparam int PSW = (H * H / PCG) * PW;
     for (genvar q = 0; q < 4; q++) begin : g_preg
-      logic               gclk;
-      logic [H*H*PW-1:0]  pq;
-      gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i, .en_i(beat_i), .test_en_i, .gclk_o(gclk));
-      always_ff @(posedge gclk) begin
-        if (beat_i || CLK_GATE) pq <= prod_d[q*H*H*PW +: H*H*PW];
+      if (PCG == 1) begin : g_p1
+        logic               gclk;
+        logic [H*H*PW-1:0]  pq;
+        gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i, .en_i(beat_i), .test_en_i, .gclk_o(gclk));
+        always_ff @(posedge gclk) begin
+          if (beat_i || CLK_GATE) pq <= prod_d[q*H*H*PW +: H*H*PW];
+        end
+        assign prod_q[q*H*H*PW +: H*H*PW] = pq;
+      end else begin : g_psub_all
+        for (genvar s = 0; s < PCG; s++) begin : g_psub
+          logic            gclk;
+          logic [PSW-1:0]  pq;
+          gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i, .en_i(beat_i), .test_en_i, .gclk_o(gclk));
+          always_ff @(posedge gclk) begin
+            if (beat_i || CLK_GATE) pq <= prod_d[q*H*H*PW + s*PSW +: PSW];
+          end
+          assign prod_q[q*H*H*PW + s*PSW +: PSW] = pq;
+        end
       end
-      assign prod_q[q*H*H*PW +: H*H*PW] = pq;
     end
   end else begin : g_pipe1                 // no product register: accumulate in the beat's cycle
     /* verilator lint_off UNUSEDSIGNAL */
@@ -184,37 +205,51 @@ module gml_mac_array #(
   // cleared). With MAC_PIPE = 1 it is of a beat issued in the ZERO_C's cycle, after it (the MAC
   // unit takes ZERO_C, then VOUTER_MAC): the products land on a zero bank.
   //
-  // Lazy clear: a clear does not write the bank. It sets the bank's four quadrant zero flags
-  // (zf0_q / zf1_q). A flagged quadrant reads as zero, both as an accumulate's base and at the
-  // drain read port, and the next accumulate into it writes base 0 + products over the stale
-  // values and drops its flag. The banks then take one write per beat and none per clear, and
-  // the stored values never pass through zero between tiles. Observably the same as writing
-  // zeros (proved in verif/formal/gml_mac_array.sby).
-  logic [3:0] dst, we0, we1, zf0_q, zf1_q, zf0_n, zf1_n, gclk0, gclk1;
+  // Lazy clear: a clear does not write the bank, and clear_all_i / clear_bank_i stay off the bank
+  // ICG enables (we0 / we1 depend only on pv_q, pbank_q, prf_q, pcf_q). A clear sets the bank's
+  // four quadrant zero flags (zf0_q / zf1_q); with MAC_PIPE = 2 a clear wins over a concurrent
+  // accumulate in zf0_n / zf1_n, making any concurrent bank write unobservable. For T >= 16 each
+  // quadrant's bank ICG is split into BCG sub-gates of <= 256 flip-flops to bound clock-tree skew.
+  localparam int CELLS_PER_BCG = (ACC_FORM == gml_pkg::ACC_CSA) ? 4 : 8;
+  localparam int BCG = (T >= 16) ? (H * H / CELLS_PER_BCG) : 1;
+  logic [3:0]       dst, we0, we1, zf0_q, zf1_q, zf0_n, zf1_n;
+  logic [4*BCG-1:0] gclk0, gclk1;
   for (genvar q = 0; q < 4; q++) begin : g_bank_cg
     // some source quadrant writes this one
     assign dst[q] = (prf_q || q / 2 == 0) && (pcf_q || q % 2 == 0);
-    assign we0[q] = acc0 && dst[q] && (MAC_PIPE == 1 || !clr0);
-    gml_cg #(.EN(CLK_GATE)) u_cg0 (.clk_i, .en_i(we0[q]), .test_en_i, .gclk_o(gclk0[q]));
+    assign we0[q] = acc0 && dst[q];
+    if (BCG == 1) begin : g_b0_1
+      gml_cg #(.EN(CLK_GATE)) u_cg0 (.clk_i, .en_i(we0[q]), .test_en_i, .gclk_o(gclk0[q]));
+    end else begin : g_b0_sub
+      for (genvar s = 0; s < BCG; s++) begin : g_sub0
+        gml_cg #(.EN(CLK_GATE)) u_cg0 (.clk_i, .en_i(we0[q]), .test_en_i, .gclk_o(gclk0[q*BCG + s]));
+      end
+    end
     if (BANKS == 2) begin : g_b1_cg
-      assign we1[q] = acc1 && dst[q] && (MAC_PIPE == 1 || !clr1);
-      gml_cg #(.EN(CLK_GATE)) u_cg1 (.clk_i, .en_i(we1[q]), .test_en_i, .gclk_o(gclk1[q]));
+      assign we1[q] = acc1 && dst[q];
+      if (BCG == 1) begin : g_b1_1
+        gml_cg #(.EN(CLK_GATE)) u_cg1 (.clk_i, .en_i(we1[q]), .test_en_i, .gclk_o(gclk1[q]));
+      end else begin : g_b1_sub
+        for (genvar s = 0; s < BCG; s++) begin : g_sub1
+          gml_cg #(.EN(CLK_GATE)) u_cg1 (.clk_i, .en_i(we1[q]), .test_en_i, .gclk_o(gclk1[q*BCG + s]));
+        end
+      end
     end else begin : g_no_b1_cg
-      assign we1[q]   = 1'b0;
-      assign gclk1[q] = 1'b0;
+      assign we1[q]               = 1'b0;
+      assign gclk1[q*BCG +: BCG]  = '0;
     end
   end
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) zf0_q <= '1;
     else         zf0_q <= zf0_n;
   end
-  assign zf0_n = (zf0_q | {4{clr0}}) & ~we0;
+  assign zf0_n = (MAC_PIPE == 1) ? ((zf0_q | {4{clr0}}) & ~we0) : ((zf0_q & ~we0) | {4{clr0}});
   if (BANKS == 2) begin : g_zf1
     always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) zf1_q <= '1;
       else         zf1_q <= zf1_n;
     end
-    assign zf1_n = (zf1_q | {4{clr1}}) & ~we1;
+    assign zf1_n = (MAC_PIPE == 1) ? ((zf1_q | {4{clr1}}) & ~we1) : ((zf1_q & ~we1) | {4{clr1}});
   end else begin : g_no_zf1
     assign zf1_q = '1;
     assign zf1_n = '1;
@@ -286,6 +321,7 @@ module gml_mac_array #(
         for (genvar QR = 0; QR < 2; QR++) begin : g_qr
           for (genvar QC = 0; QC < 2; QC++) begin : g_qc
             localparam int Q = 2 * QR + QC;
+            localparam int SG = Q * BCG + (I * H + J) * BCG / (H * H);
             localparam int R = QR * H + I, C = QC * H + J;
             logic [31:0] s0_q, c0_q, s1_q, c1_q, s_cur, c_cur;
             logic [63:0] x_out;
@@ -308,14 +344,14 @@ module gml_mac_array #(
             end else begin : g_q3
               assign x_out = csa(s_cur, c_cur, 32'(p3));
             end
-            always_ff @(posedge gclk0[Q]) begin
+            always_ff @(posedge gclk0[SG]) begin
               if (we0[Q] || CLK_GATE) begin
                 s0_q <= x_out[63:32];
                 c0_q <= x_out[31:0];
               end
             end
             if (BANKS == 2) begin : g_csa_b1
-              always_ff @(posedge gclk1[Q]) begin
+              always_ff @(posedge gclk1[SG]) begin
                 if (we1[Q] || CLK_GATE) begin
                   s1_q <= x_out[63:32];
                   c1_q <= x_out[31:0];
@@ -372,6 +408,7 @@ module gml_mac_array #(
         for (genvar QR = 0; QR < 2; QR++) begin : g_qr
           for (genvar QC = 0; QC < 2; QC++) begin : g_qc
             localparam int Q = 2 * QR + QC;
+            localparam int SG = Q * BCG + (I * H + J) * BCG / (H * H);
             localparam int R = QR * H + I, C = QC * H + J;
             logic [31:0] v0_q, v1_q, base, v_nxt;
             assign base = ({32{b1[Q]}} & v1_q) | ({32{b0[Q]}} & v0_q);
@@ -379,11 +416,11 @@ module gml_mac_array #(
             else if (Q == 1) begin : g_p1 assign v_nxt = base + 32'(p1) + m3r;          end
             else if (Q == 2) begin : g_p2 assign v_nxt = base + 32'(p2) + m3c;          end
             else             begin : g_p3 assign v_nxt = base + 32'(p3);                end
-            always_ff @(posedge gclk0[Q]) begin
+            always_ff @(posedge gclk0[SG]) begin
               if (we0[Q] || CLK_GATE) v0_q <= v_nxt;
             end
             if (BANKS == 2) begin : g_cpa_b1
-              always_ff @(posedge gclk1[Q]) begin
+              always_ff @(posedge gclk1[SG]) begin
                 if (we1[Q] || CLK_GATE) v1_q <= v_nxt;
               end
             end else begin : g_no_cpa_b1
@@ -465,6 +502,55 @@ module gml_mac_array #(
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_rc;
     assign unused_rc = ^rc;
+    /* verilator lint_on UNUSEDSIGNAL */
+  end
+
+  // ---------------------------------------------------------------- column-group drain read port (MODE[12])
+  // Selects 2T elements (2 columns of T rows when rd_rfull_i, else 4 columns of T/2 rows) for one
+  // W-byte word in the next layer's A-panel order; gated to 0 when !rd_chain_i.
+  logic [2*T*32-1:0] cs, cc;
+  for (genvar k = 0; k < 2 * T; k++) begin : g_c_rd
+    logic [L2T-1:0] cr, cc_half, cc_idx;
+    logic [BW-1:0]  cbase;
+    logic           m_en;
+    assign cr = {rd_rfull_i && ((k % T) >= H), (L2T - 1)'(k % H)};
+    if (T == 4) begin : g_ch4
+      assign cc_half = L2T'(k / H);
+    end else begin : g_cht
+      assign cc_half = {rd_cw_i[L2T-3:0], 2'(k / H)};
+    end
+    assign cc_idx = rd_rfull_i ? {rd_cw_i, 1'(k / T)} : cc_half;
+    assign cbase  = {cr, cc_idx, 5'd0};
+    assign m_en   = rd_chain_i && !rzf[{cr[L2T-1], cc_idx[L2T-1]}];
+    if (BANKS == 2) begin : g_cb2
+      assign cs[k*32 +: 32] = m_en ? (rd_bank_i ? sum1[cbase +: 32] : sum0[cbase +: 32]) : 32'd0;
+      assign cc[k*32 +: 32] = m_en ? (rd_bank_i ? car1[cbase +: 32] : car0[cbase +: 32]) : 32'd0;
+    end else begin : g_cb1
+      assign cs[k*32 +: 32] = m_en ? sum0[cbase +: 32] : 32'd0;
+      assign cc[k*32 +: 32] = m_en ? car0[cbase +: 32] : 32'd0;
+    end
+`ifdef GML_FORMAL_ARRAY
+    logic [31:0] f_ecs, f_ecc;
+    assign f_ecs = rd_chain_i ? ((BANKS == 2 && rd_bank_i) ? f_esum1[cbase +: 32] : f_esum0[cbase +: 32]) : 32'd0;
+    assign f_ecc = rd_chain_i ? ((BANKS == 2 && rd_bank_i) ? f_ecar1[cbase +: 32] : f_ecar0[cbase +: 32]) : 32'd0;
+    always_comb if (rst_ni && f_init_q)
+      assert (rd_csum_o[k*32 +: 32] == f_ecs
+              && rd_ccar_o[k*32 +: 32] == f_ecc
+              && rd_cval_o[k*32 +: 32] == (rd_csum_o[k*32 +: 32] + rd_ccar_o[k*32 +: 32]));
+`endif
+  end
+  assign rd_csum_o = cs;
+  if (ACC_FORM == gml_pkg::ACC_CSA) begin : g_cdrain_cpa
+    for (genvar k = 0; k < 2 * T; k++) begin : g_clane
+      assign rd_cval_o[k*32 +: 32] = cs[k*32 +: 32] + cc[k*32 +: 32];
+    end
+    assign rd_ccar_o = cc;
+  end else begin : g_cdrain_direct
+    assign rd_cval_o = cs;
+    assign rd_ccar_o = '0;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_cc;
+    assign unused_cc = ^cc;
     /* verilator lint_on UNUSEDSIGNAL */
   end
 

@@ -153,6 +153,7 @@ async def check_host_contract(tb, dut, params, host, perf_off: bool, check_prot:
     rtl_cfg = json.loads(os.environ.get("GML_RTL_PARAMS", "{}"))
     assert ((hw >> 21) & 0x1) == int(rtl_cfg.get("MEM_ADDR_W", 32) > 32)
     assert ((hw >> 22) & 0x1) == int(params.get("banks", 2) == 1)
+    assert ((hw >> 23) & 0x1) == 1
     assert ((hw >> 24) & 0xFF) * 4 == params.get("prog_bytes", 64)
     hw2 = await tb.reg_read(0x018)
     want2 = hw_config2(rtl_cfg, host)
@@ -346,8 +347,9 @@ async def gemm_cases(dut):
     for case in cases:
         stall = case.get("stall", 0.0)
         p = Params(**params, mem_latency=case["lat"], gnt_stall=stall, gnt_seed=case["seed"],
-                   **({"out_bytes": 1, "out_shift": case["shift"]} if "shift" in case else {}),
-                   **({"out_bytes": 1} if case.get("epi") else {}),
+                   **({"out_bytes": 1} if ("shift" in case or case.get("epi") or case.get("chain")) else {}),
+                   **({"out_shift": case["shift"]} if "shift" in case else {}),
+                   **({"chain_c": True} if case.get("chain") else {}),
                    **({"walk_cols": case["walk"]} if "walk" in case else {}),
                    **({"b_int4": True} if case["b"] in ("s4", "u4") else {}),
                    **({"wr_resp_latency": case["wr_lat"]} if "wr_lat" in case else {}))
@@ -355,7 +357,7 @@ async def gemm_cases(dut):
         mem0, prog, layout, mem_model, s, ev = model_run(a, b, p, case)
         mem = mem0.copy()
         name = f"{case['m']}x{case['n']}x{case['k']} {case['a']}/{case['b']} lat={case['lat']} seed={case['seed']}"
-        for key in ("prog", "fuzz", "misalign", "prog_poke", "shift", "epi", "layer", "walk", "dist", "bus_err", "rresp_err"):
+        for key in ("prog", "fuzz", "misalign", "prog_poke", "shift", "epi", "chain", "layer", "walk", "dist", "bus_err", "rresp_err"):
             if key in case:
                 name += f" {key}={case[key]}"
         if case.get("stall"):

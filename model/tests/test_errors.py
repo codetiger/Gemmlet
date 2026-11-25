@@ -39,6 +39,7 @@ def run(name, m=20, n=24, k=27, **cfg_over):
     ("cfg_val_k", isa.ERR_CFG_VAL),
     ("cfg_val_m", isa.ERR_CFG_VAL),
     ("cfg_val_mode", isa.ERR_CFG_VAL),
+    ("chain_without_int8", isa.ERR_CFG_VAL),
     ("walk_after_stream", isa.ERR_CFG_VAL),
     ("int4_after_stream", isa.ERR_CFG_VAL),
     ("mixed_shapes", isa.ERR_OPERAND),
@@ -166,3 +167,18 @@ def test_memory_bounds_raise_bus_error():
     prog_wr = isa.gemm_config(L["a_base"], L["b_base"], len(mem), L["c_ld"], 8, 8, 8, 0) + KERNEL
     with pytest.raises(ValueError, match="bus error: write out of bounds"):
         GemmletCore(mem.copy(), prog_wr).run()
+
+
+def test_chain_c_ignores_c_ld_but_checks_c_base_alignment():
+    rng = np.random.default_rng(12)
+    a, b = rand(rng, (13, 16), np.int8), rand(rng, (16, 19), np.int8)
+    p = Params(out_bytes=1, chain_c=True)
+    mem, _, L = build_gemm(a, b, p)
+    # Misaligned/tiny C_LD is ignored when MODE[12] is set
+    prog_ok = isa.gemm_config(L["a_base"], L["b_base"], L["c_base"], 3, L["k"], L["m"], L["n"], L["mode"]) + KERNEL
+    s_ok = GemmletCore(mem.copy(), prog_ok, p).run()
+    assert s_ok.error == 0
+    # Misaligned C_BASE still stops with ERR_ALIGN
+    prog_bad = isa.gemm_config(L["a_base"], L["b_base"], L["c_base"] + 4, 3, L["k"], L["m"], L["n"], L["mode"]) + KERNEL
+    s_bad = GemmletCore(mem.copy(), prog_bad, p).run()
+    assert s_bad.error == isa.ERR_ALIGN

@@ -33,9 +33,21 @@ def test_walk_cols_reuses_the_b_panel():
     assert col.read_vectors < row.read_vectors
 
 
-def test_walk_cols_rejects_chain_c():
-    with pytest.raises(ValueError):
-        Params(walk_cols=True, chain_c=True, out_bytes=1)
+@pytest.mark.parametrize("tile", [4, 8, 16])
+@pytest.mark.parametrize("m,n,k", [(19, 21, 24), (3, 13, 9), (64, 16, 32)])
+def test_walk_cols_with_chain_c_is_bit_exact(tile, m, n, k):
+    """Column-major tile walk + MODE[12] writes the exact same next-layer A-panel image as row walk."""
+    from gemmlet.core import GemmletCore, build_gemm
+    from gemmlet.packing import kp, pack_a
+    rng = np.random.default_rng(tile * 100 + m + n)
+    a, b = rand(rng, (m, k), np.int8), rand(rng, (k, n), np.int8)
+    p = Params(tile=tile, out_bytes=1, walk_cols=True, chain_c=True)
+    mem, prog, L = build_gemm(a, b, p)
+    s = GemmletCore(mem, prog, p).run()
+    assert s.error == 0
+    ref = np.clip(reference(a, b) >> 8, -128, 127).astype(np.int8)
+    packed = pack_a(ref, kp(n), tile)
+    assert np.array_equal(mem[L["c_base"]:L["c_base"] + len(packed)], packed)
 
 
 def test_walk_is_mode_bit_8():

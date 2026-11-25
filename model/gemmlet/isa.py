@@ -30,7 +30,8 @@ MODE_WALK_COLS = 0x100       # LOOP_T walks down tile columns; the panel buffer 
 MODE_EPI = 0x200             # TFLite int8 epilogue in the drain (needs MODE_OUT_INT8; spec 10.1)
 MODE_ROUND1 = 0x400          # epilogue single rounding, TFLITE_SINGLE_ROUNDING (needs MODE_EPI; spec 10.1)
 MODE_B_INT4 = 0x800          # B is 4-bit, two per byte (int4, or uint4 without MODE_B_SIGNED; spec 6.1)
-MODE_RESERVED_SHIFT = 12     # MODE[31:12] must be 0 (ERR_CFG_VAL)
+MODE_CHAIN_C = 0x1000        # write int8 C in next layer's A-panel order (needs MODE_OUT_INT8; spec 10.5)
+MODE_RESERVED_SHIFT = 13     # MODE[31:13] must be 0 (ERR_CFG_VAL)
 
 
 def epi_out(zp_out: int, act_min: int = -128, act_max: int = 127) -> int:

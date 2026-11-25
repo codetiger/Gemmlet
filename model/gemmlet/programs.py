@@ -24,7 +24,8 @@ def edge_program(name: str, cfg: bytes) -> bytes:
     cfg_loop          a CFG inside LOOP_T's body                              -> ERR_CFG_LOOP
     cfg_val_k         a CFG K above the supported range                       -> ERR_CFG_VAL
     cfg_val_m         a CFG M above 65,535 tiles                              -> ERR_CFG_VAL
-    cfg_val_mode      a CFG MODE with non-zero reserved bits [31:12]          -> ERR_CFG_VAL
+    cfg_val_mode      a CFG MODE with non-zero reserved bits [31:13]          -> ERR_CFG_VAL
+    chain_without_int8 a CFG MODE with MODE[12] set and MODE[2] clear         -> ERR_CFG_VAL
     cfg_val_cld       a CFG C_LD narrower than the row width                  -> ERR_CFG_VAL
     walk_after_stream a CFG MODE that flips MODE[8] after a STREAM_A          -> ERR_CFG_VAL
     walk_before_stream the same flip before any STREAM: legal, C is right (column walk)
@@ -74,7 +75,8 @@ def edge_program(name: str, cfg: bytes) -> bytes:
         "cfg_loop": cfg + E(isa.ZERO_C) + E(isa.LOOP_T, 5) + isa.cfg(isa.K, 8) + E(isa.FENCE),
         "cfg_val_k": cfg[:20] + isa.cfg(isa.K, 0xFFFF_FFF8) + cfg[25:] + kernel,
         "cfg_val_m": cfg[:25] + isa.cfg(isa.M, 0x10_0000) + cfg[30:] + kernel,
-        "cfg_val_mode": cfg[:35] + isa.cfg(isa.MODE, 0x1000) + kernel,
+        "cfg_val_mode": cfg[:35] + isa.cfg(isa.MODE, 1 << isa.MODE_RESERVED_SHIFT) + kernel,
+        "chain_without_int8": cfg[:35] + isa.cfg(isa.MODE, isa.MODE_CHAIN_C) + kernel,
         "cfg_val_cld": cfg[:15] + isa.cfg(isa.C_LD, 16) + cfg[20:] + kernel,
         "walk_after_stream": cfg + E(isa.ZERO_C) + E(isa.STREAM_A)
                              + isa.cfg(isa.MODE, int.from_bytes(cfg[36:40], "little") ^ isa.MODE_WALK_COLS)
@@ -128,6 +130,7 @@ EXPECTED_ERROR = {
     "cfg_val_k": isa.ERR_CFG_VAL,
     "cfg_val_m": isa.ERR_CFG_VAL,
     "cfg_val_mode": isa.ERR_CFG_VAL,
+    "chain_without_int8": isa.ERR_CFG_VAL,
     "cfg_val_cld": isa.ERR_CFG_VAL,
     "walk_after_stream": isa.ERR_CFG_VAL,
     "int4_after_stream": isa.ERR_CFG_VAL,
@@ -182,8 +185,14 @@ def fuzz_program(seed: int, layout: dict, prog_bytes: int = 128) -> bytes:
     if rng.random() < 0.03:
         mode |= 1 << rng.randrange(isa.MODE_RESERVED_SHIFT, 32)
     shrink = lambda v: v if rng.random() < 0.7 else rng.randint(0, v)  # noqa: E731
+    k_f, m_f, n_f = shrink(L["k"]), shrink(L["m"]), shrink(L["n"])
+    t_f = L.get("tile", 8)
+    c_cap = L.get("epi_base", L["c_base"]) - L["c_base"]
+    chain_fits = (-(-m_f // t_f) * t_f * ((n_f + 7) & ~7)) <= c_cap
+    if chain_fits and rng.random() < (0.30 if (mode & isa.MODE_OUT_INT8) else 0.04):
+        mode |= isa.MODE_CHAIN_C
     regs = {isa.A_BASE: L["a_base"], isa.B_BASE: L["b_base"], isa.C_BASE: L["c_base"],
-            isa.C_LD: L["c_ld"], isa.K: shrink(L["k"]), isa.M: shrink(L["m"]), isa.N: shrink(L["n"]),
+            isa.C_LD: L["c_ld"], isa.K: k_f, isa.M: m_f, isa.N: n_f,
             isa.MODE: mode, isa.EPI_BASE: L["epi_base"],
             isa.EPI_OUT: isa.epi_out(rng.randint(-20, 20), rng.choice((-128, -100)), rng.choice((127, 90)))}
     order = list(regs)
@@ -193,6 +202,8 @@ def fuzz_program(seed: int, layout: dict, prog_bytes: int = 128) -> bytes:
                 + [isa.vouter(), isa.vouter((8, 8)), isa.vouter((8, 4)), isa.vouter((4, 8)), isa.vouter((4, 4))]
                 + [E(isa.LOOP_K, rng.randrange(1, 4)), E(isa.LOOP_T, rng.randrange(1, 6))]
                 + [E(rng.randrange(0xA, 0x10)), E(isa.NOP, 1), E(isa.VOUTER_MAC, 0x4)])
+    flips = (isa.MODE_WALK_COLS, isa.MODE_B_INT4, isa.MODE_EPI, isa.MODE_OUT_INT8) \
+        + ((isa.MODE_CHAIN_C,) if chain_fits else ())
     kernel = bytearray(isa.gemm_kernel())
     for _ in range(rng.choice((0, 0, 1, 1, 2, 3))):
         kind = rng.randrange(5)
@@ -204,7 +215,7 @@ def fuzz_program(seed: int, layout: dict, prog_bytes: int = 128) -> bytes:
         elif kind == 2 and len(kernel) > 1:
             del kernel[pos]
         elif kind == 3:
-            flip = rng.choice((isa.MODE_WALK_COLS, isa.MODE_B_INT4, isa.MODE_EPI, isa.MODE_OUT_INT8))
+            flip = rng.choice(flips)
             kernel[pos:pos] = isa.cfg(isa.MODE, mode ^ flip)
         else:
             loops = [i for i, x in enumerate(kernel) if x >> 4 in (isa.LOOP_K, isa.LOOP_T)]

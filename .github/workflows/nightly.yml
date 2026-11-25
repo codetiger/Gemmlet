@@ -37,12 +37,15 @@ jobs:
       matrix:
         task:
           - "gml_mac_array.sby csa1"
+          - "gml_core.sby bank1_split"
+          - "gml_core.sby bank1"
           - "gml_core.sby shared"
           - "gml_core.sby ack"
           - "gml_core.sby ack_split"
           - "gml_core.sby panel"
           - "gml_core.sby epi_bmc"
           - "gml_core.sby int4_bmc"
+          - "gml_core.sby chain_bmc"
           - "gml_core.sby deadlock_bmc"
           - "gml_axi_mem.sby burst_data"
     steps:

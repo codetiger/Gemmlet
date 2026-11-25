@@ -123,3 +123,37 @@ def test_build_without_epilogue_rejects_mode9_and_mode10(round1):
     c0, s0 = run_gemm(a, b, Params())
     c1, s1 = run_gemm(a, b, Params(epilogue=False))
     assert s1.error == 0 and np.array_equal(c0, c1) and s0.cycles == s1.cycles
+
+
+@pytest.mark.parametrize("tile", [4, 8])
+@pytest.mark.parametrize("m,n1,k,n2", [(19, 21, 24, 13), (3, 5, 9, 7), (32, 16, 32, 24)])
+@pytest.mark.parametrize("walk", [False, True])
+@pytest.mark.parametrize("rounding", ["double", "single"])
+def test_epilogue_with_chain_c_and_two_layer_chaining(tile, m, n1, k, n2, walk, rounding):
+    """MODE[9] + MODE[12]: TFLite epilogue writes C directly as Layer 2's A panels (padding rows
+    forced to 0 despite non-zero bias and zp_out), and Layer 2 consumes C_BASE directly as A_BASE
+    with zero host repacking between layers."""
+    from gemmlet.packing import kp, pack_a
+    rng = np.random.default_rng(tile * 1000 + m * 17 + n1 * 3 + n2 + int(walk))
+    a1, b1 = rand(rng, (m, k), np.int8), rand(rng, (k, n1), np.int8)
+    b2 = rand(rng, (n1, n2), np.int8)
+    e1 = dict(_epi(rng, n1, zp=11, lo=-100, hi=110), rounding=rounding)
+    e2 = dict(_epi(rng, n2, zp=-7, lo=-128, hi=127), rounding=rounding)
+    p1 = Params(tile=tile, out_bytes=1, walk_cols=walk, chain_c=True)
+    mem1, prog1, L1 = build_gemm(a1, b1, p1, epi=e1)
+    assert (L1["mode"] & (isa.MODE_EPI | isa.MODE_CHAIN_C)) == (isa.MODE_EPI | isa.MODE_CHAIN_C)
+    s1 = GemmletCore(mem1, prog1, p1).run()
+    assert s1.error == 0
+    c1_want = _want(a1, b1, e1)
+    assert np.array_equal(read_c(mem1, L1), c1_want)
+    packed_c1 = pack_a(c1_want, kp(n1), tile)
+    assert np.array_equal(mem1[L1["c_base"]:L1["c_base"] + len(packed_c1)], packed_c1)
+
+    # Layer 2 runs directly on Layer 1's C_BASE without host pack_a
+    p2 = Params(tile=tile, out_bytes=1, walk_cols=walk)
+    mem2, prog2, L2 = build_gemm(np.zeros((m, n1), np.int8), b2, p2, epi=e2)
+    # Copy Layer 1's chained C directly into Layer 2's A region (simulating shared workspace pointer)
+    mem2[L2["a_base"]:L2["a_base"] + len(packed_c1)] = mem1[L1["c_base"]:L1["c_base"] + len(packed_c1)]
+    s2 = GemmletCore(mem2, prog2, p2).run()
+    assert s2.error == 0
+    assert np.array_equal(read_c(mem2, L2), _want(c1_want, b2, e2))

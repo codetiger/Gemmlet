@@ -295,22 +295,22 @@ for m, n, k in shapes("layerpath"):
     w(f"| {m}×{n}×{k} | {pb:,} | " + " | ".join(cells) + " |")
 w("")
 
-# 10. chaining output layout (model study, not in the RTL)
+# 10. chaining output layout (MODE[12], spec 10.5)
 CHAIN = (
     ("int32 rows", dict()),
     ("int8 rows", dict(out_bytes=1)),
-    ("int8 chain", dict(out_bytes=1, chain_c=True)),
-    ("int8 chain + snapshot", dict(out_bytes=1, chain_c=True, chain_snapshot=True)),
+    ("int8 chain (row-serial)", dict(out_bytes=1, chain_c=True, chain_snapshot=False)),
+    ("int8 chain (`MODE[12]`)", dict(out_bytes=1, chain_c=True)),
 )
-w("## 10. Chaining output layout (model study, not in the RTL)\n")
+w("## 10. Chaining output layout (`MODE[12]`, spec §10.5)\n")
 w("C is written in the next layer's A-panel order (column-major, `W/w` columns per word, `w = "
   "panel_width(rows)`), so one layer's int8 C is already packed as the next layer's A: no host "
-  "repacking between chained layers. A tile is contiguous in that layout, so no cross-tile write "
-  "combining is needed; padding rows and columns are zero in the accumulator bank and in "
-  "`pack_a`, so partial tiles are written whole. The baseline drain reads one bank row per cycle, "
-  "so the first word needs T−1 cycles (`chain`); `chain + snapshot` models a wide bank read that "
-  "forms the first word one cycle after the bank is stable. `Params.chain_c` is a model study, not "
-  "in the RTL.\n")
+  "repacking between chained layers, and half (full-height) or a quarter (half-height) of the int8 "
+  "row-layout write transactions. A tile is contiguous in that layout, so no cross-tile write "
+  "combining is needed; padding rows within `w` are written as zero, so partial tiles match "
+  "`pack_a`. A row-serial read needs T−1 cycles before the first word (`chain_snapshot=False`); "
+  "`MODE[12]` implements a 1-cycle wide bank snapshot of 2T elements (`Params(out_bytes=1, "
+  "chain_c=True)`).\n")
 w("| M×N×K | " + " | ".join(name for name, _ in CHAIN)
   + " | Write words, int8 rows → chain | Write bytes, int8 rows → chain |")
 w("| --- |" + " --- |" * (len(CHAIN) + 2))
@@ -328,7 +328,7 @@ w("The layout writes the next layer's padded panel, so where M ≤ T/2 the tile 
   "rows and the chaining column writes more bytes than int8 rows (the GEMV rows above); those are "
   "bytes the next layer's stream would read anyway. Ragged M and N pay similarly at large T.\n")
 w("Drain exposure, 64×64×K (M = N = 8T, 64 tiles): utilization and `wait_drain` cycles.\n")
-w("| K | int8 rows | int8 chain | int8 chain + snapshot |")
+w("| K | int8 rows | int8 chain (row-serial) | int8 chain (`MODE[12]`) |")
 w("| --- | --- | --- | --- |")
 for k in (8, 16, 24, 32, 64):
     cells = []

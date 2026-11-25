@@ -109,9 +109,9 @@ def test_correct_under_any_timing(p):
 
 @pytest.mark.parametrize("tile", [4, 8, 16, 32])
 @pytest.mark.parametrize("m,n,k", [(19, 21, 24), (13, 5, 9), (8, 8, 8)])
-@pytest.mark.parametrize("snapshot", [False, True])
+@pytest.mark.parametrize("snapshot", [False, True, None])
 def test_chaining_output_layout(tile, m, n, k, snapshot):
-    """chain_c writes C as the next layer's A panels bit for bit, in fewer words than int8 rows."""
+    """MODE[12] (chain_c) writes C as the next layer's A panels bit for bit, in fewer words than int8 rows."""
     rng = np.random.default_rng(tile * 1000 + m * 10 + n)
     a, b = rand(rng, (m, k), np.int8), rand(rng, (k, n), np.int8)
     p = Params(tile=tile, out_bytes=1, chain_c=True, chain_snapshot=snapshot)
@@ -120,6 +120,7 @@ def test_chaining_output_layout(tile, m, n, k, snapshot):
     np.testing.assert_array_equal(c, ref)
     # the whole C region is exactly what the host packer would have built for the next layer
     mem, prog, L = build_gemm(a, b, p)
+    assert L["mode"] & isa.MODE_CHAIN_C
     GemmletCore(mem, prog, p).run()
     packed = pack_a(ref, kp(n), tile)
     np.testing.assert_array_equal(mem[L["c_base"]:L["c_base"] + len(packed)], packed)
@@ -128,12 +129,15 @@ def test_chaining_output_layout(tile, m, n, k, snapshot):
     _, s_rows = run_gemm(a, b, Params(tile=tile, out_bytes=1))
     assert s.write_vectors < s_rows.write_vectors
     assert s.write_bytes <= len(packed)
-    # a wide bank read only removes the fill cycles, it never changes a result or a write
-    _, s_fill = run_gemm(a, b, Params(tile=tile, out_bytes=1, chain_c=True))
+    # a wide bank read (default None or True) removes the fill cycles vs row-serial (False), never changing writes
+    _, s_fill = run_gemm(a, b, Params(tile=tile, out_bytes=1, chain_c=True, chain_snapshot=False))
     assert s.write_vectors == s_fill.write_vectors and s.write_bytes == s_fill.write_bytes
-    if snapshot:
+    if snapshot is not False:
         assert s.mac_state.get("wait_drain", 0) <= s_fill.mac_state.get("wait_drain", 0)
         assert s.cycles <= s_fill.cycles
+        if snapshot is None:
+            _, s_true = run_gemm(a, b, Params(tile=tile, out_bytes=1, chain_c=True, chain_snapshot=True))
+            assert s.cycles == s_true.cycles
 
 
 def test_chaining_param_checks():
@@ -141,6 +145,10 @@ def test_chaining_param_checks():
         Params(chain_c=True)                      # needs int8 output
     with pytest.raises(ValueError):
         Params(out_bytes=1, chain_snapshot=True)  # needs the chaining layout
+    with pytest.raises(ValueError):
+        Params(out_bytes=1, chain_snapshot=False) # needs the chaining layout
+    with pytest.raises(ValueError):
+        Params(tile=16, port_bytes=16, out_bytes=1, chain_c=True)  # needs balanced port W = 2T
 
 
 @pytest.mark.parametrize("shape", [(8, 8), (8, 4), (4, 8), (4, 4)])

@@ -41,11 +41,14 @@ Modelling assumptions (stated in model/README.md):
     replayed vector is.
   * Output requantization (MODE_OUT_INT8, spec 6.1, 10.1): C as int8 =
     clip(acc >> out_shift, -128, 127), T values per drain write by default (drain_lanes overrides).
-  * A chaining output layout (chain_c, int8 output, model study, spec 10.5): C is written in the
-    next layer's A-panel order, column-major with w = panel_width(rows) bytes per column, so it is
-    already packed as the next layer's A. A tile is contiguous; padding rows and columns are zero
-    in the bank. chain_snapshot models a wide bank read (first word one cycle after the bank is
-    stable); the default drain reads one row per cycle and needs T - 1 cycles.
+  * Chaining output layout (MODE[12], MODE_CHAIN_C, int8 output, spec 10.5; Params.chain_c sets it
+    in build_gemm): C is written in the next layer's A-panel order, column-major with
+    w = panel_width(rows) bytes per column and W/w columns per W-byte write, so it is already
+    packed as the next layer's A with half (full-height) or a quarter (half-height) of the int8
+    row-layout write transactions. Padding rows within w are written as zero; C_LD is unused.
+    Works with both shift-only int8 (MODE[2], 1-cycle wide bank snapshot before staging;
+    Params.chain_snapshot = False models a T-1-cycle row-serial study) and the TFLite epilogue
+    (MODE[9]/MODE[10], 2*T/epi_lanes cycles per W-byte word), as well as MODE[8] and MODE[11].
   * TFLite int8 epilogue (MODE[9], spec 10.1; run_gemm(..., epi=...)): the drain requantizes
     with per-column (bias, M0, shift) from the table at CFG EPI_BASE, loaded (5 port words) through
     the read port ahead of A/B reads when the tile column changes, epi_lanes values per cycle, a
@@ -108,13 +111,13 @@ class Params:
     out_bytes: int = 4
     out_shift: int = 8
     drain_lanes: int = 0
-    # Chaining output layout (model study; not in the RTL): int8 C only. The drain writes each
-    # tile as contiguous bytes in the next layer's A-panel order (column-major, W/w columns per
-    # word), so C is already packed as the next layer's A. Needs out_bytes = 1. The default drain
-    # reads one bank row per cycle, so it needs T-1 cycles before its first word; chain_snapshot
-    # models a wide bank read that forms the first word one cycle after the bank is stable.
+    # Chaining output layout (MODE[12], spec 10.5): int8 C only (needs out_bytes = 1). build_gemm
+    # sets MODE_CHAIN_C; the drain writes each tile as contiguous bytes in the next layer's A-panel
+    # order (column-major, W/w columns per word), so C is already packed as the next layer's A.
+    # By default (chain_snapshot is None or True) the shift-only drain takes a 1-cycle wide snapshot
+    # of 2T bank elements, matching the RTL; chain_snapshot = False models a row-serial T-1-cycle study.
     chain_c: bool = False
-    chain_snapshot: bool = False
+    chain_snapshot: bool | None = None
     # Column-major tile walk (MODE[8], spec 6.1): build_gemm sets MODE_WALK_COLS. LOOP_T walks down
     # tile columns instead of along tile rows, so consecutive tiles share the B panel (and
     # per-column epilogue parameters); the panel buffer then keeps the B panel instead of the A one.
@@ -189,13 +192,13 @@ class Params:
             raise ValueError("out_bytes must be 1 or 4, 0 <= out_shift < 32, drain_lanes >= 0")
         if self.chain_c and self.out_bytes != 1:
             raise ValueError("chain_c needs int8 output")
-        if self.chain_snapshot and not self.chain_c:
+        if self.chain_c and self.port_bytes != 2 * self.tile:
+            raise ValueError("chain_c needs the balanced port (port_bytes = 2*tile)")
+        if self.chain_snapshot is not None and not self.chain_c:
             raise ValueError("chain_snapshot needs chain_c")
         lanes = self.epi_lanes or max(1, self.tile // 2)
         if self.epi_lanes < 0 or self.tile % lanes or self.epi_latency < 1:
             raise ValueError("epi_lanes must divide tile (0 = tile/2) and epi_latency >= 1")
-        if self.walk_cols and self.chain_c:
-            raise ValueError("chain_c writes C in row-walk order; it cannot be combined with walk_cols")
 
 
 @dataclass
@@ -363,6 +366,10 @@ class GemmletCore:
         return bool(self.cfg[isa.MODE] & isa.MODE_B_INT4)
 
     @property
+    def chain_c(self):
+        return bool(self.cfg[isa.MODE] & isa.MODE_CHAIN_C)
+
+    @property
     def ps(self):
         """The operand the panel buffer keeps: A in the row walk, B in the column walk."""
         return "B" if self.walk_cols else "A"
@@ -407,6 +414,7 @@ class GemmletCore:
                     or (arg == isa.MODE and (imm >> isa.MODE_RESERVED_SHIFT) != 0) \
                     or (arg == isa.MODE and imm & isa.MODE_EPI and not imm & isa.MODE_OUT_INT8) \
                     or (arg == isa.MODE and imm & isa.MODE_ROUND1 and not imm & isa.MODE_EPI) \
+                    or (arg == isa.MODE and imm & isa.MODE_CHAIN_C and not imm & isa.MODE_OUT_INT8) \
                     or (arg == isa.MODE and not self.p.epilogue and imm & (isa.MODE_EPI | isa.MODE_ROUND1)) \
                     or (arg == isa.EPI_OUT and (imm >> 24) != 0) \
                     or (arg == isa.MODE and (imm ^ self.cfg[isa.MODE]) & (isa.MODE_WALK_COLS | isa.MODE_B_INT4)
@@ -426,7 +434,7 @@ class GemmletCore:
                 err = isa.ERR_OPCODE
             elif not (self.cfg[isa.M] and self.cfg[isa.N]):
                 err = isa.ERR_CFG_VAL                     # no tile to drain (M = 0 or N = 0)
-            elif not self.p.chain_c:
+            elif not self.chain_c:
                 row_b = self.cfg[isa.N] * (1 if (self.cfg[isa.MODE] & isa.MODE_OUT_INT8) else 4)
                 if self.cfg[isa.C_LD] < row_b:
                     err = isa.ERR_CFG_VAL
@@ -618,9 +626,10 @@ class GemmletCore:
         m, n, *_ = self.dims
         mode = self.cfg[isa.MODE]
         int8_mode = bool(mode & isa.MODE_OUT_INT8)
+        chain = self.chain_c
         T = self.T
-        # the output format comes from MODE alone, as in the RTL (Params.out_bytes / out_shift only
-        # tell build_gemm what to program)
+        # the output format comes from MODE alone, as in the RTL (Params.out_bytes / out_shift /
+        # chain_c only tell build_gemm what to program)
         ob = 1 if int8_mode else 4
         shift = (mode >> isa.MODE_OUT_SHIFT) & 0x1F
         default_lanes = T if ob == 1 else self.W // 4
@@ -630,16 +639,22 @@ class GemmletCore:
         rows, cols = min(T, m - T * ti), min(T, n - T * tj)
         vals = (self.sum[bank] + self.carry[bank]).view(np.int32)  # CPA, wraps mod 2^32
         base = self.cfg[isa.C_BASE] + T * ti * self.cfg[isa.C_LD] + ob * T * tj
+        npad, w = kp(n), panel_width(rows, T)
+        cpw = self.W // w                                 # columns per W-byte word in chain_c
+        tbase = self.cfg[isa.C_BASE] + T * ti * npad + T * tj * w
         # RTL: C_BASE and C_LD are W-aligned. The chaining layout never reads C_LD; every address
         # it forms starts on a whole word as long as C_BASE does (npad and w are multiples of T/2).
-        if self.cfg[isa.C_BASE] % self.W or (not self.p.chain_c and self.cfg[isa.C_LD] % self.W):
+        if self.cfg[isa.C_BASE] % self.W or (not chain and self.cfg[isa.C_LD] % self.W):
             self.err_align = True                # ERR_ALIGN at the end of this cycle
         writes = deque()
         if mode & isa.MODE_EPI:
-            # TFLite epilogue (spec 10.1): rows are requantized L values per cycle with the tile
-            # column's (bias, M0, shift), loaded through the read port when the column changes
+            # TFLite epilogue (spec 10.1): rows (or column-group words with MODE[12]) are
+            # requantized L values per cycle with the tile column's (bias, M0, shift), loaded
+            # through the read port when the column changes
             base_ready = max(self.cycle, self.last_write[bank]) + self.p.cpa_latency
+            nwrites = -(-cols // cpw) if chain else rows
             self.drain = {"bank": bank, "tile": tile, "ready": None, "writes": writes, "epi": True,
+                          "chain": chain, "tbase": tbase, "w": w, "cpw": cpw,
                           "vals": vals[:rows, :cols].astype(np.int64), "base": base, "base_ready": base_ready,
                           "rounding": "single" if mode & isa.MODE_ROUND1 else "double",
                           "epi_out": self.cfg[isa.EPI_OUT]}           # latched at the start, as MODE
@@ -653,24 +668,23 @@ class GemmletCore:
                 self.epi_fetch = {"col": tj, "addr": self.cfg[isa.EPI_BASE] + tj * isa.EPI_WORDS * self.W,
                                   "left": isa.EPI_WORDS, "pend": isa.EPI_WORDS, "data": [],
                                   "from": self.cycle + 1}
-            self.ev("mac", "drain_start", bank=bank, tile=tile, writes=rows)
+            self.ev("mac", "drain_start", bank=bank, tile=tile, writes=nwrites)
             return
-        if self.p.chain_c:
+        if chain:
             # Next layer's A panels: column-major, w = panel_width(rows) bytes per column (the
-            # same tail compaction pack_a uses), W/w columns per word. Padding rows and columns
-            # are zero in the bank, which is what pack_a writes, so a partial tile needs no
-            # special case: the final word of the last column block is simply a short write.
-            npad, w = kp(n), panel_width(rows, T)
-            cpw = self.W // w                                 # columns per W-byte word
-            tbase = self.cfg[isa.C_BASE] + T * ti * npad + T * tj * w
+            # same tail compaction pack_a uses), W/w columns per word. Padding rows within w are
+            # forced to zero so partial tiles match pack_a regardless of bank contents; the final
+            # word of the last column block is simply a short write (byte-enable masked).
             q = np.clip(vals >> shift, -128, 127).astype(np.int8)
+            qp = np.zeros((w, cols), np.int8)
+            qp[:rows, :cols] = q[:rows, :cols]
             for cw in range(-(-cols // cpw)):
                 lo = cw * cpw
-                chunk = b"".join(q[:w, c].tobytes() for c in range(lo, min(lo + cpw, cols)))
-                writes.append((tbase + lo * w, chunk))
-            # the whole tile must be read out of the bank before the first word exists (the
-            # default drain reads one row per cycle; a wide snapshot costs only a cycle)
-            fill = 1 if self.p.chain_snapshot else T - 1
+                chunk = b"".join(qp[:, c].tobytes() for c in range(lo, min(lo + cpw, cols)))
+                writes.append((tbase + cw * self.W, chunk))
+            # RTL wide snapshot stages a W-byte column group 1 cycle after the bank is stable;
+            # chain_snapshot = False models the T-1-cycle row-serial study (dse.md section 10).
+            fill = T - 1 if self.p.chain_snapshot is False else 1
             ready = max(self.cycle, self.last_write[bank]) + self.p.cpa_latency + fill
         else:
             for rr in range(rows):
@@ -713,9 +727,21 @@ class GemmletCore:
         bias, m0, shift = self.epi_par
         cols = d["vals"].shape[1]
         q = requant.requantize(d["vals"], bias[:cols], m0[:cols], shift[:cols], zp, lo, hi, d["rounding"])
-        for rr in range(q.shape[0]):
-            d["writes"].append((d["base"] + rr * self.cfg[isa.C_LD], q[rr].tobytes()))
-        d["ready"] = max(d["base_ready"] - 1, t) + self.T // self.epi_lanes - 1 + self.p.epi_latency
+        if d.get("chain"):
+            rows_d, w, cpw = q.shape[0], d["w"], d["cpw"]
+            qp = np.zeros((w, cols), np.int8)
+            qp[:rows_d, :cols] = q
+            for cw in range(-(-cols // cpw)):
+                lo_c = cw * cpw
+                chunk = b"".join(qp[:, c].tobytes() for c in range(lo_c, min(lo_c + cpw, cols)))
+                d["writes"].append((d["tbase"] + cw * self.W, chunk))
+            g_steps = 2 * (self.T // self.epi_lanes)
+        else:
+            for rr in range(q.shape[0]):
+                d["writes"].append((d["base"] + rr * self.cfg[isa.C_LD], q[rr].tobytes()))
+            g_steps = self.T // self.epi_lanes
+        d["g_steps"] = g_steps
+        d["ready"] = max(d["base_ready"] - 1, t) + g_steps - 1 + self.p.epi_latency
 
     def step_mac(self):
         self.swap_wait = False
@@ -879,8 +905,8 @@ class GemmletCore:
         self.stats.write_vectors += 1
         self.stats.write_bytes += len(data)
         self.ev("port", "wr", addr=addr, n=len(data), data=data.hex())
-        if self.drain.get("epi"):                        # the lanes resume: next row G cycles on
-            self.drain["ready"] = self.cycle + self.T // self.epi_lanes
+        if self.drain.get("epi"):                        # the lanes resume: next word g_steps cycles on
+            self.drain["ready"] = self.cycle + self.drain["g_steps"]
         if not self.drain["writes"]:
             bank = self.drain["bank"]
             self.sum[bank] = 0          # drain clears the bank
@@ -1038,8 +1064,8 @@ def build_gemm(a: np.ndarray, b: np.ndarray, params: Params | None = None, epi: 
         c_bytes = m * c_ld
     table = b""
     if epi is not None:
-        if p.out_bytes != 1 or p.chain_c:
-            raise ValueError("the epilogue needs int8 output (out_bytes = 1) and the row layout")
+        if p.out_bytes != 1:
+            raise ValueError("the epilogue needs int8 output (out_bytes = 1)")
         table = epi_table(epi, n, p.tile, int(p.port_bytes))
     epi_base = _align(c_base + c_bytes, al)
     mem_end = epi_base + len(table) if epi is not None else c_base + c_bytes   # no table: v1 image size
@@ -1054,6 +1080,8 @@ def build_gemm(a: np.ndarray, b: np.ndarray, params: Params | None = None, epi: 
         mode |= isa.MODE_WALK_COLS
     if p.b_int4:
         mode |= isa.MODE_B_INT4
+    if p.chain_c:
+        mode |= isa.MODE_CHAIN_C
     if epi is not None:
         mode |= isa.MODE_EPI
         rounding = epi.get("rounding", "double")
@@ -1091,7 +1119,7 @@ def read_c(mem: np.ndarray, L: dict) -> np.ndarray:
     ob = L.get("out_bytes", 4)
     if L["m"] == 0 or L["n"] == 0:
         return np.zeros((L["m"], L["n"]), np.int8 if ob == 1 else np.int32)
-    if L.get("chain_c"):
+    if L.get("chain_c") or (L.get("mode", 0) & isa.MODE_CHAIN_C):
         t, npad = L.get("tile", 8), kp(L["n"])
         out = np.zeros((L["m"], L["n"]), np.uint8)
         for ti in range(-(-L["m"] // t)):

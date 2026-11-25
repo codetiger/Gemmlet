@@ -6,7 +6,7 @@
 //   0x000 ID          RO  0x474D_0001 ("GM", register-map version 1)
 //   0x004 HW_CONFIG   RO  [7:0] T, [15:8] FIFO_DEPTH, [19:16] MACQ_DEPTH, [20] SHARED_PORT,
 //                         [21] ADDR_HI (MEM_ADDR_W > 32), [22] SINGLE_BANK (BANKS == 1),
-//                         [31:24] PROG_BYTES / 4.  W = 2T bytes.
+//                         [23] CHAIN_C (MODE[12]), [31:24] PROG_BYTES / 4.  W = 2T bytes.
 //   0x018 HW_CONFIG2  RO  build options and features: [0] column walk
 //                         (MODE[8]), [1] epilogue (MODE[9]), [2] its single rounding (MODE[10]),
 //                         [3] 4-bit B (MODE[11]), [4] PERF, [5] WR_ACK, [6] carry-save
@@ -77,7 +77,7 @@ module gml_regs #(
   localparam bit HAS_HI = MEM_ADDR_W > 32;
   localparam bit SINGLE_BANK = BANKS == 1;
   localparam logic [31:0] ID = 32'h474D_0001;
-  localparam logic [31:0] HW_CONFIG = {8'(PROG_BYTES / 4), 1'b0, SINGLE_BANK, HAS_HI, SHARED_PORT,
+  localparam logic [31:0] HW_CONFIG = {8'(PROG_BYTES / 4), 1'b1, SINGLE_BANK, HAS_HI, SHARED_PORT,
                                        4'(MACQ_DEPTH), 8'(FIFO_DEPTH), 8'(T)};
   localparam int WR_OUT_REP = WR_OUT_MAX > 255 ? 255 : WR_OUT_MAX;
   localparam bit EPI = EPI_LANES > 0;              // EPI_LANES = 0: no epilogue, [2:1] and [19:16] read 0

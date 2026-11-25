@@ -179,6 +179,11 @@ module gml_core #(
 `else
   localparam bit NO_INT4 = 1'b0;
 `endif
+`ifdef GML_FORMAL_NO_CHAIN
+  localparam bit NO_CHAIN = 1'b1;
+`else
+  localparam bit NO_CHAIN = 1'b0;
+`endif
   logic b4, qbh_q;
   assign b4 = !NO_INT4 && mode[gml_pkg::MODE_B_INT4];
   function automatic logic [VB-1:0] unpack4(input logic [VB/2-1:0] x, input logic sgn);
@@ -281,10 +286,43 @@ module gml_core #(
   // 4-bit B: beat 0 unpacks the head's unused half (b4_s); beat 1 the quarter after it (full-row
   // shapes) or the next half: the head's upper one, or with qbh_q the next word's lower one
   logic [VB/2-1:0] b4_s, b4_s1;
+  logic [VB-1:0]   b0_b;
   assign b4_s      = qbh_q ? qb0[VB-1 : VB/2] : qb0[VB/2-1 : 0];
   assign b4_s1     = sh_rf ? {{(VB/4){1'b0}}, b4_s[VB/2-1 : VB/4]} : (qbh_q ? qb1[VB/2-1 : 0] : qb0[VB-1 : VB/2]);
-  assign beat_a    = b1_q ? opa_q : qa0;
-  assign beat_b    = b1_q ? opb_q : (b4 ? unpack4(b4_s, mode[gml_pkg::MODE_B_SIGNED]) : qb0);
+  assign b0_b      = b4 ? unpack4(b4_s, mode[gml_pkg::MODE_B_SIGNED]) : qb0;
+  // At T >= 16, replicate b1_q across T/2 flip-flops per operand bus (32 mux bits per flop instead
+  // of 2*VB = 512) to eliminate the fanout buffer tree ahead of the multipliers.
+  localparam int B1_REP = (SH_Q && T >= 16) ? (T / 2) : 1;
+  if (B1_REP == 1) begin : g_b1_mux1
+    assign beat_a  = b1_q ? opa_q : qa0;
+    assign beat_b  = b1_q ? opb_q : b0_b;
+  end else begin : g_b1_mux_rep
+    localparam int B1_SW = VB / B1_REP;
+    (* keep = 1 *) logic [B1_REP-1:0] b1_amux_q, b1_bmux_q;
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) begin
+        b1_amux_q <= '0;
+        b1_bmux_q <= '0;
+      end else if (clear) begin
+        b1_amux_q <= '0;
+        b1_bmux_q <= '0;
+      end else begin
+        b1_amux_q <= {B1_REP{mac_start}};
+        b1_bmux_q <= {B1_REP{mac_start}};
+      end
+    end
+    for (genvar s = 0; s < B1_REP; s++) begin : g_s
+      assign beat_a[s*B1_SW +: B1_SW] = b1_amux_q[s] ? opa_q[s*B1_SW +: B1_SW] : qa0[s*B1_SW +: B1_SW];
+      assign beat_b[s*B1_SW +: B1_SW] = b1_bmux_q[s] ? opb_q[s*B1_SW +: B1_SW] : b0_b[s*B1_SW +: B1_SW];
+    end
+`ifndef SYNTHESIS
+`ifndef FORMAL
+    always_ff @(posedge clk_i)
+      if (sh_chk_q) assert (b1_amux_q == {B1_REP{b1_q}} && b1_bmux_q == {B1_REP{b1_q}})
+        else $error("replicated b1 mux select differs from b1_q");
+`endif
+`endif
+  end
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
@@ -333,9 +371,11 @@ module gml_core #(
   end
 
   // ---------------------------------------------------------------- MAC array
-  logic             prod_valid, prod_bank, clear_bank, clear_bank_sel, rd_bank;
+  logic             prod_valid, prod_bank, clear_bank, clear_bank_sel, rd_bank, rd_chain, rd_rfull;
   logic [$clog2(T)-1:0] rd_row;
-  logic [T*32-1:0]  rd_val, rd_sum, rd_car;
+  logic [$clog2(T)-2:0] rd_cw;
+  logic [T*32-1:0]   rd_val, rd_sum, rd_car;
+  logic [2*T*32-1:0] rd_cval, rd_csum, rd_ccar;
 
   gml_mac_array #(.T(T), .BANKS(BANKS), .ACC_FORM(ACC_FORM), .CLK_GATE(CLK_GATE), .MAC_PIPE(MAC_PIPE)) u_array (
       .clk_i, .rst_ni, .test_en_i,
@@ -344,6 +384,8 @@ module gml_core #(
       .a_signed_i(mode[gml_pkg::MODE_A_SIGNED]), .b_signed_i(mode[gml_pkg::MODE_B_SIGNED]),
       .clear_all_i(is_zero || clear), .clear_bank_i(clear_bank), .clear_bank_sel_i(clear_bank_sel),
       .rd_bank_i(rd_bank), .rd_row_i(rd_row), .rd_val_o(rd_val), .rd_sum_o(rd_sum), .rd_car_o(rd_car),
+      .rd_chain_i(rd_chain), .rd_rfull_i(rd_rfull), .rd_cw_i(rd_cw),
+      .rd_cval_o(rd_cval), .rd_csum_o(rd_csum), .rd_ccar_o(rd_ccar),
       .prod_valid_o(prod_valid), .prod_bank_o(prod_bank));
 
   // ---------------------------------------------------------------- epilogue parameters (MODE[9])
@@ -462,11 +504,14 @@ module gml_core #(
       .c_base_err_i(c_base[$clog2(T):0] != '0),
       .out_int8_i(mode[gml_pkg::MODE_OUT_INT8]),
       .out_shift_i(mode[gml_pkg::MODE_SHIFT_LSB +: 5]),
+      .chain_i(!NO_CHAIN && mode[gml_pkg::MODE_CHAIN_C]),
       .epi_i(epi_mode), .single_i(mode[gml_pkg::MODE_ROUND1]), .par_valid_i(par_v_q && !epi_start),   // a starting fetch invalidates them now
       .par_bias_i(par_flat[0 +: T*32]), .par_m0_i(par_flat[T*32 +: T*32]), .par_shift_i(par_flat[T*64 +: T*8]),
       .epi_out_i(epi_out[23:0]),
       .prod_valid_i(prod_valid), .prod_bank_i(prod_bank),
       .rd_bank_o(rd_bank), .rd_row_o(rd_row), .rd_val_i(rd_val), .rd_sum_i(rd_sum), .rd_car_i(rd_car),
+      .rd_chain_o(rd_chain), .rd_rfull_o(rd_rfull), .rd_cw_o(rd_cw),
+      .rd_cval_i(rd_cval), .rd_csum_i(rd_csum), .rd_ccar_i(rd_ccar),
       .wr_valid_o(wr_pending), .wr_addr_o(wr_addr_o), .wr_be_o(wr_be_o), .wr_data_o(wr_wdata_o),
       .wr_fire_i(wr_fire),
       .clear_bank_o(clear_bank), .clear_bank_sel_o(clear_bank_sel),

@@ -68,7 +68,7 @@ module gml_fifo #(
     logic             wen, hen, gclk_h;
     assign rd_n  = (!rst_ni || clear_i) ? '0    : wrap_add(rd_q, pop_i);
     assign rd1_n = (!rst_ni || clear_i) ? RD1_0 : wrap_add(rd1_q, pop_i);
-    assign wen   = push_i && !clear_i;
+    assign wen   = push_i;
     // The heads change only when the pointers move (pop, clear, reset) or a push lands in a head
     // slot; with no pop or clear the next pointers are the current ones, so the push test uses
     // rd_q / rd1_q and the pointer increment stays off the gate's enable.
@@ -127,7 +127,7 @@ module gml_fifo #(
   for (genvar i = 0; i < DEPTH; i++) begin : g_mem
     logic             we, gclk;
     logic [WIDTH-1:0] q;
-    assign we = push_i && !clear_i && 32'(wr_q) == i;
+    assign we = push_i && 32'(wr_q) == i;
     gml_cg #(.EN(GATE)) u_cg (.clk_i, .en_i(we), .test_en_i, .gclk_o(gclk));
     always_ff @(posedge gclk) begin
       if (we || GATE) q <= data_i;
