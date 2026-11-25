@@ -94,6 +94,8 @@ for dir in \
   verif/formal/gml_apb_regs_*/ \
   verif/formal/gml_xif_regs/ \
   verif/formal/gml_xif_regs_*/ \
+  verif/formal/gml_rocc_regs/ \
+  verif/formal/gml_rocc_regs_*/ \
   verif/formal/gml_obi_mem/ \
   verif/formal/gml_obi_mem_*/ \
   verif/formal/gml_axi_mem/ \

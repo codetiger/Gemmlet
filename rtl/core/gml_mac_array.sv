@@ -31,6 +31,7 @@
 
 module gml_mac_array #(
     parameter int T        = 8,
+    parameter int BANKS    = 2,          // 2: double-banked accumulator (default); 1: single-bank MCU build
     parameter int ACC_FORM = gml_pkg::ACC_CPA,
     parameter bit CLK_GATE = 1'b1,
     parameter int MAC_PIPE = 2,          // 2: product register (default); 1: multiply and accumulate in one cycle
@@ -194,21 +195,30 @@ module gml_mac_array #(
     // some source quadrant writes this one
     assign dst[q] = (prf_q || q / 2 == 0) && (pcf_q || q % 2 == 0);
     assign we0[q] = acc0 && dst[q] && (MAC_PIPE == 1 || !clr0);
-    assign we1[q] = acc1 && dst[q] && (MAC_PIPE == 1 || !clr1);
     gml_cg #(.EN(CLK_GATE)) u_cg0 (.clk_i, .en_i(we0[q]), .test_en_i, .gclk_o(gclk0[q]));
-    gml_cg #(.EN(CLK_GATE)) u_cg1 (.clk_i, .en_i(we1[q]), .test_en_i, .gclk_o(gclk1[q]));
-  end
-  always_ff @(posedge clk_i or negedge rst_ni) begin
-    if (!rst_ni) begin
-      zf0_q <= '1;
-      zf1_q <= '1;
-    end else begin
-      zf0_q <= zf0_n;
-      zf1_q <= zf1_n;
+    if (BANKS == 2) begin : g_b1_cg
+      assign we1[q] = acc1 && dst[q] && (MAC_PIPE == 1 || !clr1);
+      gml_cg #(.EN(CLK_GATE)) u_cg1 (.clk_i, .en_i(we1[q]), .test_en_i, .gclk_o(gclk1[q]));
+    end else begin : g_no_b1_cg
+      assign we1[q]   = 1'b0;
+      assign gclk1[q] = 1'b0;
     end
   end
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) zf0_q <= '1;
+    else         zf0_q <= zf0_n;
+  end
   assign zf0_n = (zf0_q | {4{clr0}}) & ~we0;
-  assign zf1_n = (zf1_q | {4{clr1}}) & ~we1;
+  if (BANKS == 2) begin : g_zf1
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) zf1_q <= '1;
+      else         zf1_q <= zf1_n;
+    end
+    assign zf1_n = (zf1_q | {4{clr1}}) & ~we1;
+  end else begin : g_no_zf1
+    assign zf1_q = '1;
+    assign zf1_n = '1;
+  end
 
   // Per-quadrant accumulate base select: bank 0 (b0), bank 1 (b1), or neither (base 0: the
   // quadrant is flagged, or with MAC_PIPE = 1 cleared this cycle). With MAC_PIPE = 2 they are
@@ -222,29 +232,34 @@ module gml_mac_array #(
 `endif
   logic [3:0] b0, b1;
   if (BSEL_Q) begin : g_bsel_q
-    logic [3:0] b0_q, b1_q;
+    logic [3:0] b0_q;
     always_ff @(posedge clk_i or negedge rst_ni) begin
-      if (!rst_ni) begin
-        b0_q <= '0;
-        b1_q <= '0;
-      end else begin
-        b0_q <= {4{!bank_i}} & ~zf0_n;
-        b1_q <= {4{ bank_i}} & ~zf1_n;
-      end
+      if (!rst_ni) b0_q <= '0;
+      else         b0_q <= {4{!bank_i}} & ~zf0_n;
     end
     assign b0 = b0_q;
-    assign b1 = b1_q;
+    if (BANKS == 2) begin : g_bsel_b1_q
+      logic [3:0] b1_q;
+      always_ff @(posedge clk_i or negedge rst_ni) begin
+        if (!rst_ni) b1_q <= '0;
+        else         b1_q <= {4{ bank_i}} & ~zf1_n;
+      end
+      assign b1 = b1_q;
+    end else begin : g_no_bsel_b1_q
+      assign b1 = '0;
+    end
 `ifdef GML_FORMAL_ARRAY
     logic f_rst_q = 1'b0;
     always_ff @(posedge clk_i) if (!rst_ni) f_rst_q <= 1'b1;
     always_comb if (f_rst_q && rst_ni)
-      assert (b0_q == ({4{!pbank_q}} & ~zf0_q) && b1_q == ({4{pbank_q}} & ~zf1_q));
+      assert (b0_q == ({4{!pbank_q}} & ~zf0_q) && (BANKS == 1 || b1 == ({4{pbank_q}} & ~zf1_q)));
 `endif
   end else begin : g_bsel
     assign b0 = {4{!pbank_q}} & ~(zf0_q | {4{MAC_PIPE == 1 && clr0}});
-    assign b1 = {4{ pbank_q}} & ~(zf1_q | {4{MAC_PIPE == 1 && clr1}});
+    assign b1 = (BANKS == 2) ? ({4{ pbank_q}} & ~(zf1_q | {4{MAC_PIPE == 1 && clr1}})) : '0;
   end
 `ifdef GML_FORMAL_ARRAY
+  always_comb if (BANKS == 1) assume (!bank_i && !rd_bank_i && (!clear_bank_i || !clear_bank_sel_i));
   // The reference is an eager clear: banks written to zero by every clear. The
   // invariant is checked once both banks have been cleared after reset (the core's START does).
   logic f_init_q = 1'b0;
@@ -299,11 +314,16 @@ module gml_mac_array #(
                 c0_q <= x_out[31:0];
               end
             end
-            always_ff @(posedge gclk1[Q]) begin
-              if (we1[Q] || CLK_GATE) begin
-                s1_q <= x_out[63:32];
-                c1_q <= x_out[31:0];
+            if (BANKS == 2) begin : g_csa_b1
+              always_ff @(posedge gclk1[Q]) begin
+                if (we1[Q] || CLK_GATE) begin
+                  s1_q <= x_out[63:32];
+                  c1_q <= x_out[31:0];
+                end
               end
+            end else begin : g_no_csa_b1
+              assign s1_q = '0;
+              assign c1_q = '0;
             end
             assign sum0[(R*T + C)*32 +: 32] = s0_q;
             assign car0[(R*T + C)*32 +: 32] = c0_q;
@@ -318,7 +338,7 @@ module gml_mac_array #(
                 es0_q <= f_eclr0[Q] ? '0 : x_out[63:32];
                 ec0_q <= f_eclr0[Q] ? '0 : x_out[31:0];
               end
-              if (f_ewe1[Q]) begin
+              if (BANKS == 2 && f_ewe1[Q]) begin
                 es1_q <= f_eclr1[Q] ? '0 : x_out[63:32];
                 ec1_q <= f_eclr1[Q] ? '0 : x_out[31:0];
               end
@@ -326,7 +346,8 @@ module gml_mac_array #(
             always_comb begin
               if (rst_ni && f_init_q) begin
                 assert (zf0_q[Q] ? (es0_q == '0 && ec0_q == '0) : (s0_q == es0_q && c0_q == ec0_q));
-                assert (zf1_q[Q] ? (es1_q == '0 && ec1_q == '0) : (s1_q == es1_q && c1_q == ec1_q));
+                if (BANKS == 2)
+                  assert (zf1_q[Q] ? (es1_q == '0 && ec1_q == '0) : (s1_q == es1_q && c1_q == ec1_q));
               end
             end
             assign f_esum0[(R*T + C)*32 +: 32] = es0_q;
@@ -361,8 +382,12 @@ module gml_mac_array #(
             always_ff @(posedge gclk0[Q]) begin
               if (we0[Q] || CLK_GATE) v0_q <= v_nxt;
             end
-            always_ff @(posedge gclk1[Q]) begin
-              if (we1[Q] || CLK_GATE) v1_q <= v_nxt;
+            if (BANKS == 2) begin : g_cpa_b1
+              always_ff @(posedge gclk1[Q]) begin
+                if (we1[Q] || CLK_GATE) v1_q <= v_nxt;
+              end
+            end else begin : g_no_cpa_b1
+              assign v1_q = '0;
             end
             assign sum0[(R*T + C)*32 +: 32] = v0_q;
             assign sum1[(R*T + C)*32 +: 32] = v1_q;
@@ -373,12 +398,12 @@ module gml_mac_array #(
             logic [31:0] e0_q, e1_q;
             always_ff @(posedge clk_i) begin
               if (f_ewe0[Q]) e0_q <= f_eclr0[Q] ? '0 : v_nxt;
-              if (f_ewe1[Q]) e1_q <= f_eclr1[Q] ? '0 : v_nxt;
+              if (BANKS == 2 && f_ewe1[Q]) e1_q <= f_eclr1[Q] ? '0 : v_nxt;
             end
             always_comb begin
               if (rst_ni && f_init_q) begin
                 assert (zf0_q[Q] ? e0_q == '0 : v0_q == e0_q);
-                assert (zf1_q[Q] ? e1_q == '0 : v1_q == e1_q);
+                if (BANKS == 2) assert (zf1_q[Q] ? e1_q == '0 : v1_q == e1_q);
               end
             end
             assign f_esum0[(R*T + C)*32 +: 32] = e0_q;
@@ -402,17 +427,27 @@ module gml_mac_array #(
   logic [3:0]      rzf;
   logic [T*32-1:0] rs, rc, rmask;
   assign base = BW'(32'(rd_row_i) * T * 32);
-  assign rzf  = rd_bank_i ? zf1_q : zf0_q;
   for (genvar l = 0; l < T; l++) begin : g_rmask
     assign rmask[l*32 +: 32] = {32{!rzf[{rd_row_i[L2T-1], 1'(l / H)}]}};
   end
-  assign rs   = (rd_bank_i ? sum1[base +: T * 32] : sum0[base +: T * 32]) & rmask;
-  assign rc   = (rd_bank_i ? car1[base +: T * 32] : car0[base +: T * 32]) & rmask;
+  if (BANKS == 2) begin : g_rd_b2
+    assign rzf = rd_bank_i ? zf1_q : zf0_q;
+    assign rs  = (rd_bank_i ? sum1[base +: T * 32] : sum0[base +: T * 32]) & rmask;
+    assign rc  = (rd_bank_i ? car1[base +: T * 32] : car0[base +: T * 32]) & rmask;
+  end else begin : g_rd_b1
+    assign rzf = zf0_q;
+    assign rs  = sum0[base +: T * 32] & rmask;
+    assign rc  = car0[base +: T * 32] & rmask;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_b1;
+    assign unused_b1 = ^{rd_bank_i, clr1, acc1, we1, zf1_q, zf1_n, gclk1, b1, sum1, car1};
+    /* verilator lint_on UNUSEDSIGNAL */
+  end
 `ifdef GML_FORMAL_ARRAY
   // the drain reads exactly what the eager-clear array would hold
   logic [T*32-1:0] f_ers, f_erc, f_erd;
-  assign f_ers = rd_bank_i ? f_esum1[base +: T * 32] : f_esum0[base +: T * 32];
-  assign f_erc = rd_bank_i ? f_ecar1[base +: T * 32] : f_ecar0[base +: T * 32];
+  assign f_ers = (BANKS == 2 && rd_bank_i) ? f_esum1[base +: T * 32] : f_esum0[base +: T * 32];
+  assign f_erc = (BANKS == 2 && rd_bank_i) ? f_ecar1[base +: T * 32] : f_ecar0[base +: T * 32];
   for (genvar l = 0; l < T; l++) begin : g_f_rd
     assign f_erd[l*32 +: 32] = f_ers[l*32 +: 32] + f_erc[l*32 +: 32];
   end

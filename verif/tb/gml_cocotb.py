@@ -32,7 +32,7 @@ from gemmlet.programs import NOT_A_PRODUCT, edge_program, fuzz_program  # noqa: 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bench" / "e2e"))
 
-from gml_tb import REG_CTRL, REG_PROG, REG_STATUS, GmlTb, GmlTbApb, GmlTbAxi, GmlTbAxil, GmlTbObi, GmlTbXif, val  # noqa: E402
+from gml_tb import REG_CTRL, REG_PROG, REG_STATUS, GmlTb, GmlTbApb, GmlTbAxi, GmlTbAxil, GmlTbObi, GmlTbRocc, GmlTbXif, val  # noqa: E402
 
 DT = {"s8": np.int8, "u8": np.uint8, "s4": np.int8, "u4": np.uint8}    # s4 / u4: 4-bit B (MODE[11])
 RANGE = {"s8": (-128, 128), "u8": (0, 256), "s4": (-8, 8), "u4": (0, 16)}
@@ -152,6 +152,7 @@ async def check_host_contract(tb, dut, params, host, perf_off: bool, check_prot:
     assert ((hw >> 20) & 0x1) == int(params.get("shared_port", False))
     rtl_cfg = json.loads(os.environ.get("GML_RTL_PARAMS", "{}"))
     assert ((hw >> 21) & 0x1) == int(rtl_cfg.get("MEM_ADDR_W", 32) > 32)
+    assert ((hw >> 22) & 0x1) == int(params.get("banks", 2) == 1)
     assert ((hw >> 24) & 0xFF) * 4 == params.get("prog_bytes", 64)
     hw2 = await tb.reg_read(0x018)
     want2 = hw_config2(rtl_cfg, host)
@@ -182,8 +183,12 @@ async def check_host_contract(tb, dut, params, host, perf_off: bool, check_prot:
 
     await tb.reg_write(0x010, 0x3)
     assert val(dut.irq_o) == 1
+    if host == "rocc":
+        assert val(dut.rocc_interrupt_o) == 1 and await tb.rocc_irq() == 1
     await tb.reg_write(0x014, 0x1)
     assert await tb.reg_read(0x014) == 0x0 and val(dut.irq_o) == 0
+    if host == "rocc":
+        assert val(dut.rocc_interrupt_o) == 0 and await tb.rocc_irq() == 0
 
     if host == "native":
         await tb.reg_write(REG_PROG, 0x00000090)
@@ -220,17 +225,22 @@ async def check_host_contract(tb, dut, params, host, perf_off: bool, check_prot:
         assert await tb.reg_read(0x010) == 0x0
 
     if check_prot:
-        # CHECK_PROT = 1: an unprivileged (PROT[0] = 0) or non-secure (PROT[1] = 1) access gets
-        # SLVERR / PSLVERR and never reaches the registers; a privileged secure one works as before
+        # CHECK_PROT / CHECK_PRIV = 1: unprivileged accesses are rejected without touching registers
         await tb.reg_write(0x010, 0x1)
-        for prot in (0b000, 0b011, 0b010):
-            if host == "apb":
-                await tb.reg_write(0x010, 0x2, 0xF, prot=prot, expect_err=1)
-                assert await tb.reg_read(0x010, prot=prot, expect_err=1) == 0
-            else:
-                await tb._write_addr(0x010, 0x2, 0xF, prot=prot)
-                await tb._write_resp(expect=2)
-                assert await tb.reg_read(0x010, prot=prot, expect=2) == 0
+        if host == "rocc":
+            await tb.reg_write(0x010, 0x2, prv=0b00)
+            assert await tb.reg_read(0x010, prv=0b00) == 0
+            assert await tb.rocc_irq(prv=0b00) == 0
+            assert await tb.reg_read(0x010, prv=0b01) == 0x1            # S-mode allowed
+        else:
+            for prot in (0b000, 0b011, 0b010):
+                if host == "apb":
+                    await tb.reg_write(0x010, 0x2, 0xF, prot=prot, expect_err=1)
+                    assert await tb.reg_read(0x010, prot=prot, expect_err=1) == 0
+                else:
+                    await tb._write_addr(0x010, 0x2, 0xF, prot=prot)
+                    await tb._write_resp(expect=2)
+                    assert await tb.reg_read(0x010, prot=prot, expect=2) == 0
         assert await tb.reg_read(0x010) == 0x1
         await tb.reg_write(0x010, 0x0)
 
@@ -319,7 +329,7 @@ async def gemm_cases(dut):
     tb = {"axil": GmlTbAxil, "apb": GmlTbApb, "obi": GmlTbObi, "obi_sram": GmlTbObi,
           "axi": GmlTbAxi, "axi_burst": GmlTbAxi, "axi_ids": GmlTbAxi,
           "axi_narrow": GmlTbAxi, "axi_addr64": GmlTbAxi,
-          "xif": GmlTbXif, "xif_sync": GmlTbXif}.get(
+          "xif": GmlTbXif, "xif_sync": GmlTbXif, "rocc": GmlTbRocc}.get(
         host, GmlTb
     )(dut, params["tile"], params.get("prog_bytes", 64))
     tb.reorder = host == "axi_ids"

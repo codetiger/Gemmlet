@@ -10,8 +10,10 @@
 
 [tasks]
 cpa2
+cpa2_b1
 cpa1
 csa2
+csa2_b1
 csa1
 
 [options]
@@ -24,8 +26,10 @@ smtbmc yices
 [script]
 read_verilog -sv -formal -DGML_FORMAL_ARRAY gml_pkg.sv gml_icg.sv gml_cg.sv gml_mac_array.sv
 cpa2: chparam -set T 4 -set ACC_FORM 1 -set MAC_PIPE 2 -set CLK_GATE 0 gml_mac_array
+cpa2_b1: chparam -set T 4 -set BANKS 1 -set ACC_FORM 1 -set MAC_PIPE 2 -set CLK_GATE 0 gml_mac_array
 cpa1: chparam -set T 4 -set ACC_FORM 1 -set MAC_PIPE 1 -set CLK_GATE 0 gml_mac_array
 csa2: chparam -set T 4 -set ACC_FORM 0 -set MAC_PIPE 2 -set CLK_GATE 0 gml_mac_array
+csa2_b1: chparam -set T 4 -set BANKS 1 -set ACC_FORM 0 -set MAC_PIPE 2 -set CLK_GATE 0 gml_mac_array
 csa1: chparam -set T 4 -set ACC_FORM 0 -set MAC_PIPE 1 -set CLK_GATE 0 gml_mac_array
 prep -top gml_mac_array
 flatten

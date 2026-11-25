@@ -8,6 +8,7 @@
 
 module gml_top_axi #(
     parameter int T              = 8,
+    parameter int BANKS          = 2,
     parameter int FIFO_DEPTH     = 8,
     parameter int MACQ_DEPTH     = 4,
     parameter int SCMD_DEPTH     = 2,
@@ -110,7 +111,7 @@ module gml_top_axi #(
   logic [VB-1:0]         rd_rdata, wr_wdata;
   logic [W-1:0]          wr_be;
 
-  gml_top_axil #(.T(T), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH), .SCMD_DEPTH(SCMD_DEPTH),
+  gml_top_axil #(.T(T), .BANKS(BANKS), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH), .SCMD_DEPTH(SCMD_DEPTH),
                 .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES), .ACC_FORM(ACC_FORM),
                 .CLK_GATE(CLK_GATE), .ROOT_CG(ROOT_CG), .WR_ACK(1'b1), .WR_OUT_MAX(WR_OUT_MAX),
                 .PANEL_BYTES(PANEL_BYTES), .MAC_PIPE(MAC_PIPE), .PERF(PERF), .EPI_LANES(EPI_LANES),

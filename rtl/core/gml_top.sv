@@ -9,6 +9,7 @@
 
 module gml_top #(
     parameter int T           = 8,
+    parameter int BANKS       = 2,            // accumulator banks: 2 (default) or 1 (single-bank MCU build)
     parameter int FIFO_DEPTH  = 8,
     parameter int MACQ_DEPTH  = 4,
     parameter int SCMD_DEPTH  = 2,
@@ -88,7 +89,7 @@ module gml_top #(
     assign core_clk = clk_i;
   end
 
-  gml_regs #(.T(T), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH), .SHARED_PORT(SHARED_PORT),
+  gml_regs #(.T(T), .BANKS(BANKS), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH), .SHARED_PORT(SHARED_PORT),
             .PROG_BYTES(PROG_BYTES), .CLK_GATE(CLK_GATE), .MEM_ADDR_W(MEM_ADDR_W),
             .ACC_FORM(ACC_FORM), .WR_ACK(WR_ACK),
             .WR_OUT_MAX(WR_OUT_MAX), .PANEL_BYTES(PANEL_BYTES), .MAC_PIPE(MAC_PIPE), .PERF(PERF),
@@ -101,7 +102,7 @@ module gml_top #(
       .done_i(done), .error_i(error), .err_code_i(err_code), .bus_err_i, .cfg_i(cfg),
       .perf_i({p_wr, p_rd, p_beat, p_ret, p_cyc}));
 
-  gml_core #(.T(T), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH), .SCMD_DEPTH(SCMD_DEPTH),
+  gml_core #(.T(T), .BANKS(BANKS), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH), .SCMD_DEPTH(SCMD_DEPTH),
             .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES), .ACC_FORM(ACC_FORM),
             .CLK_GATE(CLK_GATE), .WR_ACK(WR_ACK), .WR_OUT_MAX(WR_OUT_MAX),
             .PANEL_BYTES(PANEL_BYTES), .MAC_PIPE(MAC_PIPE), .PERF(PERF), .EPI_LANES(EPI_LANES)) u_core (
@@ -162,6 +163,9 @@ module gml_top #(
     end
     if (MEM_ADDR_W < 32 || MEM_ADDR_W > 64) begin : g_bad_maddr
       $error("gml_top: MEM_ADDR_W must be in [32, 64]");
+    end
+    if (BANKS != 1 && BANKS != 2) begin : g_bad_banks
+      $error("gml_top: BANKS must be 1 or 2");
     end
   endgenerate
 

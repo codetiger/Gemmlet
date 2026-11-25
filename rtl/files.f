@@ -24,3 +24,5 @@ rtl/adapters/gml_axi_mem.sv
 rtl/adapters/gml_top_axi.sv
 rtl/adapters/gml_xif_regs.sv
 rtl/adapters/gml_top_xif.sv
+rtl/adapters/gml_rocc_regs.sv
+rtl/adapters/gml_top_rocc.sv

@@ -8,7 +8,7 @@ Where systolic-array generators require Scala/Chisel toolchains, RoCC CPU coupli
   <img src="docs/figures/gemmlet_architecture.svg" alt="Gemmlet Architecture Block Diagram" width="100%" />
 </p>
 
-**Status:** v0.2.0. Across **3,603 regression cases in 50 configurations**, the SystemVerilog RTL matches the Python reference model cycle for cycle (in all configurations except the three AXI read-burst modes, whose bus model alters memory timing) and is bit-exact against numpy and TFLite's reference int8 kernels (`bench/e2e/`). Formal proofs (SymbiYosys) verify the FIFOs, clock-gating cells, lazy accumulator clear, bus adapters, the TFLite requantization lane (both double and single rounding), and `T = 4` core control invariants. It integrates via native OBI-style SRAM ports, **AXI4-Lite**, **AXI4** (single-beat, cache-line read bursts, and multi-ID out-of-order read/write slots), or **CV-X-IF** (`gml.wr` / `gml.rd`), ships with a freestanding C99 driver (`sw/gml.h`), runs on FPGA hardware (Tang Nano 20K), and is verified in a Chipyard Rocket SoC (`docs/benchmarks.md` §6). All 15 Gemmlet PPA records and the same-flow Gemmini baseline in `flow/results.md` (RTL `792b073`) are locked in `flow/LAYOUT_LOCK.json` as `v0.2.0` (`make lock-check`).
+**Status:** v0.2.0. Across **3,788 regression cases in 65 configurations**, the SystemVerilog RTL matches the Python reference model cycle for cycle (in all configurations except the eight AXI burst or narrow-bus modes, whose bus model alters memory timing) and is bit-exact against numpy and TFLite's reference int8 kernels (`bench/e2e/`). Formal proofs (SymbiYosys) verify the FIFOs, clock-gating cells, lazy accumulator clear, bus/CPU adapters, the TFLite requantization lane (both double and single rounding), and `T = 4` core control invariants. It integrates via native OBI-style SRAM ports, **AXI4-Lite**, **APB3/APB4**, **OBI** (`32`/`64`-bit master), **AXI4** (`32`/`64`/`128`-bit, single-beat, cache-line read bursts, coalesced write bursts, `48`-bit `ADDR_HI`, and multi-ID out-of-order slots), **CV-X-IF** (`gml.wr` / `gml.rd`, co-simulated on `CV32E40X`), or **RoCC** (`custom-0`, validated on Chipyard Rocket), ships with a freestanding C99 driver (`sw/gml.h`), runs on FPGA hardware (Tang Nano 20K), and is verified in a Chipyard Rocket SoC (`docs/benchmarks.md` §6). All 15 Gemmlet PPA records and the same-flow Gemmini baseline in `flow/results.md` (RTL `792b073`) are locked in `flow/LAYOUT_LOCK.json` as `v0.2.0` (`make lock-check`).
 
 At `T = 8` (64 int8 MACs/cycle), `gml_top` (and `gml_top_axi`) has been placed and routed with OpenROAD on sky130hd and ASAP7 with post-route activity-based power on both real MLPerf Tiny quantized layers (`t8_epi2`, 2-lane TFLite epilogue) and uniform-random GEMM/GEMV suites (`t8_cpa`, lean engine):
 - **ASAP7 (1 GHz target, 1,012.4 MHz post-route on `t8_cpa`, 70% core util, 0 DRC):** **0.66–0.76 pJ per MAC** (**2.63–3.03 TOPS/W**) on real ResNet-8 and DS-CNN int8 layers with on-chip TFLite requantization (`t8_epi2`, 12,764 µm² / 218.9 kGE, 10,021 flip-flops, 1,013.1 MHz). The lean `t8_cpa` core is **10,210 µm²** cell area / 13,738 µm² core (**175.1 kGE**), 8,646 flip-flops, **0.62–0.99 pJ per MAC** on GEMMs/W4A8 and 2.07 pJ on GEMV (**0.96 pJ / 2.09 TOPS/W** geometric mean, up to **3.69 TOPS/W** on ReLU activations, engine only).
@@ -27,19 +27,19 @@ Gemmlet targets microcontroller and edge RISC-V SoCs that want dense GEMM and qu
 | Dimension | **Gemmlet (`T = 8` reference / `t8_axi`)** | **UC Berkeley Gemmini (`8×8 leanConfig`)** |
 | --- | --- | --- |
 | **RTL & toolchain** | Dependency-free parameterized SystemVerilog (`T = 4, 8, 16, 32`), Yosys & Verilator clean | Chisel / Scala generator tied to Rocket Chip & Chipyard |
-| **Host & bus attachment** | Native OBI, AXI4-Lite, multi-ID burst AXI4 (`gml_top_axi`), or CV-X-IF (`gml_top_xif`) | RoCC custom-instruction interface + TileLink DMA |
+| **Host & bus attachment** | Native OBI, AXI4-Lite, APB3/APB4, narrow/burst/multi-ID AXI4 (`gml_top_axi`), OBI (`gml_top_obi`), CV-X-IF (`gml_top_xif`), or RoCC (`gml_top_rocc`) | RoCC custom-instruction interface + TileLink DMA |
 | **Compute dataflow** | Outer-product array (`64` 9×9 MULs) + variable-arity quadrant folding (`8×8×1`, `8×4×2`, `4×8×2`, `4×4×4`) | Weight-stationary / output-stationary 2D systolic mesh |
 | **On-core storage** | **≈ 6.5 Kbit** architectural state (8,646 flip-flops in `t8_cpa`, 10,384 in `t8_axi`); uses SoC's SRAM or AXI bus | **24 KB** internal SRAM (`16 KB` scratchpad + `8 KB` accumulator; `256 KB` default) + 43,971 flip-flops |
 | **Same-flow sky130hd PPA** | **0.689 mm²** (`t8_cpa`) / **0.875 mm²** (`t8_axi`), **102.2–102.8 MHz**, **19.9–24.1 pJ/MAC** (engine + OpenRAM, 64³) | **3.946 mm²** engine + 5.78 mm² SRAM, **33.6 MHz** Fmax, **116.2 pJ/MAC** (engine + OpenRAM, 64³) |
-| **Execution model** | Autonomous **10-byte hardware-looped kernel** (`LOOP_T`, `LOOP_K`); host CPU sleeps or runs other work | Host CPU continuously streams tiled RoCC instructions or CISC loop FSM commands |
+| **Execution model** | Autonomous **10-byte hardware-looped kernel** (`LOOP_T`, `LOOP_K`); host CPU sleeps (`wfi`) or runs other work | Host CPU continuously streams tiled RoCC instructions or CISC loop FSM commands |
 | **Data types & quantization** | `int8`/`uint8` × `int8`/`uint8` or `int4`/`uint4` (**W4A8**), `int32` / shift `int8` / bit-exact **TFLite per-channel int8 epilogue** (single & double rounding) | `int8` × `int8` → `int32` with FP32/power-of-two scale & clamp (`leanConfig` outputs `int8` only) |
-| **64³ GEMM utilization** | **99.2%** on local SRAM (4,130 cyc); **70.7%** over cached Chipyard TileLink L2 (`int32` out, 5,787 cyc) | **74.8%** over cached Chipyard TileLink L2 (`int8` out, 5,472 cyc, 4× fewer output bytes) |
-| **Verification** | 3,603 cocotb cases vs. cycle-exact Python model + SymbiYosys formal proofs (core, FIFOs, AXI, X-IF, requant) | Chisel/Verilator ISA & C tests |
+| **64³ GEMM utilization** | **99.2%** on local SRAM (4,130 cyc); **70.8%** over cached Chipyard TileLink L2 (`int32` out, 5,784 cyc) | **74.8%** over cached Chipyard TileLink L2 (`int8` out, 5,472 cyc, 4× fewer output bytes) |
+| **Verification** | 3,788 cocotb cases vs. cycle-exact Python model + SymbiYosys formal proofs (core, FIFOs, AXI, OBI, APB, X-IF, RoCC, requant) | Chisel/Verilator ISA & C tests |
 
 ## Why Gemmlet
 
 1. **High utilization with minimal state.** Reaches 99.2% of peak on 64³ int8 GEMM, 96.5% across MLPerf Tiny DS-CNN layers, and 98.7% across ResNet-8 layers (`bench/e2e/results.md`) without a vector register file, crossbar, or scoreboard—just ~6.5 Kbit of architectural state (8,646 flip-flops post-route with the reference queues).
-2. **Drop-in SoC integration.** `gml_top` has no dependency on any SoC generator, ships with thin adapters for AXI4-Lite, AXI4, and CV-X-IF plus a zero-allocation freestanding C99 driver (`sw/`), and probes hardware capabilities dynamically via `HW_CONFIG` / `HW_CONFIG2`.
+2. **Drop-in SoC integration.** `gml_top` has no dependency on any SoC generator, ships with thin adapters for AXI4-Lite, APB3/APB4, OBI, AXI4, CV-X-IF, and RoCC plus a zero-allocation freestanding C99 driver (`sw/`), and probes hardware capabilities dynamically via `HW_CONFIG` / `HW_CONFIG2`.
 3. **Fair, reproducible silicon & workload benchmarks.** Every utilization, end-to-end network, Apple AMX reference, and post-route OpenROAD figure is generated by scripts in this repository and checked in CI (`make doc-check`, `make lock-check`).
 
 <p align="center">
@@ -79,7 +79,7 @@ Peak throughput is a parameter, set by tile size and port width. It is not a goa
 | [`docs/benchmarks.md`](docs/benchmarks.md) | Summary of completed benchmarks, with links to the generated reports |
 | [`docs/golden-vectors.md`](docs/golden-vectors.md) | Golden test-vector and trace contract between the model and RTL testbenches |
 | [`model/`](model/README.md) | Cycle-level Python model (`gemmlet`): runs the real instruction bytes, bit-exact against numpy |
-| [`rtl/`](rtl/README.md) | SystemVerilog RTL (`gml_top`) and the AXI4-Lite, AXI4 and CV-X-IF adapters |
+| [`rtl/`](rtl/README.md) | SystemVerilog RTL (`gml_top`) and the AXI4-Lite, APB, OBI, AXI4, CV-X-IF and RoCC adapters |
 | [`sw/`](sw/README.md) | Freestanding C99 driver (`gml.h`, `gml.c`): packing, fused im2col, program builder and GEMM/layer APIs |
 | [`verif/`](verif/README.md) | cocotb + Verilator regression against the model, and SymbiYosys formal proofs |
 | [`flow/`](flow/README.md) | OpenROAD physical design flow, activity-based power and locked post-route records |
@@ -88,7 +88,8 @@ Peak throughput is a parameter, set by tile size and port width. It is not a goa
 | [`bench/e2e/`](bench/e2e/README.md) | End-to-end int8 MLPerf Tiny DS-CNN and ResNet-8 bit-exact against TFLite |
 | [`bench/workloads/`](bench/workloads/README.md) | Shared list of synthetic and real-network GEMM shapes (`gemm.csv`) |
 | [`bench/amx/`](bench/amx/README.md) | Apple AMX (M2 Pro) measurements used as a real-silicon outer-product reference |
-| [`bench/chipyard/`](bench/chipyard/gemmlet/README.md) | Chipyard Rocket SoC integration (`gemmlet/`) and UC Berkeley Gemmini baseline (`gemmini/`) |
+| [`bench/chipyard/`](bench/chipyard/gemmlet/README.md) | Chipyard Rocket SoC integration (`gemmlet/`, MMIO & RoCC) and UC Berkeley Gemmini baseline (`gemmini/`) |
+| [`bench/xif/`](bench/xif/) | OpenHW `CV32E40X` + `gml_top_xif` + `gml_obi_mem` Verilator co-simulation |
 | [`ui/`](ui/README.md) | Browser visualizer for the RTL schematic, cycle dataflow and 3D routed silicon layout |
 | [`tools/`](tools/) | SPDX/version/doc-number checks, parallel regression runner, and UI data extractors |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history |

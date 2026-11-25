@@ -8,8 +8,8 @@ detailed commands and the per-configuration case list are in [`verif/README.md`]
 
 ## 1. Differential regression (RTL vs cycle model)
 
-`make rtl-test` builds `gml_top` (and the adapters) with Verilator for 60 configurations and runs
-**3,677 cases** (plus a standalone Verilator `$readmemh` golden-vector test and the unit testbench of the epilogue's partial products, `verif/unit/`). Each case drives a
+`make rtl-test` builds `gml_top` (and the adapters) with Verilator for 65 configurations and runs
+**3,788 cases** (plus a standalone Verilator `$readmemh` golden-vector test and the unit testbench of the epilogue's partial products, `verif/unit/`). Each case drives a
 real program through the register port, serves memory from a Python SRAM/bus model, records every
 read, write and MAC start, and compares the RTL with the cycle-model run:
 
@@ -17,9 +17,9 @@ read, write and MAC start, and compares the RTL with the cycle-model run:
 2. read/write transactions and MAC-start cycles and shapes;
 3. performance counters, error codes and total cycles.
 
-The configurations cover T = 4/8/16/32, shared and separate ports, minimal and reference queues,
+The configurations cover T = 4/8/16/32, shared and separate ports, double-bank (`BANKS = 2`) and single-bank (`BANKS = 1`, `t4_mcu`/`t8_mcu`/`t8_bank1_epi`), minimal and reference queues,
 both accumulator forms, `MAC_PIPE = 1`, clock gating on/off, built-in idle root clock gating (`ROOT_CG = 1`), `PERF = 0`, `PROG_BYTES = 128`, the
-panel buffer, 4-bit B (`MODE[11]`), single-beat, read-burst, write-burst (`WR_BURST_BEATS = 4`), narrow-bus (`AXI_DATA_W = 32` and `64`), and 48-bit physical address (`MEM_ADDR_W = 48` + `ADDR_HI`) AXI, AMBA APB3/APB4 (`CHECK_PROT`), unified 32/64-bit OBI (`WR_RVALID = 1` and `0`), CV-X-IF (`X_ISSUE_REGISTER_SPLIT = 1` and `0`), random `gnt` back-pressure (10–80%), SRAM latency
+panel buffer, 4-bit B (`MODE[11]`), single-beat, read-burst, write-burst (`WR_BURST_BEATS = 4`), narrow-bus (`AXI_DATA_W = 32` and `64`), and 48-bit physical address (`MEM_ADDR_W = 48` + `ADDR_HI`) AXI, AMBA APB3/APB4 (`CHECK_PROT`), unified 32/64-bit OBI (`WR_RVALID = 1` and `0`), CV-X-IF (`X_ISSUE_REGISTER_SPLIT = 1` and `0`), RoCC (`XLEN = 64` and `XLEN = 32, CHECK_PRIV = 1`), random `gnt` back-pressure (10–80%), SRAM latency
 0–13, illegal programs, seeded random valid/invalid programs (`t8_fuzz`, `t8_fuzz_panel_shared`, `t4_fuzz`; compared with the model, not with numpy), mid-run `ABORT`/error
 restart, and K = 0. The full matrix and the exact counts are in [`verif/README.md`](../verif/README.md).
 
@@ -33,18 +33,19 @@ MAC shapes and the counters other than cycles.
 | Proof | Scope | When |
 | --- | --- | --- |
 | `gml_cg.sby` + `check_cg_pattern.py` | Every gated register uses the `gml_cg` template; the ICG latch model equals an enable flop, with and without async reset, for 1-, 2-, and 3-level (`ROOT_CG`) hierarchies, and with `test_en_i = 1` scan bypass; no gated clock rises without the clock | `make formal` |
-| `gml_mac_array.sby cpa2/cpa1/csa2` (`csa1` nightly) | T = 4 array, any inputs: the lazy accumulator clear is the eager clear (every quadrant holds the eager value or is zero-flagged with an eager value of zero, and the drain read returns the eager value), both accumulator forms and both `MAC_PIPE` values | `make formal` / `make formal-nightly` |
+| `gml_mac_array.sby cpa2/cpa2_b1/cpa1/csa2/csa2_b1` (`csa1` nightly) | T = 4 array, any inputs: the lazy accumulator clear is the eager clear (every quadrant holds the eager value or is zero-flagged with an eager value of zero, and the drain read returns the eager value), both accumulator forms, both `BANKS` values (`2` and `1`), and both `MAC_PIPE` values | `make formal` / `make formal-nightly` |
 | `gml_requant.sby pre/post` | The TFLite epilogue lane (`gml_requant_pre`; `gml_requant_sum`, `gml_requant_post` and `gml_requant_out`: four of its five pipeline stages) equals TFLite's int8 output stage for every input, as a combinational equivalence (one SMT step is a complete proof, ~1 min), in both rounding forms: `pre` against `MultiplyByQuantizedMultiplier`'s `x * (1 << left_shift)` (int32 wrap; the unshifted sum for single rounding) and shift split, with the shift clamped to [−31, 30]; `post`, for every 64-bit product of two int32 values (any partial products whose sum is in the product range) and every shift pair `pre` gives, against `SaturatingRoundingDoublingHighMul` as TFLite writes it (C++ division by 2³¹, which the lane computes as `floor((ab + 2³⁰) / 2³¹)`) and a rounding divide by 2^right defined as round half away from zero, or with `MODE[10]` against `TFLITE_SINGLE_ROUNDING`'s `(x * M0 + (1 << (total_shift - 1))) >> total_shift`; then + zero point, `max(act_min)` then `min(act_max)`. Mutants (logical instead of arithmetic shift, wrong nudge, no negative threshold, no clamp, wrong high-half bits; for single rounding a wrong rounding constant) all fail. The multiply's partial products (`gml_requant_mul`) are not proved (SAT does not finish the multiplier identity in 30 min): `verif/unit/tb_requant_mul.sv` checks their sum against the 32 × 32 product for 256 corner pairs and 4M seeded random pairs (`verif/test_unit.py`, in `make rtl-test`), and the regression's epilogue cases check the whole lane bit-exact | `make formal` |
-| `gml_fifo.sby` | Occupancy invariant, no overflow/underflow under legal use, in-order data, depths 2/3/4/8/16 | `make formal` |
+| `gml_fifo.sby` | Occupancy and pointer-ring invariants, no overflow/underflow under legal use, in-order data, depths 2/3/4/8/16 | `make formal` |
 | `gml_axil_regs.sby`, `gml_apb_regs.sby` | AXI4-Lite and AMBA APB3/APB4 slaves: handshake rules, response stability, `CHECK_PROT` privilege/security rejection, OBI request stability | `make formal` |
 | `gml_xif_regs.sby` (`prove`, `sync`, `cover`) | CV-X-IF adapter in both `X_ISSUE_REGISTER_SPLIT = 1` (`prove`) and `0` (`sync`): commit-gated register access, one result per committed instruction, killed/speculative instructions have no effect | `make formal` |
+| `gml_rocc_regs.sby` (`prove`, `priv32`, `cover`) | RoCC `custom-0` adapter (`XLEN = 64` and `32`): response stability, one response per instruction with `xd = 1`, `CHECK_PRIV = 1` user-mode write rejection and zeroed reads, `busy` and `interrupt` pass-through | `make formal` |
 | `gml_obi_mem.sby` (`prove`, `narrow`, `sram_wr`, `cover`) | Unified OBI v1.x memory master: OBI request stability, in-order read-data reassembly across narrow beats (`narrow`), `wr_done` credit tracking (`WR_RVALID = 1` and `0`), orphan drain | `make formal` |
-| `gml_axi_mem.sby` (`cover`, `burst`, `wburst_cover`) | AXI master reachability (`cover`, `wburst_cover`) and bounded burst proof including read data (`burst`, `W = 4`, `MAX_OUT = 3`, `BURST_BEATS = 2`, BMC depth 10) | `make formal` |
+| `gml_axi_mem.sby` (`cover`, `burst`, `wburst_cover`) | AXI master reachability (`cover`, `wburst_cover`) and bounded burst proof including read data at `LINES = 4` (`burst`, `W = 4`, `MAX_OUT = 3`, `BURST_BEATS = 2`, BMC depth 10) | `make formal` |
 | `gml_axi_mem.sby` (`prove`, `narrow_prove`, `wburst_prove`, `wburst_ids_prove`, `burst_prove`) | Unbounded AXI master rules, response routing, narrow-bus read-data reassembly (`narrow_prove`, `AXI_DATA_W = 16`), coalesced multi-beat INCR write bursts (`wburst_prove`, `wburst_ids_prove`), orphan tracking and legal FIFO use at `W = 4`, `MAX_OUT = 3` | `make formal` |
-| `gml_axi_mem.sby` (`ids_cover`, `ids`, `ids_prove`) | `WR_IDS > 0` (an ID per line slot and per write) at `LINES = 2`, `WR_IDS = 2`, `ID_W = 2`, `BURST_BEATS = 2`, against a slave that answers any ID that has a transaction in flight, with R beats of different IDs interleaved: out-of-order responses reach the core (`ids_cover`); BMC depth 10 of every property including read data (`ids`); unbounded every property except the read-data equality (`ids_prove`). Added properties: an AR or AW only on an ID with nothing in flight, IDs in their ranges, `AxID` held until READY | `make formal` |
-| `gml_axi_mem.sby burst_data` | Unbounded burst proof including read data at `BURST_BEATS = 2`, `MAX_OUT = 1` (one core read in flight; line buffer, hits, orphans, flush and write invalidation unrestricted) | `make formal-nightly` |
+| `gml_axi_mem.sby` (`ids_cover`, `ids`, `ids_prove`) | `WR_IDS > 0` (an ID per line slot and per write) at `LINES = 2`, `WR_IDS = 2`, `ID_W = 2`, `BURST_BEATS = 2`, `MAX_OUT = 3`, against a slave that answers any ID that has a transaction in flight, with R beats of different IDs interleaved: out-of-order responses reach the core (`ids_cover`); BMC depth 10 (`ids`) and **unbounded proof of every property including read-data equality (`ids_prove`, `CHECK_RDATA = 1`)** | `make formal` |
+| `gml_axi_mem.sby burst_data` | Unbounded single-ID burst proof **including read-data equality at `BURST_BEATS = 2`, `LINES = 2`, `MAX_OUT = 3`** (`MAX_OUT > LINES`, so slot eviction, line hits, orphans, `flush_i`, and write invalidation are all unrestricted) | `make formal-nightly` |
 | `gml_core.sby split` | T = 4 core (`FIFO_DEPTH = 2`, `MACQ_DEPTH = 2`, `PROG_BYTES = 8`), any program, START/ABORT at any time, any `gnt`, any read latency: no accumulate into the draining bank, no queue overflow/underflow, OBI request stability | `make formal` |
-| `gml_core.sby shared/ack/ack_split/panel` | The same unbounded core invariants for shared port (`shared`), `WR_ACK = 1` on shared (`ack`) and split (`ack_split`) ports, and panel buffer (`panel`, `PANEL_BYTES = 32`). Every task includes the column walk (`MODE[8]`) except `ack_split`, which builds with `GML_FORMAL_NO_WALK` (`MODE[8]` reserved): with the walk, PDR did not converge in 90 min. With the TFLite epilogue (`MODE[9]`: parameter fetch ahead of A/B reads, third response tag) the core invariants are checked to depth 16 (`epi_bmc`, nightly); the other tasks, `split` included, build with `GML_FORMAL_NO_EPI` (`MODE[9]` reserved), since with it `split` did not converge in 60 min. 4-bit B (`MODE[11]`: the QB half-word flag and the unpack) is checked to depth 16 the same way (`int4_bmc`, nightly, ~2 min); every other task builds with `GML_FORMAL_NO_INT4`, which reserves `MODE[11]` and makes the 4-bit logic constant (with it live, `split` had not converged after 20 min). The full deadlock rules (`ERR_OPERAND` whenever no progress is possible, `SWAP_C` with `M` or `N` = 0) are checked to depth 16 too (`deadlock_bmc`); the other tasks build with `GML_FORMAL_NO_DEADLOCK`, a narrowed check under which unbounded PDR converges | `make formal-nightly` |
+| `gml_core.sby bank1_split/bank1/shared/ack/ack_split/panel` | The same unbounded core invariants for single-bank (`BANKS = 1`, both `bank1_split` and `bank1` shared port), shared port (`shared`), `WR_ACK = 1` on shared (`ack`) and split (`ack_split`) ports, and panel buffer (`panel`, `PANEL_BYTES = 32`). Every task includes the column walk (`MODE[8]`) except `ack_split`, which builds with `GML_FORMAL_NO_WALK` (`MODE[8]` reserved): with the walk, PDR did not converge in 90 min. With the TFLite epilogue (`MODE[9]`: parameter fetch ahead of A/B reads, third response tag) the core invariants are checked to depth 16 (`epi_bmc`, nightly; `epi_nw` / `epi` carry explicit credit-conservation and fetch-count lemmas under `GML_FORMAL_EPI_LEMMA`); the other tasks, `split` included, build with `GML_FORMAL_NO_EPI` (`MODE[9]` reserved), since with it `split` did not converge in 60 min. 4-bit B (`MODE[11]`: the QB half-word flag and the unpack) is checked to depth 16 the same way (`int4_bmc`, nightly, ~2 min); every other task builds with `GML_FORMAL_NO_INT4`, which reserves `MODE[11]` and makes the 4-bit logic constant (with it live, `split` had not converged after 20 min). The full deadlock rules (`ERR_OPERAND` whenever no progress is possible, `SWAP_C` with `M` or `N` = 0) are checked to depth 16 too (`deadlock_bmc`); the other tasks build with `GML_FORMAL_NO_DEADLOCK`, a narrowed check under which unbounded PDR converges | `make formal-nightly` |
 
 **What this does not prove:** arithmetic correctness of the GEMM. The core proof keeps only the input
 cone of the structural assertions, so the multipliers and accumulators drop out. Data correctness
@@ -55,20 +56,25 @@ user wrapper or larger `BURST_BEATS` values (which are covered by simulation).
 
 ## 3. Model and driver
 
-- `make model-test`: 392 tests, including bit-exact GEMM against numpy, the real instruction bytes,
-  packing, error codes, trace format, panel buffer and scaling.
-- `make sw-test`: 147 tests, including byte-for-byte packing vs the model (64-bit `transpose8` and
-  32-bit SWAR `transpose4`), freestanding RV32IMC and RV64IMC cross-compilation with zero undefined
-  `libgcc` symbols, the program builder, `gml_set_wait_fn` IRQ wakeup, `ADDR_HI` 64-bit workspace
-  placement, error/abort/timeout/null-argument paths, and the GEMM/layer APIs end to end at T = 4/8/16/32.
+- `make model-test`: 712 tests, including bit-exact GEMM against numpy, the real instruction bytes,
+  packing, single-bank (`banks = 1`), error codes, trace format, panel buffer and scaling.
+- `make sw-test`: 168 tests, including byte-for-byte packing vs the model (64-bit `transpose8` and
+  32-bit SWAR `transpose4`), freestanding RV32IMC and RV64IMC cross-compilation (`-DGML_XIF` and
+  `-DGML_ROCC` included) with zero undefined `libgcc` symbols, the program builder, `gml_set_wait_fn`
+  IRQ wakeup, `ADDR_HI` 64-bit workspace placement, error/abort/timeout/null-argument paths, and the
+  int32 GEMM (int8 and `W4A8` int4 B) and quantized layer APIs end to end at T = 4/8/16/32.
 - `bash bench/xif/run.sh`: Verilator co-simulation of OpenHW `cv32e40x_core` (`X_EXT = 1`) executing
   `sw/gml.c` (`-DGML_XIF`) wired to `gml_top_xif` (`X_ISSUE_REGISTER_SPLIT = 0`, `ROOT_CG = 1`) and
   `gml_obi_mem` (`OBI_DATA_W = 32`), covering load-use hazards, taken-branch shadow squashes,
   `custom-1` offload rejection traps, EX-stage interrupt `commit_kill` on an accepted `gml.wr`,
   `wfi` sleep/wakeup via `irq_o`, a 32³ GEMM, and double/single-rounding epilogue layers.
+- `bash bench/chipyard/gemmlet/run.sh`: Verilator simulation of a Chipyard RV64GC Rocket SoC in both
+  MMIO + PLIC (`GemmletRocketConfig`, `gml_top_axi`) and RoCC `custom-0` (`GemmletRoccConfig`,
+  `gml_top_rocc` + `gml_axi_mem`, `-DGML_ROCC`) modes across a 64³ GEMM and three MLPerf Tiny layers,
+  verifying `wfi` wakeup (`MEIP` and `MIP.rocc`) and bit-exact outputs against numpy and TFLite.
 - `make synth-check`: generic Yosys synthesis of both accumulator forms, no unintended latches, loops
   or undriven nets.
-- `make rtl-lint`: Verilator `-Wall` for 16 parameter sets + 5 adapter tops + burst/narrow AXI, all 6
+- `make rtl-lint`: Verilator `-Wall` for 17 parameter sets + 6 adapter tops + burst/narrow AXI, all 7
   tops under `GML_NO_PORT_DEFAULTS` (every optional input port connected inside the hierarchy), and
   Yosys elaboration.
 

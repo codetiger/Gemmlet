@@ -378,6 +378,67 @@ module gml_axi_mem #(
       end
     end
 
+`ifdef FORMAL
+    logic [(MAX_OUT+1)*SW-1:0]    f_ord_s;
+    logic [(NSLOTS+1)*SW-1:0]     f_rf_s;
+    logic                         f_rf_pop;
+    logic [TW:0]                  f_ref_n;
+    logic [$clog2(NSLOTS+1):0]    f_fill_n;
+    assign f_rf_pop = w_rvalid && r_ok && r_last;
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) begin
+        f_ord_s <= '0;
+        f_rf_s  <= '0;
+      end else begin
+        for (int i = 0; i < MAX_OUT; i++)
+          f_ord_s[i*SW +: SW] <= ord_ready ? f_ord_s[(i + 1)*SW +: SW] : f_ord_s[i*SW +: SW];
+        if (rd_gnt_o) f_ord_s[(32'(ord_cnt) - 32'(ord_ready))*SW +: SW] <= gnt_slot;
+
+        if (WR_IDS == 0) begin
+          for (int i = 0; i < NSLOTS; i++)
+            f_rf_s[i*SW +: SW] <= f_rf_pop ? f_rf_s[(i + 1)*SW +: SW] : f_rf_s[i*SW +: SW];
+          if (ar_fire) f_rf_s[(32'(rf_cnt) - 32'(f_rf_pop))*SW +: SW] <= alloc_slot;
+        end
+      end
+    end
+    always_comb begin
+      f_ref_n  = '0;
+      f_fill_n = '0;
+      if (rst_ni) begin
+        if (ar_q) begin
+          assert (32'(ord_cnt) < MAX_OUT && 32'(rf_cnt) < NSLOTS && lfree[ar_vic_q]);
+          for (int s = 0; s < NSLOTS; s++)
+            assert (!(lv_q[s] && ltag_q[s*TAGW +: TAGW] == ar_addr_q[MEM_ADDR_W-1:LSW]));
+        end
+        if (ord_cnt != '0) assert (ord_slot == f_ord_s[0 +: SW]);
+        if (32'(ord_cnt) >= 2) assert (unused_ord1[SW+LBW-1:LBW] == f_ord_s[SW +: SW]);
+        for (int s = 0; s < NSLOTS; s++) begin
+          f_ref_n = '0;
+          for (int i = 0; i < MAX_OUT; i++)
+            if (i < 32'(ord_cnt) && f_ord_s[i*SW +: SW] == SW'(s)) f_ref_n = f_ref_n + (TW + 1)'(1);
+          assert ({1'b0, lref_q[s*TW +: TW]} == f_ref_n);
+          assert (32'(lcnt_q[s*CW +: CW]) <= BURST_BEATS);
+          if (l_fill_q[s]) assert (32'(lcnt_q[s*CW +: CW]) < BURST_BEATS);
+          else if (lv_q[s] || lref_q[s*TW +: TW] != '0) assert (32'(lcnt_q[s*CW +: CW]) == BURST_BEATS);
+          for (int s2 = s + 1; s2 < NSLOTS; s2++)
+            assert (!(lv_q[s] && lv_q[s2] && ltag_q[s*TAGW +: TAGW] == ltag_q[s2*TAGW +: TAGW]));
+        end
+        if (WR_IDS == 0) begin
+          if (rf_cnt != '0) assert (rf_head == f_rf_s[0 +: SW]);
+          if (32'(rf_cnt) >= 2) assert (unused_rf1 == f_rf_s[SW +: SW]);
+          for (int s = 0; s < NSLOTS; s++) begin
+            f_fill_n = '0;
+            for (int i = 0; i < NSLOTS; i++)
+              if (i < 32'(rf_cnt) && f_rf_s[i*SW +: SW] == SW'(s)) f_fill_n = f_fill_n + ($clog2(NSLOTS+1) + 1)'(1);
+            assert (32'(f_fill_n) == 32'(l_fill_q[s]));
+          end
+          for (int i = 1; i < NSLOTS; i++)
+            if (i < 32'(rf_cnt)) assert (lcnt_q[32'(f_rf_s[i*SW +: SW])*CW +: CW] == '0);
+        end
+      end
+    end
+`endif
+
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_low;
     assign unused_low = ^{rd_addr_i[WLOG-1:0], wr_addr_i[LSW-1:0]};

@@ -9,6 +9,7 @@ Synthesizable SystemVerilog for the Gemmlet matrix core (spec: `docs/specificati
 | Parameter | Default | Meaning |
 | --- | --- | --- |
 | `T` | 8 | Tile size: T×T outputs, T² 9×9 multipliers. Power of two, ≥ 4 (checked at elaboration). Memory ports are W = 2T bytes wide. |
+| `BANKS` | 2 | Accumulator banks (`2` or `1`, exposed at `HW_CONFIG[22]`). `2`: double-banked `SC` hides tile drain behind the next tile's compute. `1`: single accumulator bank for ultra-compact MCU profiles (`t4_mcu`, `t8_mcu`), stalling `VOUTER_MAC` while the bank drains. |
 | `FIFO_DEPTH` | 8 | QA/QB depth in W-byte words. Hides up to `FIFO_DEPTH - 1` cycles of SRAM read latency (`L <= FIFO_DEPTH - 1`, `bench/model/dse.md` §5). |
 | `MACQ_DEPTH` | 4 | MAC command queue depth (spec §5.2) |
 | `SCMD_DEPTH` | 2 | Stream command queue depth |
@@ -25,7 +26,7 @@ Synthesizable SystemVerilog for the Gemmlet matrix core (spec: `docs/specificati
 | `MEM_ADDR_W` | 32 | Memory port physical address width (`32..64`). When `> 32`, `HW_CONFIG[21]` reads `1` and the idle-writable `ADDR_HI` register (`0x01C`) drives `rd_addr_o[MEM_ADDR_W-1:32]` and `wr_addr_o[MEM_ADDR_W-1:32]` (zero extra flops at `32`). |
 | `ACC_FORM` | `gml_pkg::ACC_CPA` | Accumulator cell (spec §10.2): `ACC_CPA` one 32-bit value with a carry-propagate adder in the loop (the default: smaller and lower energy after place and route), or `ACC_CSA` carry-save (sum, carry) with T CPA lanes at the drain (twice the accumulator state). Same results and cycle timing. |
 
-`gml_top_axil`, `gml_top_apb`, `gml_top_obi`, `gml_top_axi` and `gml_top_xif` add adapter-specific parameters (in addition to forwarding the core parameters above):
+`gml_top_axil`, `gml_top_apb`, `gml_top_obi`, `gml_top_axi`, `gml_top_xif` and `gml_top_rocc` add adapter-specific parameters (in addition to forwarding the core parameters above):
 
 | Top | Parameter | Default | Meaning |
 | --- | --- | --- | --- |
@@ -45,6 +46,9 @@ Synthesizable SystemVerilog for the Gemmlet matrix core (spec: `docs/specificati
 | `gml_top_xif` | `X_HARTID_WIDTH` | 1 | CV-X-IF hart ID width (`>= 1`) |
 | `gml_top_xif` | `X_ISSUE_REGISTER_SPLIT` | 1 | 1: decoupled `x_issue` and `x_register` handshakes (CVA6). 0: synchronized `x_issue` + `x_register` in one cycle and exact per-ID commit matching (CV32E40X) |
 | `gml_top_xif` | `OPCODE` / `FUNCT7` | `7'b0001011` / `7'b0000000` | RISC-V custom opcode (`custom-0`) and funct7 of `gml.wr` / `gml.rd` |
+| `gml_top_rocc` | `XLEN` | 64 | RoCC register width (`32` or `64`) |
+| `gml_top_rocc` | `CHECK_PRIV` | 0 | 1: reject user-mode (`rocc_status_prv_i == 2'b00`) RoCC register writes and return `0` on reads |
+| `gml_top_rocc` | `OPCODE` / `FUNCT7` | `7'b0001011` / `7'b0000000` | RISC-V custom opcode (`custom-0`) and funct7 of `gml.wr` / `gml.rd` (`funct7 = 1` reads `irq_o`) |
 
 ## Interfaces
 
@@ -91,6 +95,7 @@ Requests never depend combinationally on `gnt`, and an ungranted request stays a
 | `adapters/gml_top_axil.sv` | `gml_top` with the AXI4-Lite register port; memory ports native (for tightly coupled SRAM). Regression configuration `t8_axil`. |
 | `adapters/gml_xif_regs.sv` | Ratified CORE-V-XIF v1.0 coprocessor adapter to the register port: `gml.wr rs1, rs2` (`register[rs1] = rs2`) and `gml.rd rd, rs1` (`rd = register[rs1]`), R-type, `custom-0`, funct7 0, funct3 0 / 1 (`X_ID_WIDTH`, `X_HARTID_WIDTH`, `X_ISSUE_REGISTER_SPLIT = 1` for CVA6 or `0` for CV32E40X, `OPCODE`, `FUNCT7`). Commit-gated register access, one result per committed instruction. Formally proved (`verif/formal/gml_xif_regs.sby`), co-simulated with OpenHW `CV32E40X` (`bench/xif/`). |
 | `adapters/gml_top_xif.sv` | `gml_top` with CV-X-IF register access; memory ports native (or paired with `gml_obi_mem`). Regression configurations `t8_xif` and `t8_xif_sync`. |
+| `adapters/gml_rocc_regs.sv`, `gml_top_rocc.sv` | Rocket Custom Coprocessor (`custom-0` RoCC, `XLEN = 32` or `64`, optional `CHECK_PRIV`) instruction/response adapter to the register port (`gml.wr`, `gml.rd`, `gml_rocc_irq`), `rocc_busy_o` from `STATUS.BUSY \| STATUS.PENDING`, `rocc_interrupt_o` from `irq_o`. Formally proved (`verif/formal/gml_rocc_regs.sby`), validated on Chipyard Rocket (`bench/chipyard/gemmlet/`), regression `t8_rocc` and `t8_rocc_priv32`. |
 
 ## Coding rules
 

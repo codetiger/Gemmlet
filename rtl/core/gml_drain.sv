@@ -67,6 +67,9 @@ module gml_drain #(
     output logic            active_o,
     output logic            active_next_o,
     output logic            align_err_o,
+`ifdef GML_FORMAL_EPI_LEMMA
+    output logic            f_epi_wait_o,
+`endif
 `ifndef GML_NO_PORT_DEFAULTS
     input  logic            test_en_i = 1'b0
 `else
@@ -362,6 +365,25 @@ module gml_drain #(
         eout_q   <= epi_out_i;
       end
     end
+`ifdef GML_FORMAL_EPI_LEMMA
+    assign f_epi_wait_o = act_q && epi_q && !edone_q && (pv_q == '0) && !erow_v_q && !stg_v_q;
+    always_comb begin
+      if (rst_ni) begin
+        if (!act_q) begin
+          assert (!stg_v_q && !erow_v_q && pv_q == '0);
+        end else if (!epi_q) begin
+          assert (!erow_v_q && pv_q == '0 && !(stg_v_q && stg_last_q && !pdone_q));
+        end else begin
+          assert (!stg_v_q);
+          if (pfin_q[0]) assert (pv_q[0] && prl_q[0] && edone_q);
+          if (pfin_q[1]) assert (pv_q[1] && prl_q[1] && edone_q && !pv_q[0]);
+          if (pfin_q[2]) assert (pv_q[2] && prl_q[2] && edone_q && pv_q[1:0] == '0);
+          if (pfin_q[3]) assert (pv_q[3] && prl_q[3] && edone_q && pv_q[2:0] == '0);
+          if (erow_v_q && elast_q) assert (edone_q && pv_q == '0);
+        end
+      end
+    end
+`endif
   end else begin : g_no_epi                      // MODE[9] is reserved (gml_frontend)
     assign epi         = 1'b0;
     assign rd_row_o    = prow;
@@ -371,6 +393,9 @@ module gml_drain #(
     assign erow_addr   = '0;
     assign edata       = '0;
     assign ebe         = '0;
+`ifdef GML_FORMAL_EPI_LEMMA
+    assign f_epi_wait_o = 1'b0;
+`endif
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_epi;
     assign unused_epi = ^{epi_i, single_i, par_valid_i, par_bias_i, par_m0_i, par_shift_i, epi_out_i,

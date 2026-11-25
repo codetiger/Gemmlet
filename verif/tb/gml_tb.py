@@ -931,3 +931,128 @@ class GmlTbObi(GmlTb):
         for k, a in REG_PERF.items():
             rec.perf[k] = await self.reg_read(a)
         return rec
+
+
+class GmlTbRocc(GmlTb):
+    """Drives gml_top_rocc: registers reached through Rocket's RoCC custom-0 interface
+    (gml.wr / gml.rd / gml.irq). Injects foreign opcodes and unrecognized xd=1 instructions before
+    every register write (checking that xd=1 still gets a zero response so Rocket's scoreboard
+    never stalls, without touching reg_req_o), and applies seeded 0-2 cycle back-pressure on
+    rocc_resp_ready_i."""
+
+    OPCODE = 0b0001011
+    FUNCT7 = 0
+    PRV = 0b11
+
+    def __init__(self, dut, tile: int, prog_bytes: int = PROG_BYTES):
+        super().__init__(dut, tile, prog_bytes)
+        self.rng = np.random.default_rng(19)
+
+    def core_handle(self):
+        return self.dut.u_gml.u_core
+
+    def host_inputs(self):
+        d = self.dut
+        return (d.rocc_cmd_valid_i, d.rocc_cmd_inst_funct_i, d.rocc_cmd_inst_rs2_i,
+                d.rocc_cmd_inst_rs1_i, d.rocc_cmd_inst_xd_i, d.rocc_cmd_inst_xs1_i,
+                d.rocc_cmd_inst_xs2_i, d.rocc_cmd_inst_rd_i, d.rocc_cmd_inst_opcode_i,
+                d.rocc_cmd_rs1_i, d.rocc_cmd_rs2_i, d.rocc_cmd_status_prv_i, d.rocc_resp_ready_i)
+
+    async def start(self):
+        await super().start()
+        self.dut.rocc_cmd_status_prv_i.value = self.PRV
+
+    async def _cmd(self, funct: int, xflags: int, rs1: int = 0, rs2: int = 0, rd: int = 10,
+                   opcode: int | None = None, prv: int | None = None, expect_reg: bool = True) -> int | None:
+        d, rocc = self.dut, self.dut.u_rocc
+        xd = (xflags >> 2) & 1
+        xs1 = (xflags >> 1) & 1
+        xs2 = xflags & 1
+        d.rocc_cmd_valid_i.value = 1
+        d.rocc_cmd_inst_funct_i.value = funct
+        d.rocc_cmd_inst_rs1_i.value, d.rocc_cmd_inst_rs2_i.value = 5, 6
+        d.rocc_cmd_inst_xd_i.value, d.rocc_cmd_inst_xs1_i.value, d.rocc_cmd_inst_xs2_i.value = xd, xs1, xs2
+        d.rocc_cmd_inst_rd_i.value = rd
+        d.rocc_cmd_inst_opcode_i.value = self.OPCODE if opcode is None else opcode
+        d.rocc_cmd_rs1_i.value, d.rocc_cmd_rs2_i.value = rs1, rs2
+        d.rocc_cmd_status_prv_i.value = self.PRV if prv is None else prv
+        d.rocc_resp_ready_i.value = 0
+        for _ in range(16):
+            await ReadOnly()
+            rdy = val(d.rocc_cmd_ready_o)
+            await FallingEdge(d.clk_i)
+            if rdy:
+                break
+        else:
+            raise TimeoutError("RoCC cmd_ready never rose")
+        d.rocc_cmd_valid_i.value = 0
+        if not xd:
+            for _ in range(16):
+                await ReadOnly()
+                assert not val(d.rocc_resp_valid_o), "unexpected RoCC response for xd=0"
+                if not expect_reg:
+                    assert not val(rocc.reg_req_o), "rejected RoCC command touched reg_req_o"
+                busy = val(d.rocc_busy_o)
+                await FallingEdge(d.clk_i)
+                if not busy:
+                    return None
+            raise TimeoutError("RoCC xd=0 command stayed busy")
+        wait = int(self.rng.integers(0, 3))
+        held = 0
+        held_data = None
+        for _ in range(24):
+            d.rocc_resp_ready_i.value = int(held >= wait)
+            await ReadOnly()
+            if not expect_reg:
+                assert not val(rocc.reg_req_o), "rejected xd=1 RoCC command touched reg_req_o"
+            if val(d.rocc_resp_valid_o):
+                assert val(d.rocc_resp_rd_o) == rd, f"RoCC resp rd {val(d.rocc_resp_rd_o)} != {rd}"
+                cur_data = val(d.rocc_resp_data_o)
+                if held_data is not None:
+                    assert cur_data == held_data, "RoCC resp_data changed before resp_ready"
+                held_data = cur_data
+                held += 1
+                if held > wait:
+                    await FallingEdge(d.clk_i)
+                    d.rocc_resp_ready_i.value = 0
+                    await ReadOnly()
+                    assert not val(d.rocc_resp_valid_o) and not val(d.rocc_busy_o)
+                    await FallingEdge(d.clk_i)
+                    return cur_data
+            await FallingEdge(d.clk_i)
+        raise TimeoutError("no RoCC response")
+
+    async def _noise(self, addr: int, data: int):
+        await self._cmd(0, 0b011, addr, data, opcode=0b0101011, expect_reg=False)   # custom-1 xd=0
+        out = await self._cmd(0x7F, 0b100, addr, data, rd=12, expect_reg=False)     # bad funct xd=1
+        assert out == 0
+
+    async def reg_write(self, addr: int, data: int, be: int = 0xF, prv: int | None = None):
+        assert be == 0xF, "gml.wr writes whole registers"
+        if prv is None:
+            await self._noise(addr, data)
+        await self._cmd(self.FUNCT7, 0b011, addr, data, rd=0, prv=prv, expect_reg=(prv is None or prv != 0))
+
+    async def start_cmd(self):
+        d = self.dut
+        await self._noise(REG_CTRL, 1)
+        assert not val(self.core.busy_o), "noise started core"
+        d.rocc_cmd_valid_i.value = 1
+        d.rocc_cmd_inst_funct_i.value = self.FUNCT7
+        d.rocc_cmd_inst_xd_i.value, d.rocc_cmd_inst_xs1_i.value, d.rocc_cmd_inst_xs2_i.value = 0, 1, 1
+        d.rocc_cmd_inst_rd_i.value = 0
+        d.rocc_cmd_inst_opcode_i.value = self.OPCODE
+        d.rocc_cmd_rs1_i.value, d.rocc_cmd_rs2_i.value = REG_CTRL, 1
+        d.rocc_cmd_status_prv_i.value = self.PRV
+        await ReadOnly()
+        assert val(d.rocc_cmd_ready_o) == 1
+        await FallingEdge(d.clk_i)                          # S_REQ: start_o fires in this cycle
+        d.rocc_cmd_valid_i.value = 0
+        await FallingEdge(d.clk_i)                          # cycle 0 of core.busy_o
+
+    async def reg_read(self, addr: int, prv: int | None = None) -> int:
+        return await self._cmd(self.FUNCT7, 0b110, addr, 0, rd=10, prv=prv,
+                               expect_reg=(prv is None or prv != 0))
+
+    async def rocc_irq(self, prv: int | None = None) -> int:
+        return await self._cmd(self.FUNCT7 ^ 1, 0b100, 0, 0, rd=11, prv=prv, expect_reg=False)

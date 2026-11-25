@@ -22,6 +22,7 @@ or a DFT wrapper.
 | `gml_top_obi` | `gml_top` + native 32-bit OBI register slave + unified `OBI_DATA_W`-bit OBI v1.x memory master (`gml_obi_mem`, e.g. 32 or 64-bit for CV32E40P/X, Ibex, PULP). |
 | `gml_top_axi` | `gml_top` + AXI4-Lite registers + AXI4 memory master (`AXI_DATA_W` = 32, 64 or `2T×8` bits; `MEM_ADDR_W` = 32..64; read line bursts and coalesced write bursts). Use for a bus-attached SoC. |
 | `gml_top_xif` | `gml_top` + ratified CORE-V-XIF v1.0 register access (`X_ISSUE_REGISTER_SPLIT = 1` for CVA6, `0` for CV32E40X); memory ports native or paired with `gml_obi_mem` (`bench/xif/`). |
+| `gml_top_rocc` | `gml_top` + Rocket Custom Coprocessor (`custom-0` RoCC, `XLEN = 32` or `64`, optional `CHECK_PRIV`) register access (`-DGML_ROCC`); memory ports native or paired with `gml_axi_mem` (`bench/chipyard/gemmlet/`). |
 
 The core is a coprocessor: the host writes a 50-byte program, starts it, and waits for `DONE` or the
 interrupt. There is no register file, no compiler, and no operating-system interface.
@@ -90,7 +91,7 @@ automates clearing/enabling `IRQ_EN = 0x7` around `START` for `wfi` or RTOS slee
 ### Capability discovery
 
 `HW_CONFIG` reports `T`, `FIFO_DEPTH`, `MACQ_DEPTH`, `SHARED_PORT`, `ADDR_HI` (`[21]`, 1 when
-`MEM_ADDR_W > 32`), and `PROG_BYTES`. On RV64 systems with `MEM_ADDR_W > 32`, write the upper physical
+`MEM_ADDR_W > 32`), `SINGLE_BANK` (`[22]`, 1 when `BANKS = 1`; `info.banks` = 1 or 2), and `PROG_BYTES`. On RV64 systems with `MEM_ADDR_W > 32`, write the upper physical
 address bits `[MEM_ADDR_W-1:32]` to `ADDR_HI` (`0x01C`, idle-writable) via `gml_set_addr_hi` or
 `gml_set_ws_addr` before `START`. `HW_CONFIG2`
 reports the features (`[0]` column-major walk, `MODE[8]`; `[1]` TFLite epilogue, `MODE[9]`;
@@ -231,16 +232,17 @@ These are starting points, not measured PPA records. The reference PPA is the `t
 
 | Profile | Target | Suggested parameters | Notes |
 | --- | --- | --- | --- |
-| MCU / tightly coupled SRAM | smallest area, low latency | `T=8`, `FIFO_DEPTH=4`, `MACQ_DEPTH=3`, `SHARED_PORT=1` if the SRAM has one port, `PANEL_BYTES=0`, `PERF=0` if counters are not needed | Reference PPA is close to this; shared port costs drain cycles. |
-| SoC / AXI, latency-tolerant | hide bus latency | `T=8`, `FIFO_DEPTH=8` or `16`, `MACQ_DEPTH=4`, `BURST_BEATS=4` (one 64-byte line), `WR_IDS=4` with `ID_W=3` where the fabric serializes one ID, `PANEL_BYTES=0`, `MAX_OUT=16` | Single-beat `t8_axi` (`EPI_LANES=2`, `FIFO_DEPTH=4`) is recorded in `flow/results.md` (0.875 mm² @ 102.8 MHz on sky130hd, 12,868 µm² @ 971.9 MHz on ASAP7). Measured on Chipyard: 70.7% on a 64³ GEMM with burst/multi-ID settings on the system bus (section 4). |
+| Ultra-compact RV32 MCU (`t4_mcu` / `t8_mcu`) | smallest area, single-port TCM | `T=4` or `8`, `BANKS=1`, `FIFO_DEPTH=2`, `MACQ_DEPTH=2`, `SHARED_PORT=1`, `EPI_LANES=0`, `PERF=0`, `ROOT_CG=1` | Single accumulator bank halves `SC` flop storage (exposes the inter-tile drain); `FIFO_DEPTH=2` hides 1-cycle TCM latency (`L=1`). |
+| MCU / tightly coupled SRAM | balanced area, full drain overlap | `T=8`, `BANKS=2`, `FIFO_DEPTH=4`, `MACQ_DEPTH=3`, `SHARED_PORT=1` if the SRAM has one port, `PANEL_BYTES=0`, `PERF=0` if counters are not needed | Reference PPA (`t8_cpa`) is close to this; shared port costs drain cycles. |
+| SoC / AXI, latency-tolerant | hide bus latency | `T=8`, `FIFO_DEPTH=8` or `16`, `MACQ_DEPTH=4`, `BURST_BEATS=4` (one 64-byte line), `WR_IDS=4` with `ID_W=3` where the fabric serializes one ID, `PANEL_BYTES=0`, `MAX_OUT=16` | Single-beat `t8_axi` (`EPI_LANES=2`, `FIFO_DEPTH=4`) is recorded in `flow/results.md` (0.875 mm² @ 102.8 MHz on sky130hd, 12,868 µm² @ 971.9 MHz on ASAP7). Measured on Chipyard: 70.8% (`GemmletRocketConfig`, MMIO) / 69.9% (`GemmletRoccConfig`, RoCC) on a 64³ GEMM with burst/multi-ID settings on the system bus (section 4). |
 | Throughput / area | fewer bytes per MAC | `T=16` with a 256-bit port, `MAC_PIPE=2`, `ACC_FORM=ACC_CPA` | T=16 closes at 741 MHz on ASAP7 (775 MHz post-route), not 1 GHz; mobile/narrow shapes lose utilization. |
 | Panel-buffer experiment | GEMV / A-reuse | add `PANEL_BYTES=1024` or `4096` | Experimental: flops today, no PPA; verify your SRAM macro plan first. |
 
 For every profile, regenerate the model results and record the PPA with `flow/ppa.py`; do not quote a
 profile's energy or area from a different configuration.
 
-**Adapter top parameters** (in addition to the core parameters `T`, `FIFO_DEPTH`, `MACQ_DEPTH`,
-`SHARED_PORT`, `CLK_GATE`, `PERF`, `MAC_PIPE`, `ACC_FORM`, `PROG_BYTES`, `PANEL_BYTES`, `WR_ACK`,
+**Adapter top parameters** (in addition to the core parameters `T`, `BANKS`, `FIFO_DEPTH`, `MACQ_DEPTH`,
+`SHARED_PORT`, `CLK_GATE`, `ROOT_CG`, `PERF`, `MAC_PIPE`, `ACC_FORM`, `PROG_BYTES`, `PANEL_BYTES`, `WR_ACK`,
 `WR_OUT_MAX`):
 
 | Top | Adapter-specific parameters | Notes |
@@ -250,6 +252,7 @@ profile's energy or area from a different configuration.
 | `gml_top_obi` | `OBI_DATA_W = 32`, `MEM_ADDR_W = 32`, `MAX_OUT = 16`, `WR_RVALID = 1` | Native 32-bit OBI register slave + unified `OBI_DATA_W`-bit OBI memory master (`WR_RVALID = 0` for SRAM-style read-only `rvalid`). |
 | `gml_top_axi` | `AXI_DATA_W = 2T*8`, `MEM_ADDR_W = 32`, `BURST_BEATS = 1`, `WR_BURST_BEATS = 1`, `MAX_OUT = 16`, `ID_W = 1`, `LINES = 4`, `WR_IDS = 0`, `AXPROT = 3'b000`, `AXCACHE = 4'b0000`, `AXQOS = 4'b0000`, `CHECK_PROT = 0` | Forces `WR_ACK = 1` and `WR_OUT_MAX = MAX_OUT` on `gml_top`. `LINES` and `WR_IDS`: section 5. |
 | `gml_top_xif` | `X_ID_WIDTH = 4`, `X_HARTID_WIDTH = 1`, `X_ISSUE_REGISTER_SPLIT = 1`, `OPCODE = 7'b0001011` (`custom-0`), `FUNCT7 = 7'b0000000`, `MEM_ADDR_W = 32` | Ratified CORE-V-XIF v1.0: set `X_ISSUE_REGISTER_SPLIT = 1` for decoupled issue/register pipelines (`CVA6`) and `0` for synchronized ID/EX pipelines (`CV32E40X`; reference SoC in `bench/xif/`). |
+| `gml_top_rocc` | `XLEN = 64`, `OPCODE = 7'b0001011` (`custom-0`), `FUNCT7 = 7'b0000000`, `CHECK_PRIV = 0`, `MEM_ADDR_W = 32` | Rocket Custom Coprocessor (`gml.wr`, `gml.rd`, `gml_rocc_irq` via `-DGML_ROCC`; `CHECK_PRIV = 1` ignores user-mode `rocc_status_prv_i == 2'b00` writes and returns `0` on reads; reference SoC in `bench/chipyard/gemmlet/`). |
 
 ## 7. Verification and bring-up
 
@@ -283,6 +286,4 @@ profile's energy or area from a different configuration.
   sources) and connect the ports (tie them to 0 if unused); the RTL is otherwise unchanged. Lint with
   the define flags a port left unconnected (`PINMISSING`). `bench/chipyard/gemmlet/Gemmlet.scala` uses it.
 - T=16 closes at 741 MHz on ASAP7 (775 MHz post-route); T=32 has no PPA record.
-- A RoCC adapter is not yet included (`gml_top_axi` / `gml_top_axil` / `gml_top_apb` / `gml_top_obi` /
-  `gml_top_xif` cover MMIO and CORE-V-XIF).
 - There is no compiler; the host packs operands and writes the program.

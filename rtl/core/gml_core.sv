@@ -13,6 +13,7 @@
 
 module gml_core #(
     parameter int T           = 8,     // tile: T x T, T*T multipliers (power of two, >= 4)
+    parameter int BANKS       = 2,     // accumulator banks: 2 (default) or 1 (single-bank MCU build)
     parameter int FIFO_DEPTH  = 8,     // QA / QB depth in port words
     parameter int MACQ_DEPTH  = 4,     // MAC command queue
     parameter int SCMD_DEPTH  = 2,     // stream command queues
@@ -87,6 +88,11 @@ module gml_core #(
   logic [3:0]    fe_err_code;
 
   localparam bit EPI = EPI_LANES > 0;
+`ifdef GML_FORMAL_EPI_LEMMA
+  logic f_st_seen, f_epi_wait, f_stream_zero;
+  logic [$clog2(2 * FIFO_DEPTH + gml_pkg::EPI_WORDS + 1)-1:0] f_ta, f_tb, f_te;
+  logic [$clog2(FIFO_DEPTH + 1)-1:0] f_cred_a, f_cred_b;
+`endif
   gml_frontend #(.T(T), .PROG_BYTES(PROG_BYTES), .CLK_GATE(CLK_GATE), .EPI(EPI)) u_fe (
       .clk_i, .rst_ni, .test_en_i, .start_i(clear), .cfg_clear_i(start), .run_i(running_q), .prog_i,
       .queues_idle_i(queues_idle),
@@ -98,6 +104,9 @@ module gml_core #(
       .cfg_m_o(cfg_m), .cfg_n_o(cfg_n), .cfg_k_o(cfg_k), .cfg_mode_o(mode),
       .cfg_epi_base_o(epi_base), .cfg_epi_out_o(epi_out), .macq_tcol_o(macq_tcol),
       .fence_o(fence), .stall_o(fe_stall),
+`ifdef GML_FORMAL_EPI_LEMMA
+      .f_st_seen_o(f_st_seen),
+`endif
       .retire_o(retire), .error_o(fe_err), .err_code_o(fe_err_code));
 
   assign cfg_o = {epi_out, epi_base, mode, cfg_n, cfg_m, cfg_k, c_ld, c_base, b_base, a_base};
@@ -185,7 +194,7 @@ module gml_core #(
 
   logic               has0, has1, is_zero, is_swap, ctl0, swap_wait, zero_wait, mac_start;
   gml_pkg::mcmd_kind_e mc_kind;
-  logic               mc_rf, mc_cf, mc_has, e0_ctl, sh_rf, sh_cf, sh_rf_c, sh_cf_c;
+  logic               mc_rf, mc_cf, mc_has, mac_ops_ok, e0_ctl, sh_rf, sh_cf, sh_rf_c, sh_cf_c;
   logic [1:0]         na, nb, nb_pop;
   logic               active_n;
 
@@ -208,12 +217,13 @@ module gml_core #(
     // half-row shape one vector, from the half-used head and the next one when qbh_q
     nb        = b4 ? ((!mc_rf && qbh_q) ? 2'd2 : 2'd1) : (mc_rf ? 2'd1 : 2'd2);
     nb_pop    = b4 ? 2'(!mc_rf || qbh_q) : nb;
-    mac_start = !b1_q && !swap_wait && mc_has && mc_kind == gml_pkg::MC_MAC
-             && 32'(qa_cnt) >= 32'(na) && 32'(qb_cnt) >= 32'(nb);
+    mac_ops_ok = 32'(qa_cnt) >= 32'(na) && 32'(qb_cnt) >= 32'(nb);
+    mac_start  = !b1_q && !swap_wait && !(BANKS == 1 && (drain_act || is_swap))
+              && mc_has && mc_kind == gml_pkg::MC_MAC && mac_ops_ok;
     macq_pop  = 2'(ctl0) + 2'(mac_start);
     qa_pop    = mac_start ? na : 2'd0;
     qb_pop    = mac_start ? nb_pop : 2'd0;
-    active_n  = is_swap ? !active_q : active_q;
+    active_n  = (BANKS == 2 && is_swap) ? !active_q : active_q;
     // Shape of a starting VOUTER_MAC for the operand select. It only matters when mac_start, and
     // then the MAC is e1 exactly when e0 is a control command, so the select needs only e0's
     // kind, not ctl0 (has0, b1_q, drain_act): this keeps ctl0 off the multiplier's input path.
@@ -327,7 +337,7 @@ module gml_core #(
   logic [$clog2(T)-1:0] rd_row;
   logic [T*32-1:0]  rd_val, rd_sum, rd_car;
 
-  gml_mac_array #(.T(T), .ACC_FORM(ACC_FORM), .CLK_GATE(CLK_GATE), .MAC_PIPE(MAC_PIPE)) u_array (
+  gml_mac_array #(.T(T), .BANKS(BANKS), .ACC_FORM(ACC_FORM), .CLK_GATE(CLK_GATE), .MAC_PIPE(MAC_PIPE)) u_array (
       .clk_i, .rst_ni, .test_en_i,
       .beat_i(beat), .rfull_i(beat_rf), .cfull_i(beat_cf),
       .bank_i(beat_bank), .a_i(beat_a), .b_i(beat_b),
@@ -460,6 +470,9 @@ module gml_core #(
       .wr_valid_o(wr_pending), .wr_addr_o(wr_addr_o), .wr_be_o(wr_be_o), .wr_data_o(wr_wdata_o),
       .wr_fire_i(wr_fire),
       .clear_bank_o(clear_bank), .clear_bank_sel_o(clear_bank_sel),
+`ifdef GML_FORMAL_EPI_LEMMA
+      .f_epi_wait_o(f_epi_wait),
+`endif
       .active_o(drain_act), .active_next_o(drain_act_next), .align_err_o(drain_align_err));
 
   // ---------------------------------------------------------------- write completion
@@ -522,6 +535,10 @@ module gml_core #(
       .idle_o(stream_idle), .busy_a_o(st_busy_a), .busy_b_o(st_busy_b), .quiet_o(st_quiet),
       .scmd_idle_o(scmd_idle),
       .pending_o(stream_pending), .drop_busy_o(drop_busy),
+`ifdef GML_FORMAL_EPI_LEMMA
+      .f_ta_o(f_ta), .f_tb_o(f_tb), .f_te_o(f_te),
+      .f_cred_a_o(f_cred_a), .f_cred_b_o(f_cred_b), .f_stream_zero_o(f_stream_zero),
+`endif
       .align_err_o(stream_align_err));
 
   assign wr_req_o = wr_req;
@@ -556,11 +573,11 @@ module gml_core #(
         err_now = 1'b1; err_now_code = gml_pkg::ERR_OPERAND;
 `ifdef GML_FORMAL_NO_DEADLOCK
       end else if ((fence || fe_stall) && stream_idle && !b1_q && !mac_start && !drain_act_next
-                   && (wr_out_n == '0) && mc_has && (mc_kind == gml_pkg::MC_MAC)) begin
+                   && (wr_out_n == '0) && mc_has && (mc_kind == gml_pkg::MC_MAC) && !mac_ops_ok) begin
         // narrowed deadlock rule (formal only, see gml_frontend): every stream idle, at FENCE or a full MAC queue
 `else
       end else if (stuck && !b1_q && !mac_start && !drain_act_next && (wr_out_n == '0)
-                   && (mc_has ? ((fence || fe_stall) && mc_kind == gml_pkg::MC_MAC) : fe_stall)) begin
+                   && (mc_has ? ((fence || fe_stall) && mc_kind == gml_pkg::MC_MAC && !mac_ops_ok) : fe_stall)) begin
 `endif
         // deadlock: the front end stopped (at FENCE, an empty MAC queue is the halt or leftover
         // case above), the MAC queue empty or its head a VOUTER_MAC without operands, and no
@@ -678,6 +695,22 @@ module gml_core #(
   always_comb begin
     if (rst_ni && past_clear_q) assert (!rd_req_o && !wr_req_o);
   end
+`ifdef GML_FORMAL_EPI_LEMMA
+  always_comb begin
+    if (rst_ni) begin
+      assert (tcol_cnt == macq_cnt);
+      assert ((wc ? 32'(qb_cnt) : 32'(qa_cnt)) + 32'(f_ta) == 32'(f_cred_a));
+      assert ((wc ? 32'(qa_cnt) : 32'(qb_cnt)) + 32'(f_tb) == 32'(f_cred_b));
+      if (!f_st_seen) assert (f_stream_zero && qa_cnt == '0 && qb_cnt == '0);
+      if (fetch_left_q != '0 || f_te != '0) begin
+        assert (!par_v_q && (32'(fetch_left_q) + 32'(f_te) + 32'(fetch_got_q) == gml_pkg::EPI_WORDS)
+                && f_epi_wait);
+      end else begin
+        assert ((!par_v_q && fetch_got_q == '0) || (par_v_q && 32'(fetch_got_q) == gml_pkg::EPI_WORDS));
+      end
+    end
+  end
+`endif
 `endif
 
 endmodule

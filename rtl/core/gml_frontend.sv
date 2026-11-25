@@ -55,6 +55,9 @@ module gml_frontend #(
     output logic                    retire_o,        // an instruction retired this cycle
     output logic                    error_o,         // pulse: illegal program
     output logic [3:0]              err_code_o,
+`ifdef GML_FORMAL_EPI_LEMMA
+    output logic                    f_st_seen_o,
+`endif
 `ifndef GML_NO_PORT_DEFAULTS
     input  logic                    test_en_i = 1'b0
 `else
@@ -541,5 +544,8 @@ module gml_frontend #(
   assign retire_o     = exec && !err;
   assign error_o      = exec && err;
   assign err_code_o   = err_code;
+`ifdef GML_FORMAL_EPI_LEMMA
+  assign f_st_seen_o  = st_seen_q;
+`endif
 
 endmodule

@@ -32,6 +32,11 @@ module gml_fifo #(
     output logic [WIDTH-1:0] next0_o,
     output logic [WIDTH-1:0] next1_o,
     output logic [CW-1:0]    count_o,
+`ifdef GML_FORMAL_EPI_LEMMA
+    output logic [CW-1:0]    f_cnt00_o,
+    output logic [CW-1:0]    f_cnt01_o,
+    output logic [CW-1:0]    f_cnt10_o,
+`endif
 `ifndef GML_NO_PORT_DEFAULTS
     input  logic             test_en_i = 1'b0
 `else
@@ -160,6 +165,36 @@ module gml_fifo #(
     end
     if (rst_ni) assert (rd1_q == wrap_add(rd_q, 2'd1));
   end
+`ifdef GML_FORMAL_FIFO_INV
+  logic [CW:0] f_ptr_sum;
+  assign f_ptr_sum = (CW + 1)'(rd_q) + {1'b0, count_q};
+  always_comb begin
+    if (rst_ni) begin
+      assert (32'(count_q) <= DEPTH);
+      assert (32'(rd_q) < DEPTH && 32'(wr_q) < DEPTH);
+      assert (((f_ptr_sum >= (CW + 1)'(DEPTH)) ? (f_ptr_sum - (CW + 1)'(DEPTH)) : f_ptr_sum)
+              == (CW + 1)'(wr_q));
+    end
+  end
+`endif
+`ifdef GML_FORMAL_EPI_LEMMA
+  logic [CW-1:0] f_c00, f_c01, f_c10;
+  always_comb begin
+    f_c00 = '0;
+    f_c01 = '0;
+    f_c10 = '0;
+    for (int i = 0; i < DEPTH; i++) begin
+      if (((i >= 32'(rd_q)) ? (i - 32'(rd_q)) : (i + DEPTH - 32'(rd_q))) < 32'(count_q)) begin
+        if (2'({1'b0, mem_q[i]}) == 2'b00)      f_c00 = f_c00 + CW'(1);
+        else if (2'({1'b0, mem_q[i]}) == 2'b01) f_c01 = f_c01 + CW'(1);
+        else if (2'({1'b0, mem_q[i]}) == 2'b10) f_c10 = f_c10 + CW'(1);
+      end
+    end
+  end
+  assign f_cnt00_o = f_c00;
+  assign f_cnt01_o = f_c01;
+  assign f_cnt10_o = f_c10;
+`endif
 `else
   // ---- properties, proved by k-induction with SymbiYosys (verif/formal/gml_fifo.sby) ----
   logic past_valid = 1'b0;

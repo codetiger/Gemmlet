@@ -66,6 +66,10 @@ int main(void) {
             if (v != ref[i][j] && bad++ < 5)
                 printf("gml: C[%d][%d] = %d, expected %d\n", i, j, (int)v, (int)ref[i][j]);
         }
+#ifdef GML_ROCC
+    if (gml_rocc_irq() != 0u)
+        bad++;
+#endif
     unsigned macs = (unsigned)M * N * K, peak = info.tile * info.tile;
     printf("gml: %s, %d mismatches, utilization %u.%u%% of %u MACs/cycle\n", bad || rc ? "FAIL" : "PASS", bad,
            100u * macs / (peak * perf.cycles), (1000u * macs / (peak * perf.cycles)) % 10, peak);

@@ -182,6 +182,35 @@ CONFIGS = {
         [case(16, 16, 16), case(20, 24, 27, lat=3, stall=0.3),
          dict(case(20, 24, 27), prog="zero_in_drain"), dict(case(14, 15, 27), prog="explicit_8x8")],
     ),
+    "t8_mcu": (
+        # Ultra-compact single-bank RV32 TCM MCU profile (BANKS = 1, minimal queues, shared port, no epilogue)
+        dict(T=8, BANKS=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, EPI_LANES=0, PERF=0, ROOT_CG=1),
+        dict(tile=8, banks=1, fifo_depth=2, mac_queue_depth=2, shared_port=True, epilogue=False, perf_off=True),
+        edge_cases(8, (1, 9, 33))[::3] + latency_sweep(8, (1, 2, 5))
+        + [case(64, 64, 8), case(64, 64, 16), case(64, 64, 64), case(20, 24, 27, lat=3, stall=0.4)]
+        + w4([case(32, 32, 16), case(20, 24, 27, "u8", "u8", lat=2, stall=0.3)])
+        + [dict(case(20, 24, 27), shift=6), dict(case(20, 24, 27), walk=True, shift=5),
+           dict(case(20, 24, 27, lat=2, stall=0.3), prog="zero_in_drain")],
+    ),
+    "t4_mcu": (
+        # Ultra-compact T = 4 single-bank MCU profile (16 MACs/cycle, single 4x4 bank, 8-byte shared port)
+        dict(T=4, BANKS=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, EPI_LANES=0, PERF=0, ROOT_CG=1),
+        dict(tile=4, banks=1, fifo_depth=2, mac_queue_depth=2, shared_port=True, epilogue=False, perf_off=True),
+        edge_cases(4, (1, 8, 33))[::3] + latency_sweep(4, (1, 2, 5))
+        + [case(16, 16, 8), case(16, 16, 16), case(13, 17, 25, lat=3, stall=0.4)]
+        + w4([case(16, 16, 16), case(9, 13, 17, "u8", "u8", stall=0.3)])
+        + [dict(case(9, 13, 8), shift=4), dict(case(9, 13, 9), prog="zero_in_drain")],
+    ),
+    "t8_bank1_epi": (
+        # Single-bank T = 8 with TFLite epilogue (EPI_LANES = 4) and split ports
+        dict(T=8, BANKS=1),
+        dict(tile=8, banks=1),
+        [case(32, 32, 8), case(20, 24, 27, lat=3, stall=0.4),
+         dict(case(20, 24, 27, lat=2, stall=0.3), epi=True),
+         dict(case(20, 24, 27, lat=2), epi=True, round1=True),
+         dict(case(20, 24, 27, b="s4"), epi=True),
+         dscnn(2, 1, 8), resnet8(14, 2, 8)],
+    ),
     "t8_panel": (
         # A panel buffer (spec 10.9): 1 KiB holds panels up to K = 128 (8 x 128); larger K streams
         dict(T=8, PANEL_BYTES=1024),
@@ -416,6 +445,16 @@ CONFIGS = {
         dict(tile=8),
         edge_cases(8, (9,))[::6] + [case(64, 64, 64), case(20, 24, 27, lat=3, stall=0.4)],
     ),
+    "t8_rocc": (
+        dict(T=8),
+        dict(tile=8),
+        edge_cases(8, (9,))[::6] + [case(64, 64, 64), case(20, 24, 27, lat=3, stall=0.4)],
+    ),
+    "t8_rocc_priv32": (
+        dict(T=8, XLEN=32, CHECK_PRIV=1),
+        dict(tile=8, check_prot=True),
+        [case(64, 64, 64), case(20, 24, 27, lat=3, stall=0.4)],
+    ),
     "t8_apb": (
         dict(T=8),
         dict(tile=8),
@@ -584,7 +623,8 @@ TOPS = {"t8_axil": ("gml_top_axil", "axil"), "t8_axil_prot": ("gml_top_axil", "a
         "t8_axi_burst": ("gml_top_axi", "axi_burst"), "t8_axi_ids": ("gml_top_axi", "axi_ids"),
         "t8_axi_ids8": ("gml_top_axi", "axi_ids"), "t8_axi_wburst": ("gml_top_axi", "axi_ids"),
         "t8_axi_narrow32": ("gml_top_axi", "axi_narrow"), "t8_axi_narrow64_ids": ("gml_top_axi", "axi_ids"),
-        "t8_xif": ("gml_top_xif", "xif"), "t8_xif_sync": ("gml_top_xif", "xif_sync")}
+        "t8_xif": ("gml_top_xif", "xif"), "t8_xif_sync": ("gml_top_xif", "xif_sync"),
+        "t8_rocc": ("gml_top_rocc", "rocc"), "t8_rocc_priv32": ("gml_top_rocc", "rocc")}
 
 
 @pytest.mark.parametrize("name", list(CONFIGS))
@@ -601,7 +641,7 @@ def test_rtl(name):
     coverage = os.environ.get("GML_COVERAGE") == "1"
     build_dir = ROOT / "build" / ("rtl-cov" if coverage else "rtl") / name
     runner = get_runner("verilator")
-    x_mode = "unique" if name in ("t8_no_clock_gating", "t8_mcu_custom") else "fast"
+    x_mode = "unique" if name in ("t8_no_clock_gating", "t8_mcu_custom", "t8_mcu", "t4_mcu") else "fast"
     runner.build(
         sources=SOURCES,
         hdl_toplevel=top,

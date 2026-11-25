@@ -4,12 +4,14 @@
 weights, quantization and activations from bench/e2e/<net>_golden.npz) with TFLite's own output
 tensor as the expected result.
 
-  python3 bench/chipyard/gemmlet/export_layers.py build/soc/GemmletRocketConfig/gml_layers.h
+  python3 bench/chipyard/gemmlet/export_layers.py build/soc/include/gml_layers.h
 
-Layers: DS-CNN op 2 (1x1 CONV_2D + ReLU, 125 x 64 x 64, TFLite's double rounding, column walk) and
-the ResNet-8 classifier, op 14 (FULLY_CONNECTED, 1 x 10 x 64, single rounding, MODE[10]). The inputs
-are chosen so that both are discriminating: the other rounding form changes outputs of each layer
-(the script prints how many).
+Layers:
+  1. DS-CNN op 2 (1x1 CONV_2D + ReLU, 125 x 64 x 64, double rounding, column walk)
+  2. ResNet-8 op 14 (FULLY_CONNECTED, 1 x 10 x 64, single rounding, MODE[10])
+  3. ResNet-8 op 4 (3x3 stride-2 SAME CONV_2D + ReLU, NHWC 32x32x16 -> 16x16x32, 256 x 32 x 144),
+     exported with both its raw NHWC input x and lowered im2col matrix A so gml_layer_test.c
+     measures fused division-free gml_pack_a_conv against two-pass im2col + gml_pack_a.
 """
 import sys
 from pathlib import Path
@@ -21,6 +23,7 @@ import tflite_ref  # noqa: E402
 
 # (network, op index, golden input)
 LAYERS = (("dscnn", 2, 1), ("resnet8", 14, 2))
+CONV_OP = ("resnet8", 4, 2)
 
 
 def array(ctype, name, values):
@@ -54,6 +57,40 @@ def main(out):
                        f'     {{{p}_bias, {p}_m0, {p}_shift, {int(e["zp"])}, {int(e["act_min"])}, '
                        f'{int(e["act_max"])}, {rounding}}}}},\n')
     text.append("static const gml_soc_layer layers[] = {\n" + "".join(entries) + "};\n")
+
+    # 3x3 stride-2 SAME convolution benchmark (NHWC x -> fused gml_pack_a_conv vs im2col + gml_pack_a)
+    cname, cop_i, cseed = CONV_OP
+    cnet = tflite_ref.load(cname)
+    cop = cnet.ops[cop_i]
+    x_nhwc = cnet.golden(cseed, cop["inputs"][0])
+    cg = tflite_ref.lower(cnet, cop, x_nhwc)
+    _, h, wd, cin = x_nhwc.shape
+    w = cnet.const(cop["inputs"][1])
+    cout, kh, kw, _ = w.shape
+    sh, sw = cop["options"]["stride"]
+    (ho, ph), (wo, pw) = tflite_ref.same_padding(h, kh, sh), tflite_ref.same_padding(wd, kw, sw)
+    (_, ), (zp_in, ) = cnet.q(cop["inputs"][0])
+    cm, ck = cg.a.shape
+    cn = cg.b.shape[1]
+    cgold = cnet.golden(cseed, cop["outputs"][0]).reshape(cm, cn)
+    assert np.array_equal(tflite_ref.gemm_reference(cg), cgold), "conv3x3: lowering != TFLite"
+    ce = cg.epi
+    print(f"{cname}_op{cop_i}: NHWC {h}x{wd}x{cin}, {kh}x{kw} s={sh} -> {ho}x{wo}x{cout} ({cm} x {cn} x {ck})")
+    text += [
+        array("int8_t", "conv3x3_x", x_nhwc[0]),
+        array("int8_t", "conv3x3_a", cg.a),
+        array("int8_t", "conv3x3_b", cg.b),
+        array("int32_t", "conv3x3_bias", ce["bias"]),
+        array("int32_t", "conv3x3_m0", ce["m0"]),
+        array("int32_t", "conv3x3_shift", ce["shift"]),
+        array("int8_t", "conv3x3_gold", cgold),
+        f"static const gml_conv conv3x3_desc = {{{h}u, {wd}u, {cin}u, {kh}u, {kw}u, {sh}u, {sw}u, "
+        f"{ph}u, {pw}u, {ho}u, {wo}u, {int(zp_in)}}};\n",
+        f"static const gml_soc_layer conv3x3_layer = {{\"resnet8 op {cop_i} CONV_2D 3x3s2\", "
+        f"{cm}u, {cn}u, {ck}u, conv3x3_a, conv3x3_b, conv3x3_gold,\n"
+        f"    {{conv3x3_bias, conv3x3_m0, conv3x3_shift, {int(ce['zp'])}, {int(ce['act_min'])}, "
+        f"{int(ce['act_max'])}, GML_ROUND_DOUBLE}}}};\n",
+    ]
     Path(out).write_text("".join(text))
 
 

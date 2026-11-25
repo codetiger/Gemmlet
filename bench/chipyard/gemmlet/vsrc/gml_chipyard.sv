@@ -17,6 +17,7 @@ module gml_chipyard #(
     parameter int WR_IDS     = 0,
     parameter int FIFO_DEPTH = 8,
     parameter int MAX_OUT    = 16,
+    parameter int EPI_LANES  = 4,
     localparam int W  = 2 * T,
     localparam int VB = W * 8
 ) (
@@ -98,8 +99,8 @@ module gml_chipyard #(
 
   localparam int BEATS = 4;
   gml_top_axi #(.T(T), .BURST_BEATS(BEATS), .ADDR_W(12), .ID_W(MID_W), .LINES(LINES), .WR_IDS(WR_IDS),
-               .FIFO_DEPTH(FIFO_DEPTH), .MAX_OUT(MAX_OUT)) u_gml (
-      .clk_i(clock), .rst_ni(!reset),
+               .FIFO_DEPTH(FIFO_DEPTH), .MAX_OUT(MAX_OUT), .EPI_LANES(EPI_LANES)) u_gml (
+      .clk_i(clock), .rst_ni(!reset), .test_en_i(1'b0),
       .s_awaddr_i(s_awaddr[11:0]), .s_awprot_i(s_awprot), .s_awvalid_i(s_awvalid), .s_awready_o(s_awready),
       .s_wdata_i(s_wdata), .s_wstrb_i(s_wstrb), .s_wvalid_i(s_wvalid), .s_wready_o(s_wready),
       .s_bresp_o(s_bresp), .s_bvalid_o(s_bvalid), .s_bready_i(s_bready),

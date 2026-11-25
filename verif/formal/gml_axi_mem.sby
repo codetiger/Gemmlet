@@ -9,11 +9,11 @@
 #   wburst_prove  unbounded (ABC PDR), WR_BURST_BEATS = 2 (coalesced multi-beat INCR write bursts),
 #                 every property including WLAST/AWLEN and wr_done credit drain
 #   wburst_cover  reachability of a full coalesced multi-beat AW/W burst + completion
-#   burst         BMC depth 10, BURST_BEATS = 2, every property including read data (~40 s)
-#   burst_prove   unbounded (ABC PDR), BURST_BEATS = 2, CHECK_RDATA = 0 (~20 s)
-#   burst_data    unbounded (ABC PDR), BURST_BEATS = 2, MAX_OUT = 1, including read data (nightly)
+#   burst         BMC depth 10, BURST_BEATS = 2, LINES = 4, MAX_OUT = 3, including read data (~10 s)
+#   burst_prove   unbounded (ABC PDR), BURST_BEATS = 2, LINES = 4, MAX_OUT = 3, CHECK_RDATA = 0 (~5 s)
+#   burst_data    unbounded (ABC PDR), BURST_BEATS = 2, LINES = 2, MAX_OUT = 3, including read data (~15 s)
 #   ids           BMC depth 10, BURST_BEATS = 2, LINES = 2, WR_IDS = 2, including read data
-#   ids_prove     unbounded (ABC PDR), BURST_BEATS = 2, LINES = 2, WR_IDS = 2, CHECK_RDATA = 0
+#   ids_prove     unbounded (ABC PDR), BURST_BEATS = 2, LINES = 2, WR_IDS = 2, MAX_OUT = 3, including read data (~20 s)
 #   ids_cover     reachability: R and B out of issue order reach the core
 # Run: sby -f gml_axi_mem.sby <task>
 
@@ -65,20 +65,22 @@ ids_prove: abc pdr
 ids_cover: smtbmc yices
 
 [script]
-read_verilog -sv -formal -DGML_FORMAL_CORE gml_icg.sv gml_cg.sv gml_fifo.sv gml_axi_mem.sv gml_axi_mem_env.sv
+read_verilog -sv -formal -DGML_FORMAL_CORE -DGML_FORMAL_FIFO_INV gml_icg.sv gml_cg.sv gml_fifo.sv gml_axi_mem.sv gml_axi_mem_env.sv
 narrow_prove: chparam -set AXI_DATA_W 16 gml_axi_mem_env
 wburst_prove: chparam -set WR_BURST_BEATS 2 gml_axi_mem_env
 wburst_ids_prove: chparam -set BURST_BEATS 2 -set WR_BURST_BEATS 2 -set LINES 2 -set WR_IDS 2 -set CHECK_RDATA 0 gml_axi_mem_env
 wburst_cover: chparam -set WR_BURST_BEATS 2 gml_axi_mem_env
 burst: chparam -set BURST_BEATS 2 gml_axi_mem_env
 burst_prove: chparam -set BURST_BEATS 2 -set CHECK_RDATA 0 gml_axi_mem_env
-burst_data: chparam -set BURST_BEATS 2 -set MAX_OUT 1 gml_axi_mem_env
+burst_data: chparam -set BURST_BEATS 2 -set LINES 2 gml_axi_mem_env
 ids: chparam -set BURST_BEATS 2 -set LINES 2 -set WR_IDS 2 gml_axi_mem_env
-ids_prove: chparam -set BURST_BEATS 2 -set LINES 2 -set WR_IDS 2 -set CHECK_RDATA 0 gml_axi_mem_env
+ids_prove: chparam -set BURST_BEATS 2 -set LINES 2 -set WR_IDS 2 gml_axi_mem_env
 ids_cover: chparam -set BURST_BEATS 2 -set LINES 2 -set WR_IDS 2 gml_axi_mem_env
 prep -top gml_axi_mem_env
 flatten
-opt_clean
+delete t:* t:$check %ci* %d
+opt -full
+opt_clean -purge
 techmap t:$shiftx
 setundef -anyseq
 

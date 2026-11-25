@@ -5,6 +5,10 @@
 // model/gemmlet/packing.py (packing), verif/tb/gml_tb.py (run sequence).
 #include "gml.h"
 
+#if defined(GML_XIF) && defined(GML_ROCC)
+#error "define at most one of GML_XIF and GML_ROCC"
+#endif
+
 #ifdef GML_XIF
 // Registers reached with the CV-X-IF custom instructions of gml_xif_regs (spec 6.4):
 // gml.wr rs1, rs2 / gml.rd rd, rs1 on custom-0. The base pointer is not used.
@@ -15,6 +19,19 @@ static inline uint32_t gml_rd(uint32_t off) {
 }
 static inline void gml_wr(uint32_t off, uint32_t v) {
     __asm__ volatile(".insn r 0x0B, 0, 0, x0, %0, %1" : : "r"(off), "r"(v) : "memory");
+}
+#define RD(base, off) ((void)(base), gml_rd(off))
+#define WR(base, off, v) ((void)(base), gml_wr((off), (v)))
+#elif defined(GML_ROCC)
+// Registers reached with the RoCC custom-0 instructions of gml_rocc_regs:
+// funct3 encodes Rocket's {xd, xs1, xs2}: 3 (0b011) = gml.wr rs1, rs2; 6 (0b110) = gml.rd rd, rs1.
+static inline uint32_t gml_rd(uint32_t off) {
+    uintptr_t v;
+    __asm__ volatile(".insn r 0x0B, 6, 0, %0, %1, x0" : "=r"(v) : "r"((uintptr_t)(off)) : "memory");
+    return (uint32_t)v;
+}
+static inline void gml_wr(uint32_t off, uint32_t v) {
+    __asm__ volatile(".insn r 0x0B, 3, 0, x0, %0, %1" : : "r"((uintptr_t)(off)), "r"((uintptr_t)(v)) : "memory");
 }
 #define RD(base, off) ((void)(base), gml_rd(off))
 #define WR(base, off, v) ((void)(base), gml_wr((off), (v)))
@@ -59,6 +76,8 @@ static int valid_info(const gml_info *info) {
     if (info->prog_bytes < GML_GEMM_PROGRAM_BYTES || info->prog_bytes > 1020u
             || (info->prog_bytes & 3u) != 0u)
         return 0;
+    if (info->banks > 2u)
+        return 0;
     return 1;
 }
 
@@ -76,6 +95,7 @@ int gml_probe(volatile uint32_t *base, gml_info *info) {
     info->macq_depth = (hw >> 16) & 0xFu;
     info->shared_port = (hw >> 20) & 0x1u;
     info->addr_hi = (hw >> 21) & 0x1u;
+    info->banks = ((hw >> 22) & 0x1u) ? 1u : 2u;
     info->prog_bytes = 4u * ((hw >> 24) & 0xFFu);
     uint32_t hw2 = RD(base, GML_REG_HW_CONFIG2);
     info->walk_cols = hw2 & 0x1u;
@@ -229,13 +249,31 @@ size_t gml_packed_b_bytes(uint32_t k, uint32_t n, uint32_t tile) { return packed
 
 // Panel of rows [p, p + w) of A, k-major: dst[kk * w + i] = A[p + i][kk], zero outside A.
 // The loops walk pointers and step counters (no 64-bit divisions or libgcc helpers on RV32).
-// Little-endian 32-bit and 64-bit loads/stores (any alignment; compilers fold these into single
-// unaligned or byte-funnel loads/stores).
+// Little-endian 32-bit and 64-bit loads/stores (any alignment; aligned pointers take a single
+// word/dword access without trapping on strict-alignment RISC-V cores).
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+typedef uint32_t gml_u32_a __attribute__((__may_alias__, __aligned__(4)));
+typedef uint64_t gml_u64_a __attribute__((__may_alias__, __aligned__(8)));
+#define GML_FAST_ALIGNED_MEM 1
+#else
+#define GML_FAST_ALIGNED_MEM 0
+#endif
+
 static uint32_t ld32(const uint8_t *p) {
+#if GML_FAST_ALIGNED_MEM
+    if (((uintptr_t)p & 3u) == 0u)
+        return *(const gml_u32_a *)(const void *)p;
+#endif
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
 static void st32(uint8_t *p, uint32_t v) {
+#if GML_FAST_ALIGNED_MEM
+    if (((uintptr_t)p & 3u) == 0u) {
+        *(gml_u32_a *)(void *)p = v;
+        return;
+    }
+#endif
     p[0] = (uint8_t)v;
     p[1] = (uint8_t)(v >> 8);
     p[2] = (uint8_t)(v >> 16);
@@ -260,15 +298,22 @@ static void transpose4(uint32_t r[4]) {
 #if !defined(GML_FORCE_32BIT_SWAR) && (UINTPTR_MAX > 0xFFFFFFFFu)
 #define GML_HAS_SWAR64 1
 static uint64_t ld64(const uint8_t *p) {
-    uint64_t v = 0;
-    for (int b = 7; b >= 0; b--)
-        v = (v << 8) | p[b];
-    return v;
+#if GML_FAST_ALIGNED_MEM
+    if (((uintptr_t)p & 7u) == 0u)
+        return *(const gml_u64_a *)(const void *)p;
+#endif
+    return (uint64_t)ld32(p) | ((uint64_t)ld32(p + 4) << 32);
 }
 
 static void st64(uint8_t *p, uint64_t v) {
-    for (int b = 0; b < 8; b++, v >>= 8)
-        p[b] = (uint8_t)v;
+#if GML_FAST_ALIGNED_MEM
+    if (((uintptr_t)p & 7u) == 0u) {
+        *(gml_u64_a *)(void *)p = v;
+        return;
+    }
+#endif
+    st32(p, (uint32_t)v);
+    st32(p + 4, (uint32_t)(v >> 32));
 }
 
 // In-register transpose of an 8 x 8 byte block: r[i] byte j becomes r[j] byte i (three stages of
@@ -620,7 +665,8 @@ static uint64_t align_up(uint64_t x, uint32_t a) {
 }
 
 // int8 = 0: packed A, packed B, int32 C. int8 = 1: packed A, packed B, int8 C, epilogue table.
-static int workspace_layout(uint32_t m, uint32_t n, uint32_t k, uint32_t tile, int int8,
+// w4 = 1: B panels are 4-bit (half the bytes of int8 B).
+static int workspace_layout(uint32_t m, uint32_t n, uint32_t k, uint32_t tile, int int8, int w4,
                             uint64_t *pa_out, uint64_t *pb_out, uint32_t *cld_out, uint64_t *tot_out) {
     if (!valid_tile(tile) || m == 0u || n == 0u)
         return 0;
@@ -636,6 +682,8 @@ static int workspace_layout(uint32_t m, uint32_t n, uint32_t k, uint32_t tile, i
     uint32_t c_ld = int8 ? gml_c_ld_int8(n, w) : gml_c_ld(n, w);
     if (pa_raw == UINT64_MAX || pb_raw == UINT64_MAX || c_ld == 0u)
         return 0;
+    if (w4)
+        pb_raw >>= 1;
     uint64_t pa = align_up(pa_raw, al);
     uint64_t pb = align_up(pb_raw, al);
     uint64_t cb = (uint64_t)m * (uint64_t)c_ld;
@@ -652,24 +700,48 @@ static int workspace_layout(uint32_t m, uint32_t n, uint32_t k, uint32_t tile, i
 size_t gml_gemm_workspace_bytes(uint32_t m, uint32_t n, uint32_t k, uint32_t tile) {
     uint64_t pa, pb, tot;
     uint32_t c_ld;
-    if (!workspace_layout(m, n, k, tile, 0, &pa, &pb, &c_ld, &tot))
+    if (!workspace_layout(m, n, k, tile, 0, 0, &pa, &pb, &c_ld, &tot))
         return 0u;
     return (size_t)tot;
 }
 
-int gml_gemm_prepare(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
-                    const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb,
-                    uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed) {
+size_t gml_gemm_workspace_bytes_w4(uint32_t m, uint32_t n, uint32_t k, uint32_t tile) {
+    uint64_t pa, pb, tot;
+    uint32_t c_ld;
+    if (!workspace_layout(m, n, k, tile, 0, 1, &pa, &pb, &c_ld, &tot))
+        return 0u;
+    return (size_t)tot;
+}
+
+static int gemm_prepare_impl(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
+                             const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb,
+                             uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed, int w4) {
     if (!plan || !ws || !valid_info(info))
         return GML_ERR_ARG;
+    if (w4 && !info->b_int4)
+        return GML_ERR_UNSUPPORTED;
     if (k > 0u && (!a || !b || lda < (size_t)k || ldb < (size_t)n))
         return GML_ERR_ARG;
+    if (w4) {
+        for (uint32_t kk = 0; kk < k; kk++) {
+            const uint8_t *row = b + (size_t)kk * ldb;
+            for (uint32_t j = 0; j < n; j++) {
+                if (b_signed) {
+                    int8_t v = (int8_t)row[j];
+                    if (v < -8 || v > 7)
+                        return GML_ERR_ARG;
+                } else if (row[j] > 15u) {
+                    return GML_ERR_ARG;
+                }
+            }
+        }
+    }
     uint32_t al = info->port_bytes > 64u ? info->port_bytes : 64u;
     if ((ws_addr & (al - 1u)) != 0u)
         return GML_ERR_ARG;
     uint64_t pa, pb, tot;
     uint32_t c_ld;
-    if (!workspace_layout(m, n, k, info->tile, 0, &pa, &pb, &c_ld, &tot))
+    if (!workspace_layout(m, n, k, info->tile, 0, w4, &pa, &pb, &c_ld, &tot))
         return GML_ERR_ARG;
     if ((uint64_t)ws_addr + tot > 0x100000000ull)
         return GML_ERR_ARG;
@@ -683,15 +755,44 @@ int gml_gemm_prepare(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const g
     plan->n = n;
     plan->k = k;
     gml_pack_a(ws + plan->a_off, a, m, k, lda, t);
-    gml_pack_b(ws + plan->b_off, b, k, n, ldb, t);
+    if (w4)
+        gml_pack_b4(ws + plan->b_off, b, k, n, ldb, t);
+    else
+        gml_pack_b(ws + plan->b_off, b, k, n, ldb, t);
     if (g_cache_clean && plan->c_off > 0u)
         g_cache_clean(ws, plan->c_off);
     GML_WMB();
     gml_gemm g = {.m = m, .n = n, .k = k, .a_base = ws_addr + plan->a_off, .b_base = ws_addr + plan->b_off,
                  .c_base = ws_addr + plan->c_off, .c_ld = plan->c_ld,
-                 .mode = (a_signed ? GML_MODE_A_SIGNED : 0u) | (b_signed ? GML_MODE_B_SIGNED : 0u)};
+                 .mode = (a_signed ? GML_MODE_A_SIGNED : 0u) | (b_signed ? GML_MODE_B_SIGNED : 0u)
+                         | (w4 ? GML_MODE_B_INT4 : 0u)};
     plan->prog_len = (uint32_t)gml_gemm_program(plan->prog, sizeof plan->prog, &g);
     return plan->prog_len ? GML_OK : GML_ERR_ARG;
+}
+
+int gml_gemm_prepare(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
+                    const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb,
+                    uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed) {
+    return gemm_prepare_impl(plan, ws, ws_addr, info, a, lda, b, ldb, m, n, k, a_signed, b_signed, 0);
+}
+
+int gml_gemm_prepare_w4(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
+                        const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb,
+                        uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed) {
+    return gemm_prepare_impl(plan, ws, ws_addr, info, a, lda, b, ldb, m, n, k, a_signed, b_signed, 1);
+}
+
+int gml_gemm_prepare_input(const gml_gemm_plan *plan, uint8_t *ws, const gml_info *info,
+                           const uint8_t *a, size_t lda, uint32_t m, uint32_t k) {
+    if (!plan || !ws || !valid_info(info) || m != plan->m || k != plan->k || !plan->prog_len)
+        return GML_ERR_ARG;
+    if (k > 0u && (!a || lda < (size_t)k))
+        return GML_ERR_ARG;
+    gml_pack_a(ws + plan->a_off, a, m, k, lda, info->tile);
+    if (g_cache_clean && plan->b_off > plan->a_off)
+        g_cache_clean(ws + plan->a_off, plan->b_off - plan->a_off);
+    GML_WMB();
+    return GML_OK;
 }
 
 void gml_gemm_finish(const gml_gemm_plan *plan, const uint8_t *ws, int32_t *c, size_t ldc,
@@ -730,12 +831,32 @@ int gml_gemm_run(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uin
                                m, n, k, a_signed, b_signed, 0);
 }
 
+int gml_gemm_run_w4_timeout(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
+                            const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
+                            uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed, uint32_t max_polls) {
+    gml_gemm_plan plan;
+    int rc = gml_gemm_prepare_w4(&plan, ws, ws_addr, info, a, lda, b, ldb, m, n, k, a_signed, b_signed);
+    if (rc != GML_OK)
+        return rc;
+    rc = gml_run(base, info, plan.prog, plan.prog_len, max_polls);
+    if (rc == GML_OK)
+        gml_gemm_finish(&plan, ws, c, ldc, m, n);
+    return rc;
+}
+
+int gml_gemm_run_w4(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
+                    const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
+                    uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed) {
+    return gml_gemm_run_w4_timeout(base, info, ws, ws_addr, a, lda, b, ldb, c, ldc,
+                                   m, n, k, a_signed, b_signed, 0);
+}
+
 // ---- int8 layer API ----
 
 size_t gml_layer_workspace_bytes(uint32_t m, uint32_t n, uint32_t k, uint32_t tile) {
     uint64_t pa, pb, tot;
     uint32_t c_ld;
-    if (!workspace_layout(m, n, k, tile, 1, &pa, &pb, &c_ld, &tot))
+    if (!workspace_layout(m, n, k, tile, 1, 0, &pa, &pb, &c_ld, &tot))
         return 0u;
     return (size_t)tot;
 }
@@ -763,10 +884,8 @@ static int layer_prepare(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, con
         return GML_ERR_ARG;
     uint64_t pa, pb, tot;
     uint32_t c_ld;
-    if (!workspace_layout(m, n, k, info->tile, 1, &pa, &pb, &c_ld, &tot))
+    if (!workspace_layout(m, n, k, info->tile, 1, b4, &pa, &pb, &c_ld, &tot))
         return GML_ERR_ARG;
-    if (b4)                       // half-size B panels; C and the table follow them (as build_gemm)
-        pb = align_up((uint64_t)gml_packed_b4_bytes(k, n, info->tile), al);
     if ((uint64_t)ws_addr + tot > 0x100000000ull)
         return GML_ERR_ARG;
     uint32_t t = info->tile;
@@ -817,15 +936,7 @@ int gml_layer_prepare_w4(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, con
 
 int gml_layer_prepare_input(const gml_gemm_plan *plan, uint8_t *ws, const gml_info *info,
                            const int8_t *a, size_t lda, uint32_t m, uint32_t k) {
-    if (!plan || !ws || !valid_info(info) || m != plan->m || k != plan->k || !plan->prog_len)
-        return GML_ERR_ARG;
-    if (k > 0u && (!a || lda < (size_t)k))
-        return GML_ERR_ARG;
-    gml_pack_a(ws + plan->a_off, (const uint8_t *)a, m, k, lda, info->tile);
-    if (g_cache_clean && plan->b_off > plan->a_off)
-        g_cache_clean(ws + plan->a_off, plan->b_off - plan->a_off);
-    GML_WMB();
-    return GML_OK;
+    return gml_gemm_prepare_input(plan, ws, info, (const uint8_t *)a, lda, m, k);
 }
 
 int gml_layer_prepare_conv_input(const gml_gemm_plan *plan, uint8_t *ws, const gml_info *info,

@@ -14,7 +14,8 @@
 // gml_c_ld_int8(). For an int8 layer with TFLite requantization (MODE[9]) use the int8
 // layer API (gml_layer_*) or, low level, GML_MODE_EPI with gml_pack_epi() and gml_epi_out().
 // Registers are memory-mapped at `base`; with -DGML_XIF they are reached with the CV-X-IF
-// instructions gml.wr / gml.rd (rtl/adapters/gml_xif_regs.sv) and `base` is ignored.
+// instructions gml.wr / gml.rd (rtl/adapters/gml_xif_regs.sv), and with -DGML_ROCC through
+// Rocket's RoCC custom-0 interface (rtl/adapters/gml_rocc_regs.sv), ignoring `base` in both cases.
 // C rows are gml_c_ld() bytes apart (padded to whole port words). The addresses given to the
 // core are byte offsets in its memory port's address space; A, B and C bases and the C row
 // stride must be multiples of W (the core stops with GML_ERR_ALIGN otherwise).
@@ -132,6 +133,7 @@ typedef struct {
     uint32_t round1;        // MODE[10] epilogue single rounding (GML_ROUND_SINGLE)
     uint32_t b_int4;        // MODE[11] 4-bit B (W4A8, GML_MODE_B_INT4)
     uint32_t addr_hi;       // HW_CONFIG[21]: 1 if GML_REG_ADDR_HI extends addresses above 4 GiB
+    uint32_t banks;         // accumulator banks: 2 (default) or 1 (HW_CONFIG[22] single-bank MCU build)
 } gml_info;
 
 typedef struct {
@@ -268,6 +270,32 @@ int gml_gemm_run(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uin
 int gml_gemm_run_timeout(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
             const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
             uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed, uint32_t max_polls);
+// Weight-reuse helper for int32 / W4A8 GEMM plans: repacks only A for a prepared plan on `ws`.
+int gml_gemm_prepare_input(const gml_gemm_plan *plan, uint8_t *ws, const gml_info *info,
+                           const uint8_t *a, size_t lda, uint32_t m, uint32_t k);
+// W4A8 int32-output GEMM (GML_MODE_B_INT4): 8-bit A (int8 if a_signed, else uint8) x 4-bit B (one
+// value per byte of b: int4 in [-8, 7] if b_signed, else uint4 in [0, 15]; GML_ERR_ARG outside),
+// packed two columns per byte (gml_pack_b4) into half-size B panels and accumulated to int32 C.
+// Needs gml_info.b_int4 (else GML_ERR_UNSUPPORTED); gml_gemm_finish unpacks C as for int8 GEMM.
+size_t gml_gemm_workspace_bytes_w4(uint32_t m, uint32_t n, uint32_t k, uint32_t tile);
+int gml_gemm_prepare_w4(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
+                        const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb,
+                        uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed);
+int gml_gemm_run_w4(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
+                    const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
+                    uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed);
+int gml_gemm_run_w4_timeout(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
+                            const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
+                            uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed, uint32_t max_polls);
+
+#if defined(GML_ROCC) && defined(__riscv)
+// Direct 1-cycle RoCC status query (funct7 = 1, funct3 = 4 on custom-0): returns gml_top.irq_o.
+static inline uint32_t gml_rocc_irq(void) {
+    uintptr_t v;
+    __asm__ volatile(".insn r 0x0B, 4, 1, %0, x0, x0" : "=r"(v) : : "memory");
+    return (uint32_t)v;
+}
+#endif
 
 // ---- int8 layer API: C[m][n] (int8) = requant(A[m][k] x B[k][n]), A and B int8 ----
 // Needs a core with the epilogue (gml_info.epilogue, and gml_info.round1 for GML_ROUND_SINGLE, else

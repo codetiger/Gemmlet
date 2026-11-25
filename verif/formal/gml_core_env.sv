@@ -18,6 +18,7 @@
 
 module gml_core_env #(
     parameter int  T           = 4,
+    parameter int  BANKS       = 2,
     parameter int  FIFO_DEPTH  = 2,
     parameter int  MACQ_DEPTH  = 2,
     parameter int  SCMD_DEPTH  = 2,
@@ -63,7 +64,7 @@ module gml_core_env #(
   logic [W-1:0]  wr_be;
   logic [VB-1:0] wr_wdata;
 
-  gml_core #(.T(T), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH), .SCMD_DEPTH(SCMD_DEPTH),
+  gml_core #(.T(T), .BANKS(BANKS), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH), .SCMD_DEPTH(SCMD_DEPTH),
             .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES), .ACC_FORM(ACC_FORM),
             .CLK_GATE(1'b0), .WR_ACK(WR_ACK), .WR_OUT_MAX(3),
             .PANEL_BYTES(PANEL_BYTES), .EPI_LANES(T / 2)) dut (

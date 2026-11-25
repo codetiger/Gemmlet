@@ -32,7 +32,7 @@ Further tables in the source file: shared read/write port (79.8% at 64³), drain
 
 ## 2. RTL, T = 8
 
-Source: `verif/` (`make rtl-test`). Across **3,603 regression cases in 50 configurations** (T = 4, 8, 16, 32; shared port; minimal and reference queues; both accumulator forms; panel buffer; 4-bit B; single-beat, burst and multi-ID AXI; CV-X-IF; and random memory back-pressure of 10–80%) results are bit-exact. In every configuration except the three with AXI read bursts, the SystemVerilog core gives the model's cycle count, including **4,130 cycles for 64³**, and every memory transaction and MAC start happens on the same cycle as in the model. Read bursts change the timing, so those three configurations check each stream's read order, the writes and the MAC shapes instead. See [`docs/verification.md`](verification.md) for the matrix and the known coverage gaps.
+Source: `verif/` (`make rtl-test`). Across **3,788 regression cases in 65 configurations** (T = 4, 8, 16, 32; shared port; double-bank and single-bank `BANKS = 1` MCU profiles; minimal and reference queues; both accumulator forms; panel buffer; 4-bit B; single-beat, narrow 32/64-bit, read-burst, write-burst, 48-bit `ADDR_HI`, and multi-ID AXI4; APB3/APB4; unified 32/64-bit OBI; CV-X-IF; RoCC; and random memory back-pressure of 10–80%) results are bit-exact. In every configuration except the eight with AXI bursts or narrow-bus serialization, the SystemVerilog core gives the model's cycle count, including **4,130 cycles for 64³**, and every memory transaction and MAC start happens on the same cycle as in the model. Bus bursts and narrow-bus serialization change the memory timing, so those eight configurations check each stream's read order, the writes and the MAC shapes instead. See [`docs/verification.md`](verification.md) for the matrix and the known coverage gaps.
 
 On an FPGA (Sipeed Tang Nano 20K, GW2AR-18, open tools, 27 MHz), the T = 4 core runs 715 of the regression's cases and 18 DS-CNN and ResNet-8 layers bit-exact, and each with the model's cycle count read from its own `PERF_CYCLES` counter: functional and timing validation on silicon, not a PPA result (`fpga/README.md`).
 
@@ -138,22 +138,23 @@ Source: `flow/results.md` (`flow/results.py`, from runs of `flow/ppa.py` and `fl
 
 ## 6. SoC integration (Chipyard Rocket)
 
-Source: `bench/chipyard/gemmlet/README.md`. A one-core Rocket SoC (Chipyard 1.15.0) with `gml_top_axi` (4-beat read bursts, one 64-byte line per AR) on the periphery bus for its registers and on the system or front bus for memory, running a 64×64×64 int8 GEMM and two real int8 layers in Verilator through `sw/gml.c`. Every run passes bit-exact (the GEMM against numpy, the layers against TFLite's tensors) with the cycle model's beats, reads and writes. Core cycles:
+Source: `bench/chipyard/gemmlet/README.md`. A one-core RV64GC Rocket SoC (Chipyard 1.15.0) with Gemmlet attached either via memory-mapped AXI4-Lite + PLIC interrupt (`gml_top_axi`, `GemmletRocketConfig`) or via Rocket's `custom-0` RoCC coprocessor interface (`gml_top_rocc` + `gml_axi_mem`, `GemmletRoccConfig`), using 4-beat read bursts (one 64-byte line per AR) onto the system or front bus, running a 64×64×64 int8 GEMM and three real MLPerf Tiny int8 layers in Verilator through `sw/gml.c`. Every run passes bit-exact (the GEMM against numpy, the layers against TFLite's tensors) with the cycle model's beats, reads and writes. Core cycles:
 
-| Memory master | GEMM 64³ | DS-CNN op 2 (125×64×64) | ResNet-8 op 14 (1×10×64) |
-| --- | --- | --- | --- |
-| Front bus (8 bytes), one AXI ID (`GemmletOneIdConfig`) | 17,031 (24.0%) | 25,258 (31.6%) | 417 |
-| System bus (16 bytes), one AXI ID | 11,878 (34.4%) | 17,082 (46.8%) | 355 |
-| Front bus, an ID per line slot and per write (`WR_IDS = 4`, `GemmletFbusConfig`) | 9,346 (43.8%) | 17,738 (45.1%) | 273 |
-| **System bus, `WR_IDS = 4` (`GemmletRocketConfig`)** | **5,787 (70.7%)** | **10,383 (77.0%)** | **240** |
-| System bus, `WR_IDS = 8`, `LINES = 8`, `FIFO_DEPTH = 16`, `MAX_OUT = 32` | 5,598 (73.1%) | 9,831 (81.3%) | 232 |
-| Fixed-latency SRAM, 2 cycles (cycle model and RTL) | 4,130 (99.2%) | 8,260 (96.9%) | 111 |
+| Host / Memory master | GEMM 64³ | DS-CNN op 2 (125×64×64) | ResNet-8 op 14 (1×10×64) | ResNet-8 op 4 (256×32×144, 3×3s2) |
+| --- | --- | --- | --- | --- |
+| MMIO, front bus (8 bytes), one AXI ID (`GemmletOneIdConfig`) | 17,031 (24.0%) | 25,258 (31.6%) | 417 | – |
+| MMIO, system bus (16 bytes), one AXI ID | 11,878 (34.4%) | 17,082 (46.8%) | 355 | – |
+| MMIO, front bus, an ID per line slot and per write (`WR_IDS = 4`, `GemmletFbusConfig`) | 9,346 (43.8%) | 17,738 (45.1%) | 273 | – |
+| **MMIO + PLIC, system bus, `WR_IDS = 4` (`GemmletRocketConfig`)** | **5,784 (70.8%)** | **10,401 (76.9%)** | **239** | **20,511 (89.8%)** |
+| **RoCC `custom-0`, system bus, `WR_IDS = 4` (`GemmletRoccConfig`)** | **5,855 (69.9%)** | **10,785 (74.1%)** | **250** | **21,732 (84.8%)** |
+| MMIO, system bus, `WR_IDS = 8`, `LINES = 8`, `FIFO_DEPTH = 16`, `MAX_OUT = 32` | 5,598 (73.1%) | 9,831 (81.3%) | 232 | – |
+| Fixed-latency SRAM, 2 cycles (cycle model and RTL) | 4,130 (99.2%) | 8,260 (96.9%) | 111 | 18,486 (99.7%) |
 
 Two things in the SoC, not in the core, set the rate. First, rocket-chip's `AXI4ToTL` turns each AXI ID into one TileLink client (reads and writes together) that asks for FIFO order, and the `TLFIFOFixer` that cached memory needs for it lets one transaction of that client into L2 at a time; with one ID Gemmlet's reads and writes take turns, about 8.3 cycles per transaction. Giving each read line slot and each write its own ID (`gml_axi_mem` `WR_IDS`, `docs/integration.md` §5) removes that. Second, Chipyard's front bus is 8 bytes wide, half the core's port; the 128-bit system bus is not. The two are independent: either alone gives 1.4–1.8×, both together 2.4–2.9×. With both, a deeper FIFO and more slots gain another 3–6% (more reads in flight, but the latency grows with them: 11 → 25–29 cycles from AR to the first R beat), so the default `FIFO_DEPTH = 8` is enough here. The remaining gap to the SRAM case is the L2/TileLink latency (11 cycles from AR to the first R beat at `WR_IDS = 4`) and the host's cache traffic.
 
 With one ID on the front bus (GEMM): single-beat reads take 38,686 cycles (10.5%), `FIFO_DEPTH = 16` or `32` changes nothing (17,181 and 17,168), and a 1 KiB panel buffer gives 14,075 (29.1%, 2,304 reads instead of 4,096); the one-transaction-at-a-time path above is why deeper FIFOs alone do not help. These are integration measurements on one simulated SoC, not standalone core performance results.
 
-On the convolution the host's packing (A, B and the epilogue table) and the output copy took about 28× the core's cycles at `GemmletRocketConfig`. The cause was the driver's loops, not cache misses. Rewritten, they take 15×. A network runner that packs the weights once and reads the output in place (`gml_layer_prepare_input`, `gml_layer_output`) spends 5.4× the core's cycles per inference, nearly all of it transposing A into panels. The per-layer table is in the source README.
+On DS-CNN op 2 (`125×64×64`, `8,192 B` packed `A`), a network runner that packs weights once and reads `C` in place (`gml_layer_prepare_input`, `gml_layer_output`) spends **53,430 host cycles** (6.5 cycles/packed byte, 5.1× the core's cycles) using 64-bit SWAR `transpose8` with aligned word/dword loads and stores, vs **79,916 cycles** with 32-bit `transpose4` (1.50× speedup from `transpose8`). On ResNet-8 op 4 (`256×32×144`, `3×3` stride-2 conv, `36,864 B` packed `A`), zero-buffer division-free `gml_pack_a_conv` takes **414,380 cycles** with `transpose8` vs **809,673 cycles** with `transpose4` (1.95× speedup, `0 B` scratch RAM), against **322,635 cycles** (`88,329` `im2col` + `234,306` `gml_pack_a`) when a `36 KiB` scratch buffer is available. Sleeping Rocket with `wfi` via `gml_set_wait_fn` during DS-CNN op 2 cuts active host CPU cycles from **11,439 → 1,075** (10.6×) and retired instructions from **4,410 → 750** (5.9×) on `GemmletRocketConfig` (PLIC IRQ), and **11,791 → 1,072** cycles (11.0×) / **6,499 → 812** `instret` (8.0×) on `GemmletRoccConfig` (`MIP.rocc`), while reducing core cycles from `10,401 → 9,991` (`10,785 → 10,195` on RoCC) by removing register-poll traffic. The full per-layer breakdown is in `bench/chipyard/gemmlet/README.md`.
 
 ## 7. End-to-end networks: DS-CNN and ResNet-8 (cycle model and RTL)
 

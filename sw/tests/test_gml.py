@@ -36,7 +36,7 @@ class Info(ctypes.Structure):
     _fields_ = [(f, ctypes.c_uint32) for f in
                 ("tile", "port_bytes", "fifo_depth", "macq_depth", "shared_port", "prog_bytes",
                  "walk_cols", "epilogue", "epi_lanes", "perf", "wr_ack", "wr_out_max", "acc_csa",
-                 "mac_pipe", "panel_bytes", "round1", "b_int4", "addr_hi")]
+                 "mac_pipe", "panel_bytes", "round1", "b_int4", "addr_hi", "banks")]
 
 
 class Requant(ctypes.Structure):
@@ -228,8 +228,12 @@ def test_probe_and_run(lib):
     regs[0] = 0x474D0001
     regs[1] = (16 << 24) | (1 << 20) | (3 << 16) | (4 << 8) | 8                # HW_CONFIG
     assert lib.gml_probe(regs, ctypes.byref(info)) == 0
-    assert (info.tile, info.port_bytes, info.fifo_depth, info.macq_depth, info.shared_port, info.prog_bytes) \
-        == (8, 16, 4, 3, 1, 64)
+    assert (info.tile, info.port_bytes, info.fifo_depth, info.macq_depth, info.shared_port, info.prog_bytes, info.banks) \
+        == (8, 16, 4, 3, 1, 64, 2)
+    regs[1] |= (1 << 22)                                                        # HW_CONFIG[22]: single-bank MCU build
+    assert lib.gml_probe(regs, ctypes.byref(info)) == 0 and info.banks == 1
+    regs[1] &= ~(1 << 22)
+    assert lib.gml_probe(regs, ctypes.byref(info)) == 0 and info.banks == 2
     assert (info.walk_cols, info.epilogue, info.epi_lanes, info.wr_ack, info.panel_bytes) == (0, 0, 0, 0, 0)
     regs[6] = 64 << 20 | 2 << 16 | 16 << 8 | 1 << 7 | 1 << 6 | 1 << 5 | 1 << 4 | 0b1111  # HW_CONFIG2
     assert lib.gml_probe(regs, ctypes.byref(info)) == 0
@@ -596,16 +600,88 @@ def test_riscv_freestanding_zero_libgcc(tmp_path):
         nm = shutil.which("nm")
     for target, march, mabi in (("riscv32-unknown-elf", "rv32imc", "ilp32"),
                                 ("riscv64-unknown-elf", "rv64imc", "lp64")):
-        for xif in (False, True):
-            obj = tmp_path / f"gml_{march}{'_xif' if xif else ''}.o"
+        for mode_name, extra in (("", []), ("_xif", ["-DGML_XIF"]), ("_rocc", ["-DGML_ROCC"])):
+            obj = tmp_path / f"gml_{march}{mode_name}.o"
             cmd = [rv_cc, f"--target={target}", f"-march={march}", f"-mabi={mabi}",
-                   *FLAGS, "-ffreestanding", "-fno-builtin",
-                   *(["-DGML_XIF"] if xif else []),
+                   *FLAGS, "-ffreestanding", "-fno-builtin", *extra,
                    "-c", "-o", str(obj), str(ROOT / "sw" / "gml.c")]
             subprocess.run(cmd, check=True)
             if nm:
                 undef = subprocess.check_output([nm, "-u", str(obj)], text=True).strip()
                 assert undef == "", f"unexpected undefined runtime symbols in {obj.name}:\n{undef}"
+
+
+@pytest.mark.parametrize("tile", [4, 8, 16, 32])
+@pytest.mark.parametrize("m,n,k,sa,sb", [(1, 16, 64, 1, 1), (20, 24, 27, 1, 0), (37, 41, 16, 0, 1),
+                                         (64, 64, 64, 0, 0), (9, 13, 0, 1, 1)])
+def test_gemm_api_w4_end_to_end(lib, tile, m, n, k, sa, sb):
+    """Standalone int32-output W4A8 GEMM API: C prepares workspace (half-size B panels) and 50-byte
+    MODE[11] program, matches build_gemm(b_int4=True) byte for byte, runs on the cycle model, and
+    matches numpy int32 matmul across all 4 (a_signed, b_signed) combinations."""
+    u8p = ctypes.POINTER(ctypes.c_uint8)
+    lib.gml_gemm_workspace_bytes_w4.restype = ctypes.c_size_t
+    lib.gml_gemm_workspace_bytes_w4.argtypes = [ctypes.c_uint32] * 4
+    lib.gml_gemm_prepare_w4.argtypes = [ctypes.POINTER(Plan), u8p, ctypes.c_uint32, ctypes.POINTER(Info), u8p,
+                                        ctypes.c_size_t, u8p, ctypes.c_size_t] + [ctypes.c_uint32] * 3 + [ctypes.c_int] * 2
+    lib.gml_gemm_prepare_input.argtypes = [ctypes.POINTER(Plan), u8p, ctypes.POINTER(Info), u8p,
+                                           ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]
+    lib.gml_gemm_finish.argtypes = [ctypes.POINTER(Plan), u8p, ctypes.POINTER(ctypes.c_int32), ctypes.c_size_t,
+                                    ctypes.c_uint32, ctypes.c_uint32]
+    rng = np.random.default_rng(m * 11 + n * 5 + k + tile + sa * 2 + sb)
+    a = rng.integers(-128 if sa else 0, 128 if sa else 256, (m, max(k, 1))).astype(np.int8 if sa else np.uint8)[:, :k]
+    b = rng.integers(-8 if sb else 0, 8 if sb else 16, (max(k, 1), n)).astype(np.int8 if sb else np.uint8)[:k]
+    a, b = np.ascontiguousarray(a), np.ascontiguousarray(b)
+    info = Info(tile, 2 * tile, 4, 3, 0, 64)
+    info.b_int4 = 1
+    ws_sz = lib.gml_gemm_workspace_bytes_w4(m, n, k, tile)
+    assert ws_sz > 0
+    if k > 0:
+        lib.gml_gemm_workspace_bytes.restype = ctypes.c_size_t
+        lib.gml_gemm_workspace_bytes.argtypes = [ctypes.c_uint32] * 4
+        assert ws_sz <= lib.gml_gemm_workspace_bytes(m, n, k, tile)
+    ws = np.zeros(ws_sz + 64, np.uint8)
+    plan = Plan()
+    a_ptr = ptr(a) if a.size else ptr(np.zeros(1, np.uint8))
+    b_ptr = ptr(b) if b.size else ptr(np.zeros(1, np.uint8))
+    assert lib.gml_gemm_prepare_w4(ctypes.byref(plan), ptr(ws), 0, ctypes.byref(info), a_ptr, max(k, 1),
+                                   b_ptr, n, m, n, k, sa, sb) == 0
+    prog = bytes(plan.prog[:plan.prog_len])
+    mem_m, prog_m, _ = build_gemm(a, b, Params(tile=tile, b_int4=True))
+    assert prog == prog_m and bytes(ws[:len(mem_m) - 64]) == bytes(mem_m[:len(mem_m) - 64])
+    core = GemmletCore(ws.copy(), prog, Params(tile=tile))
+    assert core.run().error == 0
+    ldc = n + 3
+    c = np.full((m, ldc), -1, np.int32)
+    lib.gml_gemm_finish(ctypes.byref(plan), ptr(core.mem), c.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)), ldc, m, n)
+    assert np.array_equal(c[:, :n], reference(a, b)) and np.all(c[:, n:] == -1)
+
+    # Weight reuse with gml_gemm_prepare_input on a second activation tensor
+    if k > 0:
+        a2 = np.ascontiguousarray(rng.integers(-128 if sa else 0, 128 if sa else 256, (m, k)).astype(a.dtype))
+        assert lib.gml_gemm_prepare_input(ctypes.byref(plan), ptr(ws), ctypes.byref(info), ptr(a2), k, m, k) == 0
+        core2 = GemmletCore(ws.copy(), prog, Params(tile=tile))
+        assert core2.run().error == 0
+        lib.gml_gemm_finish(ctypes.byref(plan), ptr(core2.mem), c.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)), ldc, m, n)
+        assert np.array_equal(c[:, :n], reference(a2, b))
+
+
+def test_gemm_api_w4_checks(lib):
+    """Checks GML_ERR_UNSUPPORTED without info.b_int4 and nibble range bounds for int4 and uint4."""
+    u8p = ctypes.POINTER(ctypes.c_uint8)
+    lib.gml_gemm_workspace_bytes_w4.restype = ctypes.c_size_t
+    lib.gml_gemm_workspace_bytes_w4.argtypes = [ctypes.c_uint32] * 4
+    lib.gml_gemm_prepare_w4.argtypes = [ctypes.POINTER(Plan), u8p, ctypes.c_uint32, ctypes.POINTER(Info), u8p,
+                                        ctypes.c_size_t, u8p, ctypes.c_size_t] + [ctypes.c_uint32] * 3 + [ctypes.c_int] * 2
+    a = np.zeros((8, 8), np.uint8)
+    ws = np.zeros(lib.gml_gemm_workspace_bytes_w4(8, 8, 8, 8) + 64, np.uint8)
+    plan = Plan()
+    for b_int4, sb, bval, rc in ((0, 1, 0, 22), (1, 1, 8, 19), (1, 1, -9 & 0xFF, 19), (1, 1, -8 & 0xFF, 0),
+                                 (1, 0, 16, 19), (1, 0, 255, 19), (1, 0, 15, 0)):
+        b = np.full((8, 8), bval, np.uint8)
+        info = Info(8, 16, 4, 3, 0, 64)
+        info.b_int4 = b_int4
+        assert lib.gml_gemm_prepare_w4(ctypes.byref(plan), ptr(ws), 0, ctypes.byref(info), ptr(a), 8,
+                                       ptr(b), 8, 8, 8, 8, 1, sb) == rc
 
 
 def test_wait_fn_and_addr_hi(lib):

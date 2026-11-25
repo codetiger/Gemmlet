@@ -107,6 +107,14 @@ module gml_stream #(
     output logic          pending_o,       // reads in flight, stale reads dropping, or panel replay valid
     output logic          drop_busy_o,     // waiting for stale reads from a prior aborted run
     output logic          align_err_o,
+`ifdef GML_FORMAL_EPI_LEMMA
+    output logic [IFW-1:0] f_ta_o,
+    output logic [IFW-1:0] f_tb_o,
+    output logic [IFW-1:0] f_te_o,
+    output logic [CRW-1:0] f_cred_a_o,
+    output logic [CRW-1:0] f_cred_b_o,
+    output logic          f_stream_zero_o,
+`endif
 `ifndef GML_NO_PORT_DEFAULTS
     input  logic          test_en_i = 1'b0
 `else
@@ -260,6 +268,9 @@ module gml_stream #(
       .clk_i, .rst_ni, .clear_i, .test_en_i,
       .push_i(rd_fire_o && !(bypass && rd_rvalid_i)), .data_i(tag_in),
       .pop_i({1'b0, rd_rvalid_i && !bypass && !drop}),
+`ifdef GML_FORMAL_EPI_LEMMA
+      .f_cnt00_o(f_ta_o), .f_cnt01_o(f_tb_o), .f_cnt10_o(f_te_o),
+`endif
       .head0_o(tag_head), .next0_o(), .next1_o(), .head1_o(unused_tag1), .count_o(tag_cnt));
   /* verilator lint_on PINCONNECTEMPTY */
 
@@ -406,6 +417,26 @@ module gml_stream #(
       if (past_wr_q) assert (wr_req_o);
     end
   end
+`ifdef GML_FORMAL_EPI_LEMMA
+  assign f_cred_a_o      = cred_a_q;
+  assign f_cred_b_o      = cred_b_q;
+  assign f_stream_zero_o = (cnt_a == '0) && (cnt_b == '0) && !act_a_q && !act_b_q
+                        && (cred_a_q == '0) && (cred_b_q == '0);
+  always_comb begin
+    if (rst_ni) begin
+      assert (32'(infl_q) == 32'(tag_cnt));
+      assert (32'(f_ta_o) + 32'(f_tb_o) + 32'(f_te_o) == 32'(tag_cnt));
+      assert (32'(infl_q) + 32'(drop_q) <= MAXINF);
+      assert (32'(cred_a_q) <= FIFO_DEPTH && 32'(cred_b_q) <= FIFO_DEPTH);
+      if (drop_q != '0) begin
+        assert (infl_q == '0 && tag_cnt == '0 && !rd_hold_q && cred_a_q == '0 && cred_b_q == '0);
+      end
+      if (rd_hold_q) begin
+        assert (drop_q == '0 && !(rd_hold_e_q && rd_hold_b_q) && (!rd_hold_e_q || epi_req_i));
+      end
+    end
+  end
+`endif
 `endif
 
 `ifndef SYNTHESIS
