@@ -54,6 +54,7 @@ doc-check:
 	$(PYTHON) tools/check_doc_numbers.py
 
 rtl-lint:
+	$(PYTHON) tools/check_rtl_subset.py
 	@for p in $(LINT_CFGS); do \
 	  echo "verilator lint $$p"; \
 	  $(VERILATOR) --lint-only -Wall -f rtl/files.f --top-module gml_top $$p || exit 1; \

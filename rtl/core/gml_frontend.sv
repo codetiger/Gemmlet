@@ -92,7 +92,7 @@ module gml_frontend #(
   assign m            = cfg_q[gml_pkg::CFG_M];
   assign n            = cfg_q[gml_pkg::CFG_N];
   assign k            = cfg_q[gml_pkg::CFG_K];
-  assign kp           = (k + 32'(K_MASK)) & ~32'(K_MASK);
+  assign kp           = (k + 32'(K_MASK)) & ~(32'(K_MASK));
   assign panel_stride = kp << L2T;
 
   function automatic logic [31:0] tpos(input logic [15:0] t);    // t * T
@@ -304,7 +304,7 @@ module gml_frontend #(
         gml_pkg::OP_CFG: begin
           if (32'(arg) >= gml_pkg::NUM_CFG) begin err = 1'b1; err_code = gml_pkg::ERR_CFG_REG; end
           else if (sp_q != 0)  begin err = 1'b1; err_code = gml_pkg::ERR_CFG_LOOP; end
-          else if ((arg == 4'(gml_pkg::CFG_K) && imm > ((32'hFFFF_FFFF >> L2T) & ~32'(K_MASK))) ||
+          else if ((arg == 4'(gml_pkg::CFG_K) && imm > ((32'hFFFF_FFFF >> L2T) & ~(32'(K_MASK)))) ||
                    ((arg == 4'(gml_pkg::CFG_M) || arg == 4'(gml_pkg::CFG_N)) && imm > (32'hFFFF << L2T)) ||
                    (arg == 4'(gml_pkg::CFG_MODE) && (imm[31:RSVD_LSB] != '0 ||
                                                     (NO_WALK && imm[gml_pkg::MODE_WALK_COLS]) ||
