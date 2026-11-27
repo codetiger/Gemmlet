@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Run gml_top through OpenROAD-flow-scripts (ORFS).
 
     python3 flow/ppa.py run sky130hd t8_csa              # full flow, RTL to routed layout
@@ -82,28 +82,88 @@ TOPS = {"t8_axi": "gml_top_axi"}
 # that cannot close the platform clock is recorded at one it closes, so its energy is measured
 # at a clock it really runs at (found with `ppa.py sweep`).
 PERIOD_OVERRIDE = {
-    ("asap7", "t16_cpa"): 1350,
-    ("asap7", "t8_axi"):  1050,
-    ("asap7", "t8_mac3"): 930,
+    ("asap7", "t16_cpa"):     1350,
+    ("asap7", "t8_mcu_mac1"): 1400,       # v0.3 netlist: S -6.2 ps at 1,350 ps (b1 flag -> acc[31]); S -6.0 ps at 1,400 ps with margin 45
+    ("asap7", "t8_axi"):      1100,       # v0.3 netlist, margin 90: repair reached only +35 ps, finish S -32.7 ps at 1,050 ps
+    ("asap7", "t8_csa"):      1200,       # v0.3 netlist: S -50.1 / -48.5 / -35.7 ps at 1,050 / 1,100 / 1,200 ps with margin 45
+    ("asap7", "t8_epi2"):     1100,       # v0.3 netlist: S -12.0 ps at 1,050 ps
+    ("asap7", "t8_epi4"):     1050,
+    ("asap7", "t8_mac3"):     950,
+    ("asap7", "t8_panel1k"):  1050,       # v0.3 netlist, margin 90: GRT WNS -37.9 ps, finish S -19.9 ps at 1,000 ps (pcf_q -> acc)
+    # MAC_PIPE = 1: MODE -> 9x9 multiply -> accumulate in one cycle misses 10 ns by 1.79 ns and
+    # 11.5 ns by 0.94 ns; 12.5 ns (80 MHz) closes (S +9 ps, H +265 ps, DRC 0)
+    ("sky130hd", "t8_mcu_mac1"): 12.5,
+    # 30% util (the 33% reference overflows global route): the larger die adds wire to the array paths.
+    # t8_axi: S -815 ps at 10 ns, +565 ps / H +180 ps at 11 ns; t8_csa: S -537 ps at 11 ns, +451 ps /
+    # H +63 ps at 12 ns (with HOLD_SLACK_MARGIN 0.4); DRC 0 in both
+    ("sky130hd", "t8_axi"):      11,
+    ("sky130hd", "t8_csa"):      12,
+    # MAC_PIPE = 1 at T = 8: S -2.75 ns at 10 ns
+    ("sky130hd", "t8_mac1"):     13,
 }
-UTIL_OVERRIDE = {}
+# sky130hd at the platform's 33%: the widest T = 8 builds overflow global route (t8_csa, t8_epi2,
+# t8_epi4, t8_axi). At 30% they route; t8_epi2 closes at 10 ns (S +403 ps, H +133 ps, DRC 0).
+UTIL_OVERRIDE = {
+    ("sky130hd", "t8_csa"):  30,
+    ("sky130hd", "t8_epi2"): 30,
+    # t8_epi4 at 30%: detailed route detours nets by up to 1.5 mm past global route's estimate in hot
+    # spots (573 max-slew violations, S -3,744 ps on one 0.36 pF net); 28% relieves congestion
+    ("sky130hd", "t8_epi4"): 28,
+    ("sky130hd", "t8_axi"):  30,
+}
 # Extra ORFS variables for one reference run, on top of the platform's `extra`. t8_axi, t8_epi4 and
 # t8_d2, the widest/most congested T = 8 builds, lose 0.36-0.53 ns of setup slack in detailed route
 # (sky130hd, after global route), more than the platform's 0.5 ns repair margin covers, so their
-# repair aims higher; t8_mac3 on asap7 targets 930 ps (1,075 MHz) with 25 ps setup margin.
+# repair aims higher; on asap7, dense v0.3 T = 8 builds lose 30-35 ps in detailed route, and t8_mac3
+# targets 950 ps (1,053 MHz) with 35 ps setup margin.
 EXTRA_OVERRIDE = {
-    ("sky130hd", "t8_axi"):  {"SETUP_SLACK_MARGIN": 0.8},
-    ("sky130hd", "t8_epi4"): {"SETUP_SLACK_MARGIN": 0.8},
-    ("sky130hd", "t8_d2"):   {"SETUP_SLACK_MARGIN": 0.8},
-    ("asap7", "t8_mac3"):    {"SETUP_SLACK_MARGIN": 25},
-    ("asap7", "t8_d2"):      {"HOLD_SLACK_MARGIN": 5},
+    ("sky130hd", "t8_axi"):      {"SETUP_SLACK_MARGIN": 1.4},
+    ("sky130hd", "t8_epi4"):     {"SETUP_SLACK_MARGIN": 1.4, "HOLD_SLACK_MARGIN": 0.4},  # rd_rdata_i -> acc (OP_LOAD_C) H -3.5 ps at 28%, as t8_csa
+    ("sky130hd", "t8_d2"):       {"SETUP_SLACK_MARGIN": 1.4},
+    ("sky130hd", "t8_mac1"):     {"SETUP_SLACK_MARGIN": 1.4},
+    # 30%, 11 ns: input-port hold (rd_rdata_i -> QA, 2.2 ns input delay against a ~2.5 ns clock
+    # insertion delay on the 1.85 mm die) ends at H -270 ps after detailed route; repair aims higher.
+    ("sky130hd", "t8_csa"):      {"HOLD_SLACK_MARGIN": 0.4},
+    # The OpenRAM macro LEF (ORFS platforms/sky130ram) overlaps 516 of its vdd/gnd met3 pin squares,
+    # so the final IR-drop analysis reports VDD shorted to gnd inside the macro and stops the flow.
+    # The analysis is skipped for this build only; power-grid integrity to the macro is unverified.
+    ("sky130hd", "t8_panel1k"):  {"PWR_NETS_VOLTAGES": "", "GND_NETS_VOLTAGES": ""},
+    ("asap7", "t8_cpa"):         {"SETUP_SLACK_MARGIN": 45},
+    ("asap7", "t8_shared"):      {"SETUP_SLACK_MARGIN": 45, "HOLD_SLACK_MARGIN": 5},
+    ("asap7", "t8_csa"):         {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},  # GRT WNS +54 ps -> finish -35.7 ps at 1,200 ps (drain act_q -> stg_data_q, weak INVx1/HAxp5 left unsized)
+    ("asap7", "t8_cpa_nocg"):    {"SETUP_SLACK_MARGIN": 45, "HOLD_SLACK_MARGIN": 5},
+    ("asap7", "t8_mcu"):         {"SETUP_SLACK_MARGIN": 45, "HOLD_SLACK_MARGIN": 5},
+    ("asap7", "t8_mcu_mac1"):    {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},  # detailed route costs ~51 ps on b1 -> acc; 45 left S -6 ps at 1,350 and 1,400 ps
+    ("asap7", "t8_d2"):          {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},  # margin 45: S -12.8 ps at 1,000 ps
+    ("asap7", "t8_epi2"):        {"SETUP_SLACK_MARGIN": 45, "HOLD_SLACK_MARGIN": 5},
+    ("asap7", "t8_epi4"):        {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},  # margin 45: S -16.4 ps at 1,050 ps
+    ("asap7", "t8_mac3"):        {"SETUP_SLACK_MARGIN": 35},
+    # v0.3 netlists lose 30-90 ps of setup in asap7 detailed route (t8_csa, t8_mcu_mac1); the
+    # platform's 15 ps margin left t8_panel1k at S -27.5 ps (reg_wdata_i -> g_prog, GRT +11 ps).
+    ("asap7", "t8_panel1k"):     {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},
+    ("asap7", "t8_axi"):         {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},
+    ("asap7", "t16_cpa"):        {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},
 }
 
 # name: clock period (platform time unit), floorplan utilization (%), deterministic reference
 # thread count (`jobs`), Docker thread cap, extra ORFS variables. Pinning `jobs`, random seeds,
 # and `SYNTH_REPEATABLE_BUILD` keeps native reference runs deterministic across invocations.
 PLATFORMS = {
-    "sky130hd": dict(period=10.0, unit="ns", util=55, jobs=6, max_jobs=8, extra={"SETUP_SLACK_MARGIN": 0.5}),
+    # sky130hd at 33%: the v0.3 T = 8 netlist (84.6k cells) does not global-route at 40% (GRT
+    # overflow 1,234 GCells) or 36% (212, single-track spots on met4); 33% routes with none.
+    "sky130hd": dict(
+        period=10.0,
+        unit="ns",
+        util=33,
+        jobs=6,
+        max_jobs=8,
+        extra={
+            "SETUP_SLACK_MARGIN": 1.2,
+            "HOLD_SLACK_MARGIN": 0.1,
+            "CELL_PAD_IN_SITES_GLOBAL_PLACEMENT": 1,
+            "SKIP_ANTENNA_REPAIR_POST_DRT": 1,
+        },
+    ),
     "asap7":    dict(period=1000, unit="ps", util=70, jobs=4, max_jobs=3, extra={"SETUP_SLACK_MARGIN": 15}),
 }
 
@@ -197,6 +257,12 @@ def config_mk(platform, config, period, util=None, native=False, nick=None):
         f"export GML_LOGO_DECAPS         = {' '.join(logo['decaps'])}",
         f"export GML_LOGO_FILLERS        = {' '.join(logo['fillers'])}",
     ]
+    if platform == "sky130hd":
+        pad_tcl = f"{WORK}/flow/tcl/dpl_pad_sky130.tcl"
+        lines += [
+            f"export POST_DETAIL_PLACE_TCL  = {pad_tcl}",
+            f"export PRE_CTS_TCL            = {pad_tcl}",
+        ]
     lines += [f"export {k} = {v}" for k, v in {**p["extra"], **EXTRA_OVERRIDE.get((platform, config), {})}.items()]
     return "\n".join(lines) + "\n"
 

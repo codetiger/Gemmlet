@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Physical design results: record finished runs, and write flow/results.md from the records.
 
     python3 flow/results.py collect sky130hd t8_cpa    # record a finished native run + its power
@@ -231,8 +231,10 @@ def collect(platform, config, force=False):
     sram = sram_macro(platform)
     if sram:
         w_bits = 2 * CONFIGS[config]["T"] * CONFIGS[config].get("K_DEPTH", 1) * 8
-        assert w_bits % sram["word_bits"] == 0
-        sram["macros_per_port_word"] = w_bits // sram["word_bits"]
+        # whole macros: a port narrower than the macro word (T = 4: 64 bits against 128) still
+        # takes one macro and pays a full-word access, so its SRAM energy is an upper bound
+        assert w_bits % sram["word_bits"] == 0 or w_bits < sram["word_bits"]
+        sram["macros_per_port_word"] = -(-w_bits // sram["word_bits"])
         for wl, p in power.items():
             reads, writes = sram_traffic(config, CONFIGS[config], WORKLOADS[wl])
             time_s = p["cycles"] * period * unit_ps * 1e-12

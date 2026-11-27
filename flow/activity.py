@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Switching activity for power analysis: run one workload on gml_top in Verilator and dump SAIF.
 
     python3 flow/activity.py t8_csa gemm64          # -> build/activity/t8_csa/gemm64.saif
@@ -142,7 +142,9 @@ def run(config, workload):
         build_dir=build_dir,
         test_args=["--trace", "--trace-file", str(saif)],
         extra_env={
-            "GML_PARAMS": json.dumps(model_params(rtl, config)),
+            # PERF = 0 builds tie the counters to 0; the testbench then expects 0 (as test_rtl.py)
+            "GML_PARAMS": json.dumps(dict(model_params(rtl, config),
+                                          **({"perf_off": True} if rtl.get("PERF", 1) == 0 else {}))),
             "GML_CASES": json.dumps([dict(WORKLOADS[workload], **case_extra)]),
             "GML_HOST": host,
             "GML_RTL_PARAMS": json.dumps(rtl),

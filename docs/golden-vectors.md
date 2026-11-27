@@ -39,9 +39,11 @@ Cycle numbers are decimal and start at 0, with lines in cycle order. Inside one 
 | `se` | `panel` | `s tile addr bytes` | Stream engine starts an A or B panel |
 | `se` | `reuse` | `s tile` | The A panel is in the panel buffer: it is replayed, not read (`panel_bytes` > 0, spec §10.9) |
 | `pb` | `rd` | `off n` | Panel buffer replays `n` bytes at offset `off` into QA (no memory port) |
-| `port` | `rd` | `s addr n` | Read issued for stream `s`, `n` bytes |
+| `port` | `rd` | `s addr n` | Read issued for stream `s` (`A`, `B`, `E` epilogue parameters, or `C` int32 tile load for `LOAD_C`), `n` bytes |
 | `port` | `wr` | `addr n data` | Drain write, `n` bytes |
 | `mac` | `zero` | | `ZERO_C` executed |
+| `mac` | `load_start` | `bank tile reads` | `LOAD_C` (`0xA`) starts loading an initial int32 tile into `bank` (`reads` = number of `port rd s=C` words) |
+| `mac` | `load_done` | `bank tile` | Last `LOAD_C` read response written into `bank` |
 | `mac` | `start` | `shape bank` | `VOUTER_MAC` pops its operands, shape `r x c x d` |
 | `mac` | `beat` | `bank beat` | One beat (`beat` = 0 or 1) accumulates into `bank` |
 | `mac` | `swap` | `tile active` | `SWAP_C`: banks swapped, new active bank |

@@ -1,5 +1,5 @@
 <!-- SPDX-FileCopyrightText: 2026 Harishankar Narayanan -->
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary -->
 
 # Integrating the Gemmlet core into an SoC
 
@@ -25,7 +25,12 @@ or a DFT wrapper.
 | `gml_top_rocc` | `gml_top` + Rocket Custom Coprocessor (`custom-0` RoCC, `XLEN = 32` or `64`, optional `CHECK_PRIV`) register access (`-DGML_ROCC`); memory ports native or paired with `gml_axi_mem` (`bench/chipyard/gemmlet/`). |
 
 The core is a coprocessor: the host writes a 50-byte program, starts it, and waits for `DONE` or the
-interrupt. There is no register file, no compiler, and no operating-system interface.
+interrupt. Standard EDA and IP-packaging collateral ships alongside the RTL: `gemmlet.core`
+(FuseSoC), `Bender.yml` (PULP/ETH Bender), `hw/gemmlet.rdl` (SystemRDL 2.0), `hw/gemmlet.svd`
+(CMSIS-SVD), `hw/gemmlet_axi.xml` (IEEE 1685-2014 IP-XACT component for `gml_top_axi`), and
+`hw/devicetree/` (`gemmlet,gml-1.yaml` + `gemmlet.dtsi`), cross-checked in CI by
+`tools/check_packaging.py`. Drop-in CBLAS (`sw/gml_blas.h`) and CMSIS-NN / TFLite Micro
+(`sw/gml_cmsis_nn.h`) wrappers are included in `sw/`.
 
 ## 2. Clock, reset and power
 
@@ -99,8 +104,11 @@ reports the features (`[0]` column-major walk, `MODE[8]`; `[1]` TFLite epilogue,
 `[2]` the epilogue's single rounding, `MODE[10]`; `[3]` 4-bit B, `MODE[11]`)
 and the build options `PERF` (`[4]`), `WR_ACK` (`[5]`), `ACC_FORM` (`[6]`, 1 = carry-save),
 `MAC_PIPE = 1` (`[7]`), `WR_OUT_MAX` (`[15:8]`), log2 `EPI_LANES` (`[19:16]`; 0 with `[2:1]` in a build without the epilogue, `EPI_LANES = 0`) and `PANEL_BYTES / W`
-(`[31:20]`). Int8 output (`MODE[2]`, with shift `MODE[7:3]`) is always present and is
-selected per run in the program's `MODE` register. `gml_probe` decodes both registers into
+(`[31:20]`). `HW_CONFIG3` (`0x034`) reports `LOAD_C` (`[0]`, `OP_LOAD_C = 0xA` in-core `C += A × B`),
+log2 `K_DEPTH` (`[2:1]`, `D = 1 << [2:1]`, giving `W = 2·T·D`), `MAC_PIPE = 3` (`[3]`),
+`HAS_MEM_ATTR` (`[4]`, `1` when `MEM_ATTR` `0x038` is writable on `gml_top_axi`), and `USER_W`
+(`[10:5]`, width `0..32` of `MEM_USER` `0x03C`). Int8 output (`MODE[2]`, with shift `MODE[7:3]`) is always present and is
+selected per run in the program's `MODE` register. `gml_probe` decodes all three registers into
 `gml_info`. Still record the exact git tag/commit and synthesis parameter set in your SoC ROM or
 device tree, since `CLK_GATE`, queue depths other than the two reported and adapter parameters are
 not readable.
@@ -151,9 +159,11 @@ the C region before the host reads it. The C driver (`sw/gml.h`, `sw/gml.c`) pro
   and before writing `CTRL.START`, and `GML_RMB()` after observing `STATUS.DONE`. On RISC-V these
   default to `fence ow, ow` and `fence ir, ir`; override them at compile time if your platform needs
   specific bus fences.
-- **Cache maintenance hooks (`gml_set_cache_ops(clean_fn, inv_fn)`):** register platform callbacks once
-  at init; `gml_gemm_prepare()` then cleans the packed A/B buffers before `gml_run()`, and
-  `gml_gemm_finish()` invalidates the packed C buffer after `gml_run()` completes.
+- **Cache maintenance hooks (`gml_set_cache_ops(clean_fn, inv_fn)` and `-DGML_ZICBOM`):** register
+  platform callbacks once at init, or compile with `-DGML_ZICBOM` (or call `gml_enable_zicbom()`) on
+  RVA22/RVA23 RISC-V systems to bind ratified `Zicbom` `cbo.clean` / `cbo.inval` (`GML_CBO_BYTES =
+  64` default) automatically; `gml_gemm_prepare()` then cleans the packed A/B/C/epilogue buffers
+  before `gml_run()`, and `gml_gemm_finish()` invalidates the C buffer after `gml_run()` completes.
 
 On Chipyard, the tested path uses the AXI periphery/front bus; check the cacheability attributes of
 your address map.
@@ -204,9 +214,13 @@ at least as wide as the port (2T bytes) and, if A is reused across a tile row, t
   OBI v1.x master (`WR_RVALID = 1` when writes return `m_rvalid_i`, `0` for SRAM-style read-only
   `m_rvalid_i`).
 
-**Signals.** The adapter drives `ARPROT`/`AWPROT`, `ARCACHE`/`AWCACHE`, `ARQOS`/`AWQOS` and
-`ARREGION`/`AWREGION` (region = 0) as constants. `AxUSER` is not exposed; tie it off in a wrapper if your
-fabric requires it. Set `ID_W`, `AXPROT`, `AXCACHE` and `AXQOS` for your address map.
+**Signals and IOMMU / NoC sidebands.** On `gml_top_axi`, `m_arprot_o`/`m_awprot_o`,
+`m_arcache_o`/`m_awcache_o`, `m_arqos_o`/`m_awqos_o` and `m_arregion_o`/`m_awregion_o` reset to the
+synthesis parameters `AXPROT`, `AXCACHE`, `AXQOS` and `AXREGION`, and can be updated at runtime while
+idle (`!BUSY && !PENDING`) via `MEM_ATTR` (`0x038`, `gml_set_mem_attr`). When `USER_W > 0` (`1..32`),
+`m_aruser_o[USER_W-1:0]` and `m_awuser_o[USER_W-1:0]` reset to `AXUSER` and can be updated while idle
+via `MEM_USER` (`0x03C`, `gml_set_mem_user`) for RISC-V IOMMU v1.0 `device_id`, SiFive WorldGuard
+`WGID`, or Arm SMMU StreamID (`USER_W = 0` ties `m_aruser_o`/`m_awuser_o` to `1'b0` with zero flops).
 
 **IDs (`WR_IDS`).** With `WR_IDS = 0` (default) `ARID` = `AWID` = 0, `RID`/`BID` are ignored, and the
 slave must return R and B in order, as AXI requires for one ID. With `WR_IDS > 0` (needs
@@ -240,8 +254,9 @@ These are starting points, not measured PPA records. The reference PPA is the `t
 | Ultra-compact RV32 MCU (`t4_mcu` / `t8_mcu`) | smallest area, single-port TCM | `T=4` or `8`, `BANKS=1`, `FIFO_DEPTH=2`, `MACQ_DEPTH=2`, `SHARED_PORT=1`, `EPI_LANES=0`, `PERF=0`, `ROOT_CG=1` | Single accumulator bank halves `SC` flop storage (exposes the inter-tile drain); `FIFO_DEPTH=2` hides 1-cycle TCM latency (`L=1`). |
 | MCU / tightly coupled SRAM | balanced area, full drain overlap | `T=8`, `BANKS=2`, `FIFO_DEPTH=4`, `MACQ_DEPTH=3`, `SHARED_PORT=1` if the SRAM has one port, `PANEL_BYTES=0`, `PERF=0` if counters are not needed | Reference PPA (`t8_cpa`) is close to this; shared port costs drain cycles. |
 | SoC / AXI, latency-tolerant | hide bus latency | `T=8`, `FIFO_DEPTH=8` or `16`, `MACQ_DEPTH=4`, `BURST_BEATS=4` (one 64-byte line), `WR_IDS=4` with `ID_W=3` where the fabric serializes one ID, `PANEL_BYTES=0`, `MAX_OUT=16` | Single-beat `t8_axi` (`EPI_LANES=2`, `FIFO_DEPTH=4`) is recorded in `flow/results.md` (0.875 mm² @ 102.8 MHz on sky130hd, 12,868 µm² @ 971.9 MHz on ASAP7). Measured on Chipyard: 70.8% (`GemmletRocketConfig`, MMIO) / 69.9% (`GemmletRoccConfig`, RoCC) on a 64³ GEMM with burst/multi-ID settings on the system bus (section 4). |
-| Throughput / area | fewer bytes per MAC | `T=16` with a 256-bit port, `MAC_PIPE=2`, `ACC_FORM=ACC_CPA` | T=16 closes at 741 MHz on ASAP7 (775 MHz post-route), not 1 GHz; mobile/narrow shapes lose utilization. |
-| Panel-buffer experiment | GEMV / A-reuse | add `PANEL_BYTES=1024` or `4096` | Experimental: flops today, no PPA; verify your SRAM macro plan first. |
+| Throughput / area (`t8_d2` or `t16_cpa`) | 128–256 MACs/cycle on 256-bit port | `T=8, K_DEPTH=2` (`t8_d2`, 128 MACs/cycle, 256-bit port, keeps `8×8` tile utilization and > 1 GHz ASAP7 Fmax) or `T=16, K_DEPTH=1` (256 MACs/cycle, 0.125 B/MAC) | Prefer `T=8, K_DEPTH=2` on 256-bit buses when irregular/edge shapes or 1 GHz closure matter (`MODE[11]`/`MODE[12]` require `K_DEPTH=1`). |
+| High-frequency (`t8_mac3`) | `> 1.05 GHz` ASAP7 application SoC | `T=8`, `MAC_PIPE=3`, `ACC_FORM=ACC_CPA` | Adds stage-1 operand registers ahead of the `9×9` multipliers, closing `1,075 MHz` (`> 1.10 GHz` reg-to-reg) on ASAP7 at +1 cycle/tile. |
+| Panel SRAM (`t8_panel1k`) | GEMV / shared-bus read reduction | `PANEL_BYTES=1024` (`rtl/common/gml_sram_1rw.sv`) | Maps to synchronous `1RW` SRAM macros (`GML_SRAM_SKY130` / `GML_SRAM_ASAP7`) or FPGA BRAM; cuts A/B panel reads by 44–48% when `T × Kp ≤ PANEL_BYTES`. |
 
 For every profile, regenerate the model results and record the PPA with `flow/ppa.py`; do not quote a
 profile's energy or area from a different configuration.
@@ -255,8 +270,8 @@ profile's energy or area from a different configuration.
 | `gml_top_axil` | `ADDR_W = 12`, `CHECK_PROT = 0`, `MEM_ADDR_W = 32` | Set `CHECK_PROT = 1` to reject unprivileged/non-secure AXI4-Lite accesses with `SLVERR`. |
 | `gml_top_apb` | `ADDR_W = 12`, `CHECK_PROT = 0`, `MEM_ADDR_W = 32` | Zero-wait-state AMBA APB3/APB4 slave (`PSTRB`, `PPROT`; `CHECK_PROT = 1` rejects unprivileged/non-secure accesses with `PSLVERR`). |
 | `gml_top_obi` | `OBI_DATA_W = 32`, `MEM_ADDR_W = 32`, `MAX_OUT = 16`, `WR_RVALID = 1` | Native 32-bit OBI register slave + unified `OBI_DATA_W`-bit OBI memory master (`WR_RVALID = 0` for SRAM-style read-only `rvalid`). |
-| `gml_top_axi` | `AXI_DATA_W = 2T*8`, `MEM_ADDR_W = 32`, `BURST_BEATS = 1`, `WR_BURST_BEATS = 1`, `MAX_OUT = 16`, `ID_W = 1`, `LINES = 4`, `WR_IDS = 0`, `AXPROT = 3'b000`, `AXCACHE = 4'b0000`, `AXQOS = 4'b0000`, `CHECK_PROT = 0` | Forces `WR_ACK = 1` and `WR_OUT_MAX = MAX_OUT` on `gml_top`. `LINES` and `WR_IDS`: section 5. |
-| `gml_top_xif` | `X_ID_WIDTH = 4`, `X_HARTID_WIDTH = 1`, `X_ISSUE_REGISTER_SPLIT = 1`, `OPCODE = 7'b0001011` (`custom-0`), `FUNCT7 = 7'b0000000`, `MEM_ADDR_W = 32` | Ratified CORE-V-XIF v1.0: set `X_ISSUE_REGISTER_SPLIT = 1` for decoupled issue/register pipelines (`CVA6`) and `0` for synchronized ID/EX pipelines (`CV32E40X`; reference SoC in `bench/xif/`). |
+| `gml_top_axi` | `AXI_DATA_W = 2T*K_DEPTH*8`, `MEM_ADDR_W = 32`, `BURST_BEATS = 1`, `WR_BURST_BEATS = 1`, `MAX_OUT = 16`, `ID_W = 1`, `LINES = 4`, `WR_IDS = 0`, `USER_W = 0`, `AXPROT = 3'b000`, `AXCACHE = 4'b0000`, `AXQOS = 4'b0000`, `AXREGION = 4'b0000`, `AXUSER = 0`, `CHECK_PROT = 0` | Forces `WR_ACK = 1`, `WR_OUT_MAX = MAX_OUT` and `HAS_MEM_ATTR = 1` on `gml_top`. `LINES`, `WR_IDS` and `USER_W`: section 5. |
+| `gml_top_xif` | `X_ID_WIDTH = 4`, `X_HARTID_WIDTH = 1`, `X_ISSUE_REGISTER_SPLIT = 1`, `OPCODE = 7'b0001011` (`custom-0`), `FUNCT7 = 7'b0000000`, `MEM_ADDR_W = 32` | Ratified CORE-V-XIF v1.0: set `X_ISSUE_REGISTER_SPLIT = 1` for decoupled issue/register pipelines (`CVA6`) and `0` for synchronized ID/EX pipelines (`CV32E40X`; both co-simulated in `bench/xif/`). |
 | `gml_top_rocc` | `XLEN = 64`, `OPCODE = 7'b0001011` (`custom-0`), `FUNCT7 = 7'b0000000`, `CHECK_PRIV = 0`, `MEM_ADDR_W = 32` | Rocket Custom Coprocessor (`gml.wr`, `gml.rd`, `gml_rocc_irq` via `-DGML_ROCC`; `CHECK_PRIV = 1` ignores user-mode `rocc_status_prv_i == 2'b00` writes and returns `0` on reads; reference SoC in `bench/chipyard/gemmlet/`). |
 
 ## 7. Verification and bring-up
@@ -275,12 +290,13 @@ profile's energy or area from a different configuration.
   per-channel bias, `M0` and shift, zero point and clamp, with TFLite's double rounding or, with
   `MODE[10]`, single rounding). Other activations (sigmoid, tanh, ...) and per-tensor float scales are
   left to the host.
-- The panel buffer (`PANEL_BYTES > 0`) is experimental and uses flip-flops (about `8 × PANEL_BYTES`;
-  the regression covers up to 2048 bytes, and nothing limits larger values).
+- The panel buffer (`PANEL_BYTES > 0`) instantiates `rtl/common/gml_sram_1rw.sv`: for ASIC tapeout on
+  a foundry PDK other than `sky130hd` (`GML_SRAM_SKY130`) or `asap7` (`GML_SRAM_ASAP7`), map
+  `gml_sram_1rw.sv` to your foundry's synchronous `1RW` SRAM macro (`WIDTH = 2T*K_DEPTH*8`, `DEPTH =
+  PANEL_BYTES / W`).
 - `rtl/common/gml_icg.sv` is a simulation/generic-synthesis model (`OPENROAD_CLKGATE` in ORFS) with
   `test_en_i` wired across `gml_top*`; replace `gml_icg.sv` with your foundry's technology ICG cell
   for ASIC tapeout (§2).
-- `AxUSER` is not exposed on `gml_top_axi`; tie it off in a wrapper if required.
 - Cached memory is supported for correctness; its speed depends on the SoC: on the Chipyard Rocket
   SoC a 64³ GEMM runs at 70.7% with `WR_IDS = 4` on the system bus and 24.0% with one ID on the front
   bus (section 4).

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Resumable single-commit native ORFS PPA & activity-power batch runner.
 
     python3 flow/batch.py status
@@ -64,7 +64,10 @@ def layout_status(platform: str, config: str) -> tuple[bool, str]:
     rpt_path = run_dir / "logs" / base / "6_report.json"
     rt_path = run_dir / "logs" / base / "5_2_route.json"
     synth_log = run_dir / "logs" / base / "1_2_yosys.log"
-    if not (mk_path.exists() and rpt_path.exists() and rt_path.exists() and synth_log.exists()):
+    final_dir = run_dir / "results" / base
+    final_files = [final_dir / f"6_final.{ext}" for ext in ("odb", "def", "v", "sdc", "spef")]
+    if not (mk_path.exists() and rpt_path.exists() and rt_path.exists() and synth_log.exists()
+            and all(f.exists() for f in final_files)):
         return False, "missing"
     exp_mk = ppa.config_mk(
         platform,
@@ -77,12 +80,19 @@ def layout_status(platform: str, config: str) -> tuple[bool, str]:
         return False, "stale config.mk"
     if rtl_latest_mtime() > synth_log.stat().st_mtime:
         return False, "older than rtl/"
-    m = json.loads(rpt_path.read_text())
-    rt = json.loads(rt_path.read_text())
+    try:
+        m = json.loads(rpt_path.read_text())
+        rt = json.loads(rt_path.read_text())
+        setup = m["finish__timing__setup__ws"]
+        hold = m["finish__timing__hold__ws"]
+        drc = rt["detailedroute__route__drc_errors"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False, "incomplete report"
     unit_ps = 1000.0 if ppa.PLATFORMS[platform]["unit"] == "ns" else 1.0
-    ws = m["finish__timing__setup__ws"] * unit_ps
-    drc = rt["detailedroute__route__drc_errors"]
-    return True, f"WS={ws:+.1f}ps DRC={drc}"
+    setup_ps = setup * unit_ps
+    hold_ps = hold * unit_ps
+    msg = f"S={setup_ps:+.1f}ps H={hold_ps:+.1f}ps DRC={drc}"
+    return setup_ps >= 0 and hold_ps >= 0 and drc == 0, msg
 
 
 def missing_power_workloads(platform: str, config: str) -> list[str]:
@@ -94,7 +104,9 @@ def missing_power_workloads(platform: str, config: str) -> list[str]:
     missing = []
     for wl in expected_workloads(config):
         jf = run_dir / "power" / f"{wl}.json"
-        if not jf.exists() or (odb_mtime and jf.stat().st_mtime < odb_mtime):
+        rf = jf.with_suffix(".rpt")
+        if (not jf.exists() or not rf.exists() or
+                (odb_mtime and min(jf.stat().st_mtime, rf.stat().st_mtime) < odb_mtime)):
             missing.append(wl)
     return missing
 
@@ -139,47 +151,64 @@ def run_batch(
     configs_filter: set[str] | None,
     force_collect: bool = False,
     no_collect: bool = False,
+    keep_going: bool = False,
 ) -> int:
     head_rtl = (
         flow_results.sh("git", "-C", str(ROOT), "log", "-1", "--format=%h", "--", "rtl")
         if not no_collect
         else "skip"
     )
+
+    def one(plat: str, cfg: str) -> int:
+        t0 = time.time()
+        ok_lay, lay_msg = layout_status(plat, cfg)
+        if not ok_lay:
+            print(f"\n[batch] === {plat} {cfg}: running ORFS layout ({lay_msg}) ===", flush=True)
+            rc = subprocess.run([sys.executable, str(ROOT / "flow" / "ppa.py"), "run", plat, cfg]).returncode
+            if rc != 0:
+                print(f"[batch] FAILED: ppa.py run {plat} {cfg} (exit {rc})", file=sys.stderr)
+                return rc
+            ok_lay, lay_msg = layout_status(plat, cfg)
+            if not ok_lay:
+                print(f"[batch] FAILED: {plat} {cfg} layout is not release-ready ({lay_msg})", file=sys.stderr)
+                return 1
+        print(f"[batch] {plat} {cfg}: layout ready ({lay_msg})", flush=True)
+
+        miss = missing_power_workloads(plat, cfg)
+        if miss:
+            print(f"[batch] {plat} {cfg}: running power on {len(miss)} workload(s): {' '.join(miss)}", flush=True)
+            rc = subprocess.run([sys.executable, str(ROOT / "flow" / "power.py"), plat, cfg, *miss]).returncode
+            if rc != 0:
+                print(f"[batch] FAILED: power.py {plat} {cfg} (exit {rc})", file=sys.stderr)
+                return rc
+
+        if not no_collect:
+            rec_state = record_status(plat, cfg, head_rtl)
+            if not rec_state.startswith("CURRENT"):
+                cmd = [sys.executable, str(ROOT / "flow" / "results.py"), "collect", plat, cfg]
+                if force_collect:
+                    cmd.append("--force")
+                rc = subprocess.run(cmd).returncode
+                if rc != 0:
+                    print(f"[batch] FAILED: results.py collect {plat} {cfg} (exit {rc})", file=sys.stderr)
+                    return rc
+        dt = time.time() - t0
+        print(f"[batch] {plat} {cfg}: complete in {dt:.1f}s", flush=True)
+        return 0
+
+    failed: list[str] = []
     for plat in platforms:
         for cfg in BATCH[plat]:
             if configs_filter and cfg not in configs_filter:
                 continue
-            t0 = time.time()
-            ok_lay, lay_msg = layout_status(plat, cfg)
-            if not ok_lay:
-                print(f"\n[batch] === {plat} {cfg}: running ORFS layout ({lay_msg}) ===", flush=True)
-                rc = subprocess.run([sys.executable, str(ROOT / "flow" / "ppa.py"), "run", plat, cfg]).returncode
-                if rc != 0:
-                    print(f"[batch] FAILED: ppa.py run {plat} {cfg} (exit {rc})", file=sys.stderr)
+            rc = one(plat, cfg)
+            if rc:
+                if not keep_going:
                     return rc
-                ok_lay, lay_msg = layout_status(plat, cfg)
-            print(f"[batch] {plat} {cfg}: layout ready ({lay_msg})", flush=True)
-
-            miss = missing_power_workloads(plat, cfg)
-            if miss:
-                print(f"[batch] {plat} {cfg}: running power on {len(miss)} workload(s): {' '.join(miss)}", flush=True)
-                rc = subprocess.run([sys.executable, str(ROOT / "flow" / "power.py"), plat, cfg, *miss]).returncode
-                if rc != 0:
-                    print(f"[batch] FAILED: power.py {plat} {cfg} (exit {rc})", file=sys.stderr)
-                    return rc
-
-            if not no_collect:
-                rec_state = record_status(plat, cfg, head_rtl)
-                if not rec_state.startswith("CURRENT"):
-                    cmd = [sys.executable, str(ROOT / "flow" / "results.py"), "collect", plat, cfg]
-                    if force_collect:
-                        cmd.append("--force")
-                    rc = subprocess.run(cmd).returncode
-                    if rc != 0:
-                        print(f"[batch] FAILED: results.py collect {plat} {cfg} (exit {rc})", file=sys.stderr)
-                        return rc
-            dt = time.time() - t0
-            print(f"[batch] {plat} {cfg}: complete in {dt:.1f}s", flush=True)
+                failed.append(f"{plat} {cfg}")
+    if failed:
+        print(f"[batch] done with {len(failed)} failure(s): {', '.join(failed)}", file=sys.stderr, flush=True)
+        return 1
     return 0
 
 
@@ -190,13 +219,16 @@ def main() -> int:
     ap.add_argument("--configs", nargs="+", help="restrict to specific config names")
     ap.add_argument("--force", action="store_true", help="pass --force to results.py collect")
     ap.add_argument("--no-collect", action="store_true", help="run layout and power only (collect on primary host)")
+    ap.add_argument("--keep-going", action="store_true",
+                    help="after a failed config, continue with the next one; exit 1 at the end if any failed")
     args = ap.parse_args()
 
     platforms = [args.platform] if args.platform else list(BATCH)
     cfg_filter = set(args.configs) if args.configs else None
     if args.cmd == "status":
         return print_status(platforms, cfg_filter)
-    return run_batch(platforms, cfg_filter, force_collect=args.force, no_collect=args.no_collect)
+    return run_batch(platforms, cfg_filter, force_collect=args.force, no_collect=args.no_collect,
+                     keep_going=args.keep_going)
 
 
 if __name__ == "__main__":

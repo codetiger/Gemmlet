@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 
 name: CI
 
@@ -54,6 +54,7 @@ jobs:
       - run: |
           python tools/check_spdx.py
           python tools/check_version.py
+          python tools/check_packaging.py
 
   model-results-up-to-date:
     name: Generated results & layout lock match

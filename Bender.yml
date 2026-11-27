@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 package:
   name: gemmlet
   authors:
     - "Harishankar Narayanan"
-  version: 0.2.0
+  version: 0.3.0
 
 sources:
   - rtl/core/gml_pkg.sv

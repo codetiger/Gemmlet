@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
-"""Gate-level zero-delay and post-route SDF timing-annotated power cross-check (`flow/gl_power_check.py`).
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+"""Gate-level and post-route-delay power cross-check (`flow/gl_power_check.py`).
 
     python3 flow/gl_power_check.py sky130hd [--config t8_cpa] [gemm64 fcae_fc640_128]
 
@@ -11,14 +11,13 @@ the exact same cycle-by-cycle input stimulus (verified bit-exact at every cycle 
 
   1. `rtl_saif` (`flow/power.py`): RTL Verilator SAIF + register/ICG pin annotation (OpenSTA
      propagates activity onto unnamed `_1234_` combinational nets).
-  2. `gl_zero`: Routed `6_final.v` simulated with SkyWater functional cells at `#0` delay in
-     Verilator (`--trace-saif --trace-underscore`), annotating 100% of internal routed nets directly
-     without probabilistic propagation.
-  3. `gl_sdf`: Routed `6_final.v` annotated with post-route cell + interconnect `(rise, fall)`
-     delays extracted by OpenSTA `write_sdf` from `6_final.odb` + `6_final.spef` (`1 ps` resolution
-     in Icarus Verilog `iverilog`/`vvp`), capturing combinational glitch/hazard switching in the
-     9x9 multiplier array (`array_mult`) and 32-bit CPA (`array_acc`), converted from 1 ps VCD to
-     SAIF and evaluated in OpenSTA on the same `6_final.odb` + `6_final.spef`.
+  2. `gl_zero`: Routed `6_final.v` simulated with zero-delay combinational SkyWater functional
+     cells in Icarus Verilog (`iverilog`/`vvp`); the sequential model uses 50 ps clock-to-Q to
+     avoid clock/data races. A 1 ps VCD is converted to SAIF.
+  3. `gl_sdf`: Routed `6_final.v` simulated with an inertial rise/fall output delay per cell,
+     derived from the maximum IOPATH delays in OpenSTA's post-route SDF. This approximates
+     glitch switching; it is not full path-specific SDF back-annotation. The VCD is converted
+     to SAIF and evaluated in OpenSTA on the same `6_final.odb` + `6_final.spef`.
 """
 from __future__ import annotations
 
@@ -39,7 +38,7 @@ sys.path.insert(0, str(ROOT / "model"))
 
 import ppa  # noqa: E402
 from activity import WORKLOADS, model_params  # noqa: E402
-from gemmlet.core import Params, build_gemm, run_gemm  # noqa: E402
+from gemmlet.core import Params, build_gemm, read_c, run_gemm  # noqa: E402
 from power import block_power, parse_total_power  # noqa: E402
 
 
@@ -63,8 +62,12 @@ def sky130_cell_models() -> tuple[Path, Path]:
 
 def write_sdf(platform: str, config: str, out_dir: Path) -> Path:
     sdf = out_dir / "6_final.sdf"
-    if sdf.exists():
+    base = ROOT / ppa.work_dir(platform, config, native=True) / "results" / platform / f"gml_{config}" / "base"
+    inputs = [base / "6_final.odb", base / "6_final.spef", base / "6_final.sdc"]
+    # reuse only an SDF written from this layout (a rerun of the flow leaves the old one behind)
+    if sdf.exists() and sdf.stat().st_mtime > max(f.stat().st_mtime for f in inputs):
         return sdf
+    sdf.unlink(missing_ok=True)
     tcl = out_dir / "write_sdf.tcl"
     tcl.write_text(
         "source $::env(SCRIPTS_DIR)/load.tcl\n"
@@ -164,27 +167,31 @@ def build_sdf_delayed_netlist(clean_netlist: str, delays_ps: dict[str, tuple[int
         return f"{indent}{master} {raw_inst} ({new_pins});\n" + "\n".join(assigns)
 
     body = _CELL_INST_RE.sub(repl, clean_netlist)
-    idx_end = body.rfind("endmodule")
-    out = "`timescale 1ps/1ps\n" + body[:idx_end] + "\n".join(extra_wires) + "\nendmodule\n"
+    # declare the delay wires before their first use (Icarus rejects a later declaration)
+    first = _CELL_INST_RE.search(body)
+    at = first.start() if first else body.rfind("endmodule")
+    out = "`timescale 1ps/1ps\n" + body[:at] + "\n".join(extra_wires) + "\n" + body[at:]
     return out, annotated
 
 
-def build_workload_image(config: str, workload: str) -> tuple[np.ndarray, bytes]:
+def build_workload_image(config: str, workload: str) -> tuple[np.ndarray, bytes, dict, np.ndarray]:
     w = WORKLOADS[workload]
     mp = model_params(ppa.CONFIGS[config], config)
     p = Params(**mp, mem_latency=w.get("lat", 2))
     rng = np.random.default_rng(w.get("seed", 1))
     a = rng.integers(-128, 128, size=(w["m"], w["k"]), dtype=np.int8)
     b = rng.integers(-128, 128, size=(w["k"], w["n"]), dtype=np.int8)
-    mem0, prog, _ = build_gemm(a, b, p)
-    run_gemm(a, b, p)
-    return mem0, prog
+    mem0, prog, layout = build_gemm(a, b, p)
+    expected_c, stats = run_gemm(a, b, p)
+    if stats.error:
+        raise RuntimeError(f"[gl-power] model stopped with error {stats.error} on {workload}")
+    return mem0, prog, layout, expected_c
 
 
 def record_rtl_stimulus(config: str, workload: str, out_dir: Path) -> tuple[Path, int]:
     """Run RTL `gml_top` in Verilator and write per-cycle input/golden-output hex stimulus."""
     stim = out_dir / f"stim_{workload}.txt"
-    mem0, prog = build_workload_image(config, workload)
+    mem0, prog, layout, expected_c = build_workload_image(config, workload)
     mem_bin = out_dir / f"mem_{workload}.bin"
     prog_bin = out_dir / f"prog_{workload}.bin"
     mem_bin.write_bytes(mem0.tobytes())
@@ -192,8 +199,7 @@ def record_rtl_stimulus(config: str, workload: str, out_dir: Path) -> tuple[Path
     prog_bin.write_bytes(padded_prog)
 
     cpp = out_dir / "capture_rtl.cpp"
-    cpp.write_text(
-        r"""
+    cpp_src = r"""
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -216,6 +222,7 @@ int main(int argc, char **argv) {
   std::fclose(fp);
 
   FILE *fo = std::fopen(argv[3], "w");
+  if (!fo) { std::perror("stimulus output"); return 2; }
   auto *dut = new Vgml_top;
   dut->clk_i = 0; dut->rst_ni = 0;
   dut->reg_req_i = 0; dut->reg_addr_i = 0; dut->reg_we_i = 0; dut->reg_be_i = 0xF; dut->reg_wdata_i = 0;
@@ -230,11 +237,12 @@ int main(int argc, char **argv) {
   auto step = [&]() {
     dut->eval();
     // Write one stimulus line: inputs then expected outputs before posedge
-    std::fprintf(fo, "%d %d %03x %d %08x %d %08x %08x %08x %08x | %d %08x %d %04x %08x %08x %08x %08x %d\n",
+    std::fprintf(fo, "%d %d %03x %d %08x %d %08x %08x %08x %08x | %d %08x %d %08x %04x %08x %08x %08x %08x %d %d %08x\n",
       dut->rst_ni, dut->reg_req_i, dut->reg_addr_i, dut->reg_we_i, dut->reg_wdata_i,
       dut->rd_rvalid_i, dut->rd_rdata_i[3], dut->rd_rdata_i[2], dut->rd_rdata_i[1], dut->rd_rdata_i[0],
-      dut->rd_req_o, dut->rd_addr_o, dut->wr_req_o, dut->wr_be_o,
-      dut->wr_wdata_o[3], dut->wr_wdata_o[2], dut->wr_wdata_o[1], dut->wr_wdata_o[0], dut->irq_o);
+      dut->rd_req_o, dut->rd_addr_o, dut->wr_req_o, dut->wr_addr_o, dut->wr_be_o,
+      dut->wr_wdata_o[3], dut->wr_wdata_o[2], dut->wr_wdata_o[1], dut->wr_wdata_o[0], dut->irq_o,
+      dut->reg_rvalid_o, dut->reg_rdata_o);
 
     bool next_rd = dut->rd_req_o != 0;
     uint32_t next_rdata[4] = {0, 0, 0, 0};
@@ -275,25 +283,50 @@ int main(int argc, char **argv) {
   dut->reg_req_i = 1; dut->reg_we_i = 1; dut->reg_addr_i = 0x008; dut->reg_wdata_i = 1;
   step();
   dut->reg_req_i = 0; dut->reg_we_i = 0;
+  bool complete = false;
+  uint32_t final_status = 0;
   for (int poll = 0; poll < 200000; poll++) {
     dut->reg_req_i = 1; dut->reg_we_i = 0; dut->reg_addr_i = 0x00C;
     step();
     dut->reg_req_i = 0;
     step();
-    if ((dut->reg_rdata_o & 0x11u) == 0) break;
+    final_status = dut->reg_rdata_o;
+    // BUSY can drop one register-read cycle before the sticky DONE bit becomes visible.
+    if ((final_status & 0x02u) && (final_status & 0x11u) == 0) {
+      complete = true;
+      break;
+    }
+  }
+  if (!complete || (final_status & 0x1fu) != 0x02u) {
+    std::fprintf(stderr, "[gl-power] RTL did not complete legally: status=%08x cycles=%d\n",
+                 final_status, total_cycles);
+    std::fclose(fo);
+    delete dut;
+    return 3;
   }
   for (int i = 0; i < 4; i++) step();
+  FILE *fc = std::fopen(argv[4], "wb");
+  if (!fc) { std::perror("result memory output"); std::fclose(fo); delete dut; return 2; }
+  if (std::fwrite(mem.data(), 1, mem.size(), fc) != mem.size()) {
+    std::perror("result memory write"); std::fclose(fc); std::fclose(fo); delete dut; return 2;
+  }
+  std::fclose(fc);
   std::fclose(fo);
   delete dut;
   std::printf("%d\n", total_cycles);
   return 0;
 }
 """
-    )
+    if not cpp.exists() or cpp.read_text() != cpp_src:
+        cpp.write_text(cpp_src)
     obj = out_dir / "obj_rtl"
-    if not (obj / "Vgml_top").exists():
-        rtl_files = [str(ROOT / f) for f in (ROOT / "rtl" / "files.f").read_text().split() if not f.startswith("rtl/adapters/")]
-        params = [f"-G{k}={v}" for k, v in ppa.CONFIGS[config].items()]
+    rtl_files = [str(ROOT / f) for f in (ROOT / "rtl" / "files.f").read_text().split() if not f.startswith("rtl/adapters/")]
+    params = [f"-G{k}={v}" for k, v in ppa.CONFIGS[config].items()]
+    exe = obj / "Vgml_top"
+    stamp = out_dir / "capture_rtl.params.json"
+    signature = json.dumps(ppa.CONFIGS[config], sort_keys=True)
+    if (not exe.exists() or not stamp.exists() or stamp.read_text() != signature or
+            exe.stat().st_mtime < max(Path(f).stat().st_mtime for f in [str(cpp), *rtl_files])):
         subprocess.run(
             [
                 "verilator", "--cc", "--exe", "--build", "-j", "6",
@@ -304,111 +337,135 @@ int main(int argc, char **argv) {
             check=True,
             stdout=subprocess.DEVNULL,
         )
-    out = subprocess.run([str(obj / "Vgml_top"), str(mem_bin), str(prog_bin), str(stim)],
-                         capture_output=True, text=True, check=True).stdout.strip()
+        stamp.write_text(signature)
+    mem_out = out_dir / f"result_{workload}.bin"
+    capture = subprocess.run([str(exe), str(mem_bin), str(prog_bin), str(stim), str(mem_out)],
+                             capture_output=True, text=True)
+    if capture.returncode:
+        raise RuntimeError(f"[gl-power] RTL capture failed for {workload}: {capture.stderr.strip()}")
+    out = capture.stdout.strip()
+    actual_c = read_c(np.fromfile(mem_out, dtype=np.uint8), layout)
+    np.testing.assert_array_equal(actual_c, expected_c,
+                                  err_msg=f"[gl-power] RTL C differs from model for {workload}")
     return stim, int(out.splitlines()[-1])
 
 
-def run_gl_zero(clean_v: Path, stim: Path, out_dir: Path, workload: str, period_ps: float) -> Path:
+def run_gl_iverilog(netlist_v: Path, stim: Path, out_dir: Path, workload: str, mode: str) -> Path:
+    iverilog = find_oss_tool("iverilog")
+    vvp = find_oss_tool("vvp")
     prim, cells = sky130_cell_models()
-    cpp = out_dir / "replay_gl_zero.cpp"
-    cpp.write_text(
-        r"""
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include "Vgml_top.h"
-#include "verilated.h"
-#include "verilated_saif_c.h"
+    prim_init = out_dir / "sky130_hd_primitives_init0.v"
+    if not prim_init.exists():
+        prim_init.write_text(prim.read_text().replace("    reg Q;\n", "    reg Q;\n    initial Q = 0;\n"))
 
-int main(int argc, char **argv) {
-  Verilated::traceEverOn(true);
-  auto *dut = new Vgml_top;
-  auto *tfp = new VerilatedSaifC;
-  dut->trace(tfp, 99);
-  tfp->open(argv[2]);
+    tb_v = out_dir / f"tb_{mode}.sv"
+    tb_v.write_text(
+        r'''`timescale 1ps/1ps
+module tb;
+  reg clk_i = 0, rst_ni = 0, reg_req_i = 0, reg_we_i = 0, rd_rvalid_i = 0;
+  reg [11:0] reg_addr_i = 0;
+  reg [31:0] reg_wdata_i = 0;
+  reg [127:0] rd_rdata_i = 0;
+  wire reg_gnt_o, reg_rvalid_o, irq_o, rd_req_o, wr_req_o, flush_o;
+  wire [31:0] reg_rdata_o, rd_addr_o, wr_addr_o;
+  wire [15:0] wr_be_o, mem_attr_o;
+  wire [127:0] wr_wdata_o;
+  wire [0:0] mem_user_o;
 
-  FILE *fi = std::fopen(argv[1], "r");
-  dut->clk_i = 0; dut->reg_be_i = 0xF; dut->rd_gnt_i = 1; dut->wr_gnt_i = 1;
-  dut->wr_done_i = 0; dut->bus_err_i = 0; dut->ext_pending_i = 0; dut->test_en_i = 0;
+  gml_top dut (
+    .clk_i(clk_i), .rst_ni(rst_ni),
+    .reg_req_i(reg_req_i), .reg_gnt_o(reg_gnt_o), .reg_addr_i(reg_addr_i),
+    .reg_we_i(reg_we_i), .reg_be_i(4'hf), .reg_wdata_i(reg_wdata_i),
+    .reg_rvalid_o(reg_rvalid_o), .reg_rdata_o(reg_rdata_o), .irq_o(irq_o),
+    .rd_req_o(rd_req_o), .rd_addr_o(rd_addr_o), .rd_gnt_i(1'b1),
+    .rd_rvalid_i(rd_rvalid_i), .rd_rdata_i(rd_rdata_i),
+    .wr_req_o(wr_req_o), .wr_addr_o(wr_addr_o), .wr_be_o(wr_be_o), .wr_wdata_o(wr_wdata_o),
+    .wr_gnt_i(1'b1), .wr_done_i(1'b0), .bus_err_i(1'b0), .flush_o(flush_o),
+    .mem_attr_o(mem_attr_o), .mem_user_o(mem_user_o), .ext_pending_i(1'b0), .test_en_i(1'b0)
+  );
 
-  uint64_t t_ps = 0;
-  int cyc = 0, errs = 0;
-  int rst, rreq, rwe, rrv, exp_rdr, exp_wrr, exp_irq;
-  unsigned raddr, rwdata, rd3, rd2, rd1, rd0, exp_rda, exp_wbe, ew3, ew2, ew1, ew0;
-  while (std::fscanf(fi, "%d %d %x %d %x %d %x %x %x %x | %d %x %d %x %x %x %x %x %d\n",
-         &rst, &rreq, &raddr, &rwe, &rwdata, &rrv, &rd3, &rd2, &rd1, &rd0,
-         &exp_rdr, &exp_rda, &exp_wrr, &exp_wbe, &ew3, &ew2, &ew1, &ew0, &exp_irq) == 19) {
-    dut->rst_ni = rst; dut->reg_req_i = rreq; dut->reg_addr_i = raddr; dut->reg_we_i = rwe;
-    dut->reg_wdata_i = rwdata; dut->rd_rvalid_i = rrv;
-    dut->rd_rdata_i[3] = rd3; dut->rd_rdata_i[2] = rd2; dut->rd_rdata_i[1] = rd1; dut->rd_rdata_i[0] = rd0;
-    dut->eval();
-    if (rst && cyc > 6) {
-      if (dut->rd_req_o != exp_rdr || dut->wr_req_o != exp_wrr || dut->irq_o != exp_irq ||
-          (exp_wrr && (dut->wr_wdata_o[0] != ew0 || dut->wr_wdata_o[1] != ew1 ||
-                       dut->wr_wdata_o[2] != ew2 || dut->wr_wdata_o[3] != ew3))) {
-        errs++;
-      }
-    }
-    tfp->dump(t_ps); t_ps += 5000;
-    dut->clk_i = 1; dut->eval();
-    tfp->dump(t_ps); t_ps += 5000;
-    dut->clk_i = 0; dut->eval();
-    cyc++;
-  }
-  std::fclose(fi);
-  tfp->close();
-  delete tfp;
-  delete dut;
-  std::printf("gl_zero cycles=%d mismatches=%d\n", cyc, errs);
-  return errs ? 1 : 0;
-}
-"""
+  integer fd, rc, cyc, errs;
+  integer rst, rreq, rwe, rrv, exp_rdr, exp_wrr, exp_irq, exp_regv;
+  reg [31:0] raddr, rwdata, rd3, rd2, rd1, rd0, exp_rda, exp_wra, exp_wbe;
+  reg [31:0] ew3, ew2, ew1, ew0, exp_regdata;
+  reg [1023:0] stim_file, vcd_file;
+
+  initial begin
+    if (!$value$plusargs("stim=%s", stim_file)) $finish;
+    if (!$value$plusargs("vcd=%s", vcd_file)) $finish;
+    $dumpfile(vcd_file);
+    $dumpvars(1, tb.dut);
+    fd = $fopen(stim_file, "r");
+    cyc = 0; errs = 0;
+    while (!$feof(fd)) begin
+      rc = $fscanf(fd, "%d %d %x %d %x %d %x %x %x %x | %d %x %d %x %x %x %x %x %x %d %d %x\n",
+                   rst, rreq, raddr, rwe, rwdata, rrv, rd3, rd2, rd1, rd0,
+                   exp_rdr, exp_rda, exp_wrr, exp_wra, exp_wbe, ew3, ew2, ew1, ew0,
+                   exp_irq, exp_regv, exp_regdata);
+      if (rc == 22) begin
+        rst_ni = rst; reg_req_i = rreq; reg_addr_i = raddr[11:0]; reg_we_i = rwe;
+        reg_wdata_i = rwdata; rd_rvalid_i = rrv; rd_rdata_i = {rd3, rd2, rd1, rd0};
+        #4900;
+        if (rst && cyc > 6) begin
+          if (rd_req_o !== exp_rdr[0] || wr_req_o !== exp_wrr[0] || irq_o !== exp_irq[0] ||
+              reg_rvalid_o !== exp_regv[0] ||
+              (exp_rdr[0] && rd_addr_o !== exp_rda) ||
+              (exp_wrr[0] && (wr_addr_o !== exp_wra || wr_be_o !== exp_wbe[15:0] ||
+                              wr_wdata_o !== {ew3, ew2, ew1, ew0})) ||
+              (exp_regv[0] && reg_rdata_o !== exp_regdata)) begin
+            if (errs < 5)
+              $display("mismatch cyc=%0d rd=%b/%0d addr=%h/%h wr=%b/%0d addr=%h/%h be=%h/%h irq=%b/%0d regv=%b/%0d regdata=%h/%h",
+                       cyc, rd_req_o, exp_rdr, rd_addr_o, exp_rda, wr_req_o, exp_wrr,
+                       wr_addr_o, exp_wra, wr_be_o, exp_wbe, irq_o, exp_irq,
+                       reg_rvalid_o, exp_regv, reg_rdata_o, exp_regdata);
+            errs = errs + 1;
+          end
+        end
+        #100;
+        clk_i = 1;
+        #5000;
+        clk_i = 0;
+        cyc = cyc + 1;
+      end
+    end
+    $fclose(fd);
+    $display("%s cycles=%0d mismatches=%0d", ''' + f'"{mode}"' + r''', cyc, errs);
+    if (errs != 0) $fatal(1, "gate-level mismatch");
+    $finish;
+  end
+endmodule
+'''
     )
-    obj = out_dir / "obj_gl_zero"
-    if not (obj / "Vgml_top").exists():
+    vvp_bin = out_dir / f"sim_{mode}.vvp"
+    if not vvp_bin.exists() or vvp_bin.stat().st_mtime < max(netlist_v.stat().st_mtime, prim_init.stat().st_mtime):
         subprocess.run(
             [
-                "verilator", "--cc", "--exe", "--build", "-j", "6",
-                "-Wno-fatal", "-Wno-lint", "-Wno-style", "-Wno-UNOPTFLAT",
-                "--timescale", "1ps/1ps", "--trace-saif", "--trace-underscore",
-                "-DFUNCTIONAL", "-DUNIT_DELAY=#0",
-                "--top-module", "gml_top", "-Mdir", str(obj),
-                str(prim), str(cells), str(clean_v), str(cpp), "-o", str(obj / "Vgml_top"),
+                # gl_zero: zero-delay gates, but a 50 ps clock-to-Q on the sequential UDPs so flops on
+                # buffered / gated clocks do not race their data in the same time step
+                iverilog, "-g2012", "-DFUNCTIONAL", "-DUNIT_DELAY=" + ("#0.05" if mode == "gl_zero" else "#0"),
+                "-s", "tb", "-o", str(vvp_bin),
+                str(prim_init), str(cells), str(netlist_v), str(tb_v),
             ],
             check=True,
-            stdout=subprocess.DEVNULL,
         )
-    raw_saif = out_dir / f"gl_zero_{workload}.raw.saif"
-    subprocess.run([str(obj / "Vgml_top"), str(stim), str(raw_saif)], check=True)
-    flat_saif = out_dir / f"gl_zero_{workload}.saif"
-    # Extract INSTANCE gml_top directly
-    lines = raw_saif.read_text().splitlines()
-    head = next(i for i, l in enumerate(lines) if l.lstrip().startswith("(INSTANCE "))
-    out, keep, depth = lines[:head], False, 0
-    for line in lines[head:]:
-        s = line.strip()
-        if not keep and s == "(INSTANCE gml_top":
-            keep, depth = True, 1
-            out.append(" (INSTANCE gml_top")
-        elif keep:
-            out.append(line)
-            if s.startswith("(") and not s.endswith(")"):
-                depth += 1
-            elif s == ")":
-                depth -= 1
-                if depth == 0:
-                    keep = False
-    out.append(")")
-    flat_saif.write_text("\n".join(out) + "\n")
-    raw_saif.unlink(missing_ok=True)
-    return flat_saif
+    vcd = out_dir / f"{mode}_{workload}.vcd"
+    subprocess.run([vvp, str(vvp_bin), f"+stim={stim}", f"+vcd={vcd}"], check=True)
+    saif = out_dir / f"{mode}_{workload}.saif"
+    n_nets, n_tog = vcd_to_saif(vcd, saif)
+    vcd.unlink(missing_ok=True)
+    print(f"[gl-power] {workload} {mode}: converted {n_nets} routed nets ({n_tog:,} total toggles)", flush=True)
+    return saif
+
+
+def run_gl_zero(clean_v: Path, stim: Path, out_dir: Path, workload: str, period_ps: float) -> Path:
+    return run_gl_iverilog(clean_v, stim, out_dir, workload, "gl_zero")
 
 
 def vcd_to_saif(vcd_path: Path, saif_path: Path, scope_name: str = "gml_top") -> tuple[int, int]:
     """Stream-convert a 1 ps VCD of `tb.dut` (`gml_top`) into an IEEE SAIF with exact T0/T1/TC
     including sub-cycle combinational glitches."""
-    id_to_names: dict[str, list[str]] = {}
+    id_to_names: dict[str, list] = {}     # names; (bus, bit) for a bit of a vector port
+    vec_bits: dict[str, list[str]] = {}   # VCD code of a vector -> per-bit codes, MSB first
     in_dut = False
     scope_depth = 0
 
@@ -434,11 +491,19 @@ def vcd_to_saif(vcd_path: Path, saif_path: Path, scope_name: str = "gml_top") ->
                 width = int(parts[2])
                 code = parts[3]
                 name = parts[4]
+                if name.startswith("__dly_"):
+                    continue
+                rng = parts[5] if len(parts) >= 6 and parts[5].startswith("[") else ""
                 if width == 1:
-                    if len(parts) >= 6 and parts[5].startswith("[") and parts[5] != "$end":
-                        name = f"{name}{parts[5]}"
-                    if not name.startswith("__dly_"):
-                        id_to_names.setdefault(code, []).append(name)
+                    id_to_names.setdefault(code, []).append(f"{name}{rng}")
+                else:
+                    # a vector (the top-level ports): one bit-net per bit, MSB first in the value
+                    m = re.fullmatch(r"\[(\d+):(\d+)\]", rng)
+                    msb, lsb = (int(m.group(1)), int(m.group(2))) if m else (width - 1, 0)
+                    step = -1 if msb >= lsb else 1
+                    vec_bits[code] = [f"{code}#{i}" for i in range(width)]
+                    for i, b in enumerate(range(msb, lsb + step, step)):
+                        id_to_names.setdefault(f"{code}#{i}", []).append((name, b))
             elif line.startswith("$enddefinitions"):
                 break
 
@@ -449,6 +514,20 @@ def vcd_to_saif(vcd_path: Path, saif_path: Path, scope_name: str = "gml_top") ->
         cur_t = 0
         last_chg: dict[str, int] = {c: 0 for c in id_to_names}
 
+        def change(code: str, val: str) -> None:
+            prev = state[code]
+            if val == prev:
+                return
+            dt = cur_t - last_chg[code]
+            if prev == "0":
+                t0[code] += dt
+            elif prev == "1":
+                t1[code] += dt
+            if prev in ("0", "1") and val in ("0", "1"):
+                tc[code] += 1
+            state[code] = val
+            last_chg[code] = cur_t
+
         for raw in f:
             s = raw.strip()
             if not s or s.startswith("$"):
@@ -457,20 +536,18 @@ def vcd_to_saif(vcd_path: Path, saif_path: Path, scope_name: str = "gml_top") ->
                 cur_t = int(s[1:])
                 continue
             if s[0] in "01xXzZ":
-                val = s[0].lower()
-                code = s[1:]
-                if code not in state:
-                    continue
-                prev = state[code]
-                dt = cur_t - last_chg[code]
-                if prev == "0":
-                    t0[code] += dt
-                elif prev == "1":
-                    t1[code] += dt
-                if prev in ("0", "1") and val in ("0", "1") and val != prev:
-                    tc[code] += 1
-                state[code] = val
-                last_chg[code] = cur_t
+                if s[1:] in state:
+                    change(s[1:], s[0].lower())
+            elif s[0] in "bB":
+                bits, code = s[1:].split()
+                if code in vec_bits:
+                    codes = vec_bits[code]
+                    bits = bits.lower()
+                    # VCD drops leading zeros (or extends a leading x/z)
+                    fill = bits[0] if bits[0] in "xz" else "0"
+                    bits = bits.rjust(len(codes), fill)[-len(codes):]
+                    for c, v in zip(codes, bits):
+                        change(c, v)
 
     duration = max(cur_t, 1)
     for code, prev in state.items():
@@ -480,9 +557,12 @@ def vcd_to_saif(vcd_path: Path, saif_path: Path, scope_name: str = "gml_top") ->
         elif prev == "1":
             t1[code] += dt
 
-    def esc_saif(n: str) -> str:
-        n = n.lstrip("\\")
-        return n.replace("[", "\\[").replace("]", "\\]").replace(".", "\\.")
+    def esc_saif(n) -> str:
+        if isinstance(n, tuple):                 # bus bit: the index stays a SAIF index
+            return f"{esc_saif(n[0])}[{n[1]}]"
+        # an escaped Verilog name may hold any character (Yosys keeps source paths in some, with
+        # `/`, the SAIF divider): escape everything outside a plain identifier
+        return re.sub(r"([^A-Za-z0-9_])", r"\\\1", n.lstrip("\\"))
 
     net_lines = []
     total_toggles = 0
@@ -513,94 +593,7 @@ def vcd_to_saif(vcd_path: Path, saif_path: Path, scope_name: str = "gml_top") ->
 
 
 def run_gl_sdf(sdf_v: Path, stim: Path, out_dir: Path, workload: str) -> Path:
-    iverilog = find_oss_tool("iverilog")
-    vvp = find_oss_tool("vvp")
-    prim, cells = sky130_cell_models()
-
-    tb_v = out_dir / "tb_gl_sdf.sv"
-    tb_v.write_text(
-        r"""`timescale 1ps/1ps
-module tb;
-  reg clk_i = 0, rst_ni = 0, reg_req_i = 0, reg_we_i = 0, rd_rvalid_i = 0;
-  reg [11:0] reg_addr_i = 0;
-  reg [31:0] reg_wdata_i = 0;
-  reg [127:0] rd_rdata_i = 0;
-  wire reg_gnt_o, reg_rvalid_o, irq_o, rd_req_o, wr_req_o, flush_o;
-  wire [31:0] reg_rdata_o, rd_addr_o, wr_addr_o;
-  wire [15:0] wr_be_o, mem_attr_o;
-  wire [127:0] wr_wdata_o;
-  wire [0:0] mem_user_o;
-
-  gml_top dut (
-    .clk_i(clk_i), .rst_ni(rst_ni),
-    .reg_req_i(reg_req_i), .reg_gnt_o(reg_gnt_o), .reg_addr_i(reg_addr_i),
-    .reg_we_i(reg_we_i), .reg_be_i(4'hf), .reg_wdata_i(reg_wdata_i),
-    .reg_rvalid_o(reg_rvalid_o), .reg_rdata_o(reg_rdata_o), .irq_o(irq_o),
-    .rd_req_o(rd_req_o), .rd_addr_o(rd_addr_o), .rd_gnt_i(1'b1),
-    .rd_rvalid_i(rd_rvalid_i), .rd_rdata_i(rd_rdata_i),
-    .wr_req_o(wr_req_o), .wr_addr_o(wr_addr_o), .wr_be_o(wr_be_o), .wr_wdata_o(wr_wdata_o),
-    .wr_gnt_i(1'b1), .wr_done_i(1'b0), .bus_err_i(1'b0), .flush_o(flush_o),
-    .mem_attr_o(mem_attr_o), .mem_user_o(mem_user_o), .ext_pending_i(1'b0), .test_en_i(1'b0)
-  );
-
-  integer fd, rc, cyc, errs;
-  integer rst, rreq, rwe, rrv, exp_rdr, exp_wrr, exp_irq;
-  reg [31:0] raddr, rwdata, rd3, rd2, rd1, rd0, exp_rda, exp_wbe, ew3, ew2, ew1, ew0;
-  reg [1023:0] stim_file, vcd_file;
-
-  initial begin
-    if (!$value$plusargs("stim=%s", stim_file)) $finish;
-    if (!$value$plusargs("vcd=%s", vcd_file)) $finish;
-    $dumpfile(vcd_file);
-    $dumpvars(1, tb.dut);
-    fd = $fopen(stim_file, "r");
-    cyc = 0; errs = 0;
-    while (!$feof(fd)) begin
-      rc = $fscanf(fd, "%d %d %x %d %x %d %x %x %x %x | %d %x %d %x %x %x %x %x %d\n",
-                   rst, rreq, raddr, rwe, rwdata, rrv, rd3, rd2, rd1, rd0,
-                   exp_rdr, exp_rda, exp_wrr, exp_wbe, ew3, ew2, ew1, ew0, exp_irq);
-      if (rc == 19) begin
-        rst_ni = rst; reg_req_i = rreq; reg_addr_i = raddr[11:0]; reg_we_i = rwe;
-        reg_wdata_i = rwdata; rd_rvalid_i = rrv; rd_rdata_i = {rd3, rd2, rd1, rd0};
-        #4900;
-        if (rst && cyc > 6) begin
-          if (rd_req_o !== exp_rdr[0] || wr_req_o !== exp_wrr[0] || irq_o !== exp_irq[0] ||
-              (exp_wrr[0] && wr_wdata_o !== {ew3, ew2, ew1, ew0})) begin
-            errs = errs + 1;
-          end
-        end
-        #100;
-        clk_i = 1;
-        #5000;
-        clk_i = 0;
-        cyc = cyc + 1;
-      end
-    end
-    $fclose(fd);
-    $display("gl_sdf cycles=%0d mismatches=%0d", cyc, errs);
-    if (errs != 0) $fatal(1, "gl_sdf mismatch");
-    $finish;
-  end
-endmodule
-"""
-    )
-    vvp_bin = out_dir / "sim_gl_sdf.vvp"
-    if not vvp_bin.exists():
-        subprocess.run(
-            [
-                iverilog, "-g2012", "-DFUNCTIONAL", "-DUNIT_DELAY=#0",
-                "-s", "tb", "-o", str(vvp_bin),
-                str(prim), str(cells), str(sdf_v), str(tb_v),
-            ],
-            check=True,
-        )
-    vcd = out_dir / f"gl_sdf_{workload}.vcd"
-    subprocess.run([vvp, str(vvp_bin), f"+stim={stim}", f"+vcd={vcd}"], check=True)
-    saif = out_dir / f"gl_sdf_{workload}.saif"
-    n_nets, n_tog = vcd_to_saif(vcd, saif)
-    vcd.unlink(missing_ok=True)
-    print(f"[gl-power] {workload} gl_sdf: converted {n_nets} routed nets ({n_tog:,} total toggles including glitches)")
-    return saif
+    return run_gl_iverilog(sdf_v, stim, out_dir, workload, "gl_sdf")
 
 
 def run_sta_power(platform: str, config: str, tag: str, saif: Path, conn: Path, out_dir: Path) -> tuple[dict, dict]:
@@ -664,7 +657,11 @@ def main() -> int:
     sdf_text, n_dly = build_sdf_delayed_netlist(clean_text, delays)
     sdf_v = out_dir / "6_final_sdf.v"
     sdf_v.write_text(sdf_text)
-    print(f"[gl-power] prepared clean & SDF-delayed netlists ({n_dly} timed cell instances from 6_final.sdf)", flush=True)
+    n_cells = len(_CELL_INST_RE.findall(clean_text))
+    if n_dly == 0 or n_cells == 0:
+        sys.exit("[gl-power] no routed cell delays were applied; inspect SDF instance matching")
+    print(f"[gl-power] prepared clean & SDF-derived netlists "
+          f"({n_dly}/{n_cells} cell instances timed from 6_final.sdf)", flush=True)
 
     summary: dict[str, dict] = {}
     for wl in args.workloads:

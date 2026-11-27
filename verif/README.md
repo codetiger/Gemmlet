@@ -1,11 +1,11 @@
 # RTL verification
 
 ```
-make rtl-lint        # Verilator -Wall (17 parameter sets + 6 adapter tops + burst/narrow AXI + all 7 tops under GML_NO_PORT_DEFAULTS) + Yosys elaboration
-make rtl-test        # cocotb + Verilator regression against the cycle model (4,058 cases in 69 configs + golden-vector $readmemh test + unit testbenches in verif/unit/, ~170 s)
+make rtl-lint        # Verilator -Wall (20 parameter sets + 6 adapter tops + burst/narrow/user AXI + all 7 tops under GML_NO_PORT_DEFAULTS) + Yosys elaboration
+make rtl-test        # cocotb + Verilator regression against the cycle model (4,328 cases in 75 configs + golden-vector $readmemh test + unit testbenches in verif/unit/, ~185 s)
 make rtl-coverage    # the same with Verilator line + toggle coverage, merged per file (build/rtl-cov/summary.md, ~10 min)
-make formal          # SymbiYosys: clock-gating, FIFO, AXI4-Lite/APB/CV-X-IF/RoCC/OBI proofs, AXI4 master (cover, burst BMC, unbounded prove/narrow_prove/wburst_prove/burst_prove, and ids_cover/ids/ids_prove including read data at MAX_OUT = 3), lazy clear for BANKS = 2 and 1, epilogue lane vs TFLite (gml_requant), T=4 core split
-make formal-nightly  # SymbiYosys: T=4 core (bank1_split, bank1, shared, ack, ack_split, panel, epi_bmc, int4_bmc, chain_bmc, deadlock_bmc) + lazy clear csa1 + single-ID AXI4 burst read data at MAX_OUT = 3 (burst_data)
+make formal          # SymbiYosys: clock-gating, FIFO, AXI4-Lite/APB/CV-X-IF/RoCC/OBI proofs, AXI4 master (cover, burst BMC, unbounded prove/narrow_prove/wburst_prove/burst_prove, and ids_cover/ids/ids_prove including read data at MAX_OUT = 3), lazy clear for BANKS = 2 and 1, K_DEPTH = 2 and MAC_PIPE = 1/2/3, epilogue lane vs TFLite (gml_requant), T=4 core unbounded epi_nw/epi (k-induction) and split (PDR)
+make formal-nightly  # SymbiYosys: T=4 core (bank1_split, bank1, shared, ack, ack_split, panel, epi_bmc, int4_bmc, chain_bmc, loadc_bmc, deadlock_bmc) + lazy clear csa1 + single-ID AXI4 burst read data at MAX_OUT = 3 (burst_data)
 make synth-check     # generic Yosys synthesis, both ACC_FORMs: no unintended latches, loops or undriven nets
 python3 -m pytest verif -q -k t16    # selects t16 and t16_panel; use -k "t16 and not panel" for one
 ```
@@ -87,10 +87,16 @@ Each configuration in `test_rtl.py` builds the DUT once (in `build/rtl/<name>/`)
 | `t8_axi_narrow32` | `gml_top_axi` with `AXI_DATA_W = 32` (4:1 narrow bus), `BURST_BEATS = 2`, `WR_BURST_BEATS = 2` | 12 |
 | `t8_axi_narrow64_ids` | `gml_top_axi` with `AXI_DATA_W = 64` (2:1 narrow bus), `BURST_BEATS = 4`, `WR_BURST_BEATS = 2`, `WR_IDS = 4`, `ID_W = 3` | 3 |
 | `t8_axi_addr64` | `gml_top_axi` with `MEM_ADDR_W = 48`: `ADDR_HI` (`0x01C`) 64-bit physical address reach | 2 |
+| `t8_axi_user` | `gml_top_axi` with `USER_W = 12`, `BURST_BEATS = 4`, `WR_BURST_BEATS = 2`, `WR_IDS = 4`: runtime `MEM_ATTR` (`0x038`, `AxPROT`/`AxCACHE`/`AxQOS`/`AxREGION`) and `MEM_USER` (`0x03C`, `AxUSER`) CSR overrides + `OP_LOAD_C` | 2 |
+| `t8_loadc` | `OP_LOAD_C` (`0xA`, in-core `C += A × B`): edge shapes, signedness, latency sweep, back-pressure, column walk, shift int8, TFLite epilogue (both roundings), W4A8, `K = 0` | 68 |
+| `t8_noloadc` | `LOAD_C = 0` (`HW_CONFIG3[0] = 0`): plain GEMMs work, `OP_LOAD_C` raises `ERR_OPCODE` | 4 |
+| `t8_d2` | `K_DEPTH = 2` (`128` MACs/cycle on 256-bit `W = 32 B` port at `T = 8`, `Kp` multiple of 16): edge shapes, signedness, latency sweep, back-pressure, shift int8, TFLite epilogue, `OP_LOAD_C` | 122 |
+| `t8_d2_csa_shared` | `K_DEPTH = 2` + `ACC_FORM = CSA` + `SHARED_PORT = 1` + `PANEL_BYTES = 1024` + epilogue + `OP_LOAD_C` | 4 |
+| `t8_mac3` | 3-stage MAC (`MAC_PIPE = 3`, `ACC_FORM = CSA`): edge shapes, signedness, latency sweep, back-pressure, epilogue, W4A8, `MODE[12]` chaining, `OP_LOAD_C` | 67 |
 | `t32` | `T = 32` (1024 MACs/cycle, 512-bit ports) | 81 |
 | `t16` | `T = 16` (256 MACs/cycle, 256-bit ports), split bank/preg ICGs & replicated `b1_q`, with 4-bit B and `MODE[12]` cases | 123 |
 | `t4` | `T = 4` (16 MACs/cycle, 64-bit ports) | 150 |
-| **Total** | **69 configurations** (+ `test_vectors_readmemh` + `verif/unit/`) | **4,058** |
+| **Total** | **75 configurations** (+ `test_vectors_readmemh` + `verif/unit/`) | **4,328** |
 
 Stalled cases are cycle-exact too: the testbench draws its grants from the model's `GrantSource` with the case's seed (`docs/golden-vectors.md`). It also checks OBI request stability: every ungranted request reappears unchanged the next cycle (except on `ABORT` or fatal error stop).
 
@@ -110,11 +116,10 @@ Before solving, the script keeps only the input cone of the assertions and assum
 
 ## What is not covered yet
 
-- **Branch/expression coverage.** `make rtl-coverage` collects Verilator line and toggle coverage in nightly CI (`docs/verification.md` §5), as a report rather than a gate; branch and expression coverage are not collected.
-- **Unbounded coverage-guided program fuzzing.** `t8_fuzz`, `t8_fuzz_panel_shared` and `t4_fuzz` run seeded random valid and illegal programs (`programs.fuzz_program`), but there is no coverage-guided generator.
-- **Data correctness in formal.** `gml_core.sby` proves structural invariants, not the arithmetic result; data correctness comes from the cycle-exact differential regression. The exception is the epilogue lane (`gml_requant.sby`).
+- **Branch/expression coverage.** `make rtl-coverage` collects Verilator line (`96.3%`, `100%` of reachable lines) and toggle (`88.2%`) coverage in nightly CI (`docs/verification.md` §5), alongside coverage-guided instruction/CSR fuzzing (`tools/fuzz_cov.py`, `model/tests/test_fuzz_cov.py`), as a report rather than a gate; branch and expression coverage are not collected.
+- **Data correctness in formal.** `gml_core.sby` proves structural invariants (including unbounded `k`-induction for `epi_nw` and `epi` with `MODE[9]` live, unbounded PDR for `split`/`shared`/`bank1*`/`ack*`/`panel`, and depth-16 BMC for `int4_bmc`/`chain_bmc`/`loadc_bmc`/`deadlock_bmc`), not the GEMM arithmetic result; data correctness comes from the cycle-exact differential regression. The exception is the epilogue lane (`gml_requant.sby`).
 - **T > 4 formal.** The unbounded core proof is at T = 4; T = 8/16/32 are covered by simulation only.
-- **CV-X-IF on CVA6.** `gml_top_xif` is co-simulated against OpenHW `CV32E40X` RTL (`bench/xif/`) and formally proved, but has not yet run on `CVA6` RTL, and there is no fabricated ASIC silicon test.
+- **Post-silicon ASIC.** `gml_top_xif` is co-simulated against both OpenHW `CV32E40X` (`RV32IM`) and `CVA6` (`RV64GC`) RTL (`bench/xif/`), `gml_top_axi`/`gml_top_rocc` on Chipyard Rocket (`bench/chipyard/gemmlet/`), and `T = 4` (`92 KiB` BSRAM, `EPI_LANES = 2`, `LOAD_C = 1`, `31.5 MHz` rPLL) on Tang Nano 20K FPGA silicon (`fpga/README.md`), but there is no fabricated ASIC test chip.
 
 ## Adding a case
 

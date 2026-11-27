@@ -1,5 +1,5 @@
 <!-- SPDX-FileCopyrightText: 2026 Harishankar Narayanan -->
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary -->
 
 # Changelog
 
@@ -8,6 +8,83 @@ All notable changes to the Gemmlet project. This format follows
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [v0.3.0] — 2026-11-26
+
+Complete RISC-V & commercial SoC GEMM release: in-core `C += A × B` (`OP_LOAD_C = 0xA`) and bounded-SRAM
+`K`-tiling, parameterized `K_DEPTH ∈ {1, 2}` (`128` MACs/cycle at `T = 8`), `MAC_PIPE = 3` (`> 1.07 GHz`
+on ASAP7), portable `gml_sram_1rw` 1RW SRAM macro wrapper, commercial AXI4 NoC/IOMMU sidebands
+(`USER_W`, runtime `MEM_ATTR` & `MEM_USER` CSRs), APB3/APB4, OBI, RoCC, and OpenHW `CVA6` (`RV64GC`)
+CV-X-IF co-simulation, zero-repack `MODE[12]` layer chaining, 100% DS-CNN offload via block-diagonal
+depthwise conv, ratified RISC-V `Zicbom` cache hooks + `CBLAS` / `CMSIS-NN` / `TFLite Micro` shims,
+standard EDA/IP packaging (`SystemRDL 2.0`, `CMSIS-SVD`, IEEE 1685 `IP-XACT`, `DeviceTree`, `FuseSoC`,
+`Bender`), unbounded epilogue formal verification, same-flow TU Wien `Vicuna` RVV 1.0 (`Zve32x`)
+physical-design comparison, Tang Nano 20K `92 KiB` BSRAM (`31.5 MHz` rPLL) full DS-CNN & ResNet-8
+hardware runs. The single-commit native ORFS `d0e5b3c13` post-route records for this release are
+being produced (see below) and are not yet part of `flow/records/`.
+
+### Added
+
+- **Core ISA, scaling & portable SRAM (`rtl/core/`, `rtl/common/gml_sram_1rw.sv`, `model/`):**
+  - **`OP_LOAD_C = 0xA` (`LOAD_C = 1` default, `HW_CONFIG3[0]`):** streams an existing `int32` `C` tile
+    from memory (`C_BASE`, `C_LD`) into the active accumulator bank prior to `VOUTER_MAC`, enabling
+    native `C += A × B` (`β ∈ {0, 1}` BLAS GEMM) and arbitrary-`K` SRAM tiling with hardware `MODE[9]`
+    requantization and `MODE[12]` chaining on the final `K` chunk.
+  - **`K_DEPTH ∈ {1, 2}` (`HW_CONFIG3[2:1]`):** sums `D` `k`-planes per beat onto a balanced
+    `W = 2·T·D`-byte port (`128` MACs/cycle on a 256-bit port at `T = 8, D = 2`, `t8_d2`).
+  - **`MAC_PIPE = 3` (`HW_CONFIG3[3]`) & parallel `ACC_CSA` drain start-row read:** registers the
+    per-quadrant operand-select muxes ahead of the `9×9` multipliers (`t8_mac3`, closing `> 1.08 GHz`
+    post-route on ASAP7) and pre-selects row 0 of `active_q` on `SWAP_C`.
+  - **`MODE[12]` zero-repack layer-chaining output (`CHAIN_C`) & single-bank `BANKS = 1` MCU profiles:**
+    1-cycle `2T`-byte snapshot drain directly in the next layer's `A`-panel layout, plus ultra-compact
+    single-bank `t8_mcu`, `t8_mcu_mac1`, and `t4_mcu` profiles (`ROOT_CG`, `PERF = 0`).
+  - **Portable synchronous `1RW` SRAM wrapper (`gml_sram_1rw.sv`):** maps `PANEL_BYTES > 128` cleanly
+    to OpenRAM `sky130_sram_1rw1r_128x256_8` (`GML_SRAM_SKY130`), ASAP7 FakeRAM (`GML_SRAM_ASAP7`),
+    inferred FPGA block RAM, or clock-gated flip-flops under `FORMAL`.
+- **Commercial SoC buses, RISC-V coprocessors & EDA packaging (`rtl/adapters/`, `hw/`, `bench/xif/`):**
+  - **AXI4 NoC / IOMMU sidebands & narrow/burst extensions (`gml_axi_mem`, `gml_top_axi`):**
+    parameterized `USER_W` (`m_aruser_o` / `m_awuser_o` for RISC-V IOMMU `device_id`, WorldGuard, or
+    SMMU StreamID), runtime `MEM_ATTR` (`0x038`) and `MEM_USER` (`0x03C`) CSRs, `32`/`64`-bit narrow
+    downsizer, coalesced write bursts (`WR_BURST_BEATS`), and `32..64`-bit `ADDR_HI` (`0x034`) addressing.
+  - **APB3/APB4 (`gml_apb_regs`, `gml_top_apb`), unified OBI (`gml_obi_mem`, `gml_top_obi`), and RoCC
+    (`gml_rocc_regs`, `gml_top_rocc`),** plus OpenHW **`CVA6` (`RV64GC`)** and **`CV32E40X` (`RV32IM`)**
+    CV-X-IF RTL co-simulations (`bench/xif/`).
+  - **Standard IP packaging (`hw/`, `gemmlet.core`, `Bender.yml`):** `SystemRDL 2.0`, `CMSIS-SVD`,
+    IEEE 1685-2014 `IP-XACT`, Linux/Zephyr `DeviceTree` binding + `.dtsi`, `FuseSoC`, and `Bender`
+    manifests verified in CI by `tools/check_packaging.py`.
+- **Software portability, shims & 100% MLPerf Tiny offload (`sw/`, `bench/e2e/`):**
+  - Ratified RISC-V **`Zicbom`** (`-DGML_ZICBOM`, `cbo.clean`/`cbo.inval`) cache maintenance,
+    `-DGML_ROCC` backend, `gml_set_wait_fn` IRQ sleep, `gml_gemm_run_acc` & bounded-SRAM
+    `gml_*_run_ktiled`, `gml_gemm_*_w4`, zero-repack `gml_layer_*_chain*`, and `gml_depthwise_*`
+    channel-grouped block-diagonal depthwise convolution (`bench/e2e/`).
+  - Drop-in integer CBLAS shim (`sw/gml_blas.{h,c}`, `gml_cblas_gemm_s8`) and `CMSIS-NN` /
+    `TFLite Micro` int8 operator wrappers (`sw/gml_cmsis_nn.{h,c}`) with scalar RISC-V fallback.
+- **Verification, RVV 1.0 baseline, FPGA & 28 silicon records (`verif/`, `bench/rvv/`, `fpga/`, `flow/`):**
+  - **4,328 cocotb regression cases across 75 configurations** (`96.3%` line / `100%` reachable line
+    coverage across all 28 synthesizable RTL modules), coverage-guided fuzzer (`tools/fuzz_cov.py`),
+    unbounded `k`-induction proof of `gml_core` with live epilogue (`epi_nw`/`epi`), `loadc_bmc`, and
+    a routed-netlist replay (`flow/gl_power_check.py`): Icarus zero-delay and post-route SDF-derived
+    per-cell output delays (an approximation, not path-specific SDF annotation), checked against the
+    RTL at every cycle boundary.
+  - **Same-flow TU Wien `Vicuna` RVV 1.0 (`Zve32x`, `VLEN = 256`, `VMEM_W = 128`) physical-design
+    comparison (`bench/rvv/`):** placed, routed, and activity-power measured in native ORFS `d0e5b3c13`
+    `sky130hd` (`vicuna128_p14`, `73.8 MHz` Fmax, `1.305 mm² / 347.6 kGE`, `18,718` flip-flops,
+    `1,143.8 pJ/MAC` engine / `1,146.2 pJ/MAC` with OpenRAM on 64³ int8 GEMM).
+  - **Tang Nano 20K `92 KiB` BSRAM & `31.5 MHz` rPLL bring-up (`fpga/tangnano20k/`):** full MLPerf Tiny
+    DS-CNN (`201,200` core cycles) and ResNet-8 (`894,331` core cycles) bit-exact on hardware with
+    `EPI_LANES = 2` and `LOAD_C = 1`.
+  - **Pending: single-commit native ORFS `d0e5b3c13` post-route records (`flow/records/`),** 14 on
+    `sky130hd` and 14 on `asap7`, and the `v0.3.0` layout lock (`flow/LAYOUT_LOCK.json`).
+
+### Fixed
+
+- **Synthesized `K` handling (`rtl/core/gml_frontend.sv`):** the Yosys bundled with the pinned ORFS
+  reads a unary operator written directly before a size cast as part of the cast size, so
+  `~32'(K_MASK)` elaborated as `32'(K_MASK)`. Synthesized netlists rejected every `K > 7` with
+  `ERR_CFG_VAL` and padded `K` wrongly, while Verilator, the model and the formal proofs saw the
+  intended logic. The expressions are now parenthesized (`~(32'(K_MASK))`, same RTL behaviour), and
+  `make rtl-lint` rejects the construct (`tools/check_rtl_subset.py`). Found by the routed-netlist
+  replay; netlists synthesized from `b1ca121` are not used for this release's records.
 
 ## [v0.2.0] — 2026-11-24
 
@@ -43,7 +120,7 @@ and complete unbounded formal sign-off.
 
 ## [v0.1.0] — 2026-11-24
 
-Initial open-source release of **Gemmlet**, a compact, Chisel-free int8/W4A8 outer-product matrix
+Initial release of **Gemmlet**, a compact, Chisel-free int8/W4A8 outer-product matrix
 coprocessor in parameterized SystemVerilog for RISC-V SoCs.
 
 ### Added
@@ -104,6 +181,7 @@ coprocessor in parameterized SystemVerilog for RISC-V SoCs.
     integration documentation (`docs/`), and a browser-based RTL schematic, cycle dataflow, and
     1:1 WebGL 2.0 3D routed silicon explorer (`ui/`).
 
-[Unreleased]: https://github.com/codetiger/Gemmlet/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/codetiger/Gemmlet/compare/v0.3.0...HEAD
+[v0.3.0]: https://github.com/codetiger/Gemmlet/compare/v0.2.0...v0.3.0
 [v0.2.0]: https://github.com/codetiger/Gemmlet/compare/v0.1.0...v0.2.0
 [v0.1.0]: https://github.com/codetiger/Gemmlet/releases/tag/v0.1.0

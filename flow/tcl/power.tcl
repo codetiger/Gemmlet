@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 #
 # Activity-based power of the routed design. Run by flow/power.py through ORFS `make run`.
 # Inputs (environment): GML_SAIF (flattened, scaled to the flow clock), GML_REGS (register bit
@@ -20,17 +20,19 @@ read_saif -scope [expr { [info exists ::env(GML_SCOPE)] ? $::env(GML_SCOPE) : "g
 # are annotated even where the named net is gone (QN-only flops, renamed nets). Q_N/QN outputs
 # get the inverted duty; the toggle rate is the same.
 source $::env(GML_REGS)
+# Hard macros (SRAM) have no RTL register bits. ODB escapes brackets in instance names
+# (`g_sky_bank\[0\]`) where STA does not, so compare without the backslashes.
 set macro_insts [dict create]
 foreach inst [[ord::get_db_block] getInsts] {
   if { [[$inst getMaster] isBlock] } {
-    dict set macro_insts [$inst getName] 1
+    dict set macro_insts [string map {\\ ""} [$inst getName]] 1
   }
 }
 set n_reg 0
 set n_pin 0
 set missing {}
 foreach reg [all_registers -cells] {
-  if { [dict exists $macro_insts [get_full_name $reg]] } {
+  if { [dict exists $macro_insts [string map {\\ ""} [get_full_name $reg]]] } {
     continue
   }
   incr n_reg

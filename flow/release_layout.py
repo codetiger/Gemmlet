@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Publish and lock a versioned Silicon Layout & PPA Release in `flow/LAYOUT_LOCK.json`.
 
     python3 flow/release_layout.py --version v0.1.0 --init          # initial lock creation
@@ -141,6 +141,7 @@ def main() -> int:
     tracked_paths = [
         Path("flow/tcl/constraint.sdc"),
         Path("flow/tcl/io_constraints.tcl"),
+        Path("flow/tcl/dpl_pad_sky130.tcl"),
         *sorted(p.relative_to(ROOT) for p in (ROOT / "flow" / "records").glob("*/*.json")),
         *gm_records,
         *rvv_records,
