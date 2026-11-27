@@ -54,13 +54,6 @@ module gml_mac_array #(
     output logic [T*32-1:0]    rd_val_o,
     output logic [T*32-1:0]    rd_sum_o,     // the same row as (sum, carry) before the adders,
     output logic [T*32-1:0]    rd_car_o,     // carry 0 in the CPA form (for the epilogue lanes)
-    // column-group drain read port (MODE[12], chaining output layout: 2T values per W-byte word)
-    input  logic               rd_chain_i,
-    input  logic               rd_rfull_i,
-    input  logic [L2T-2:0]     rd_cw_i,
-    output logic [2*T*32-1:0]  rd_cval_o,
-    output logic [2*T*32-1:0]  rd_csum_o,
-    output logic [2*T*32-1:0]  rd_ccar_o,
     // pipeline status (drain and LOAD_C must not touch a bank with an accumulate still in flight)
     output logic               prod_valid_o,
     output logic [1:0]         bank_pend_o,
@@ -609,53 +602,6 @@ module gml_mac_array #(
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_rc;
     assign unused_rc = ^rc;
-    /* verilator lint_on UNUSEDSIGNAL */
-  end
-
-  // ---------------------------------------------------------------- column-group drain read port (MODE[12])
-  logic [2*T*32-1:0] cs, cc;
-  for (genvar k = 0; k < 2 * T; k++) begin : g_c_rd
-    logic [L2T-1:0] cr, cc_half, cc_idx;
-    logic [BW-1:0]  cbase;
-    logic           m_en;
-    assign cr = {rd_rfull_i && ((k % T) >= H), (L2T - 1)'(k % H)};
-    if (T == 4) begin : g_ch4
-      assign cc_half = L2T'(k / H);
-    end else begin : g_cht
-      assign cc_half = {rd_cw_i[L2T-3:0], 2'(k / H)};
-    end
-    assign cc_idx = rd_rfull_i ? {rd_cw_i, 1'(k / T)} : cc_half;
-    assign cbase  = {cr, cc_idx, 5'd0};
-    assign m_en   = rd_chain_i && !rzf[{cr[L2T-1], cc_idx[L2T-1]}];
-    if (BANKS == 2) begin : g_cb2
-      assign cs[k*32 +: 32] = m_en ? (rd_bank_i ? sum1[cbase +: 32] : sum0[cbase +: 32]) : 32'd0;
-      assign cc[k*32 +: 32] = m_en ? (rd_bank_i ? car1[cbase +: 32] : car0[cbase +: 32]) : 32'd0;
-    end else begin : g_cb1
-      assign cs[k*32 +: 32] = m_en ? sum0[cbase +: 32] : 32'd0;
-      assign cc[k*32 +: 32] = m_en ? car0[cbase +: 32] : 32'd0;
-    end
-`ifdef GML_FORMAL_ARRAY
-    logic [31:0] f_ecs, f_ecc;
-    assign f_ecs = rd_chain_i ? ((BANKS == 2 && rd_bank_i) ? f_esum1[cbase +: 32] : f_esum0[cbase +: 32]) : 32'd0;
-    assign f_ecc = rd_chain_i ? ((BANKS == 2 && rd_bank_i) ? f_ecar1[cbase +: 32] : f_ecar0[cbase +: 32]) : 32'd0;
-    always_comb if (rst_ni && f_init_q)
-      assert (rd_csum_o[k*32 +: 32] == f_ecs
-              && rd_ccar_o[k*32 +: 32] == f_ecc
-              && rd_cval_o[k*32 +: 32] == (rd_csum_o[k*32 +: 32] + rd_ccar_o[k*32 +: 32]));
-`endif
-  end
-  assign rd_csum_o = cs;
-  if (ACC_FORM == gml_pkg::ACC_CSA) begin : g_cdrain_cpa
-    for (genvar k = 0; k < 2 * T; k++) begin : g_clane
-      assign rd_cval_o[k*32 +: 32] = cs[k*32 +: 32] + cc[k*32 +: 32];
-    end
-    assign rd_ccar_o = cc;
-  end else begin : g_cdrain_direct
-    assign rd_cval_o = cs;
-    assign rd_ccar_o = '0;
-    /* verilator lint_off UNUSEDSIGNAL */
-    logic unused_cc;
-    assign unused_cc = ^cc;
     /* verilator lint_on UNUSEDSIGNAL */
   end
 

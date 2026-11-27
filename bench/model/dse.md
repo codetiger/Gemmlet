@@ -221,28 +221,28 @@ A-panel buffer vs K (int32 output). A panel is `panel_width(M) × Kp` bytes, so 
 
 ## 10. Chaining output layout (`MODE[12]`, spec §10.5)
 
-C is written in the next layer's A-panel order (column-major, `W/w` columns per word, `w = panel_width(rows)`), so one layer's int8 C is already packed as the next layer's A: no host repacking between chained layers, and half (full-height) or a quarter (half-height) of the int8 row-layout write transactions. A tile is contiguous in that layout, so no cross-tile write combining is needed; padding rows within `w` are written as zero, so partial tiles match `pack_a`. A row-serial read needs T−1 cycles before the first word (`chain_snapshot=False`); `MODE[12]` implements a 1-cycle wide bank snapshot of 2T elements (`Params(out_bytes=1, chain_c=True)`).
+C is written in the next layer's A-panel order (column-major, `W/w` columns per word, `w = panel_width(rows)`), so one layer's int8 C is already packed as the next layer's A: no host repacking between chained layers, and half (full-height) or a quarter (half-height) of the int8 row-layout write transactions. A tile is contiguous in that layout, so no cross-tile write combining is needed; padding rows within `w` are written as zero, so partial tiles match `pack_a`. `MODE[12]` accumulates Cᵀ (the array takes B in the A role and A in the B role), so the drain's row read port returns one C column, one k-slice of the next layer's A panel, per cycle; `W/w` columns combine into each staged word, and the bank is free once its last column is read (`Params(out_bytes=1, chain_c=True)`). The column-snapshot study (`chain_impl="snapshot"`, the v0.3 design) reads 2T values of a column group per cycle through a second, column-group bank read port and a wide snapshot register: one word per cycle, at ~16k cells (19% of `t8_cpa`) against ~1k for the transposed drain.
 
-| M×N×K | int32 rows | int8 rows | int8 chain (row-serial) | int8 chain (`MODE[12]`) | Write words, int8 rows → chain | Write bytes, int8 rows → chain |
+| M×N×K | int32 rows | int8 rows | int8 chain (column snapshot) | int8 chain (`MODE[12]`) | Write words, int8 rows → chain | Write bytes, int8 rows → chain |
 | --- | --- | --- | --- | --- | --- | --- |
-| 4×512×512 | 66.6% (24,599 cyc) | 66.6% (24,595 cyc) | 66.6% (24,600 cyc) | 66.6% (24,594 cyc) | 256 → 128 | 2,048 → 2,048 |
-| 8×512×512 | 99.9% (32,802 cyc) | 99.9% (32,794 cyc) | 99.9% (32,797 cyc) | 99.9% (32,791 cyc) | 512 → 256 | 4,096 → 4,096 |
-| 1×256×512 | 16.6% (12,305 cyc) | 16.6% (12,304 cyc) | 16.6% (12,312 cyc) | 16.6% (12,306 cyc) | 32 → 64 | 256 → 1,024 |
-| 1×256×1024 | 16.7% (24,593 cyc) | 16.7% (24,592 cyc) | 16.7% (24,600 cyc) | 16.7% (24,594 cyc) | 32 → 64 | 256 → 1,024 |
-| 1×256×4096 | 16.7% (98,321 cyc) | 16.7% (98,320 cyc) | 16.7% (98,328 cyc) | 16.7% (98,322 cyc) | 32 → 64 | 256 → 1,024 |
-| 2304×16×8 | 46.9% (9,817 cyc) | 88.5% (5,209 cyc) | 66.4% (6,937 cyc) | 99.5% (4,631 cyc) | 4,608 → 2,304 | 36,864 → 36,864 |
+| 4×512×512 | 66.6% (24,599 cyc) | 66.6% (24,595 cyc) | 66.6% (24,594 cyc) | 66.6% (24,599 cyc) | 256 → 128 | 2,048 → 2,048 |
+| 8×512×512 | 99.9% (32,802 cyc) | 99.9% (32,794 cyc) | 99.9% (32,791 cyc) | 99.9% (32,794 cyc) | 512 → 256 | 4,096 → 4,096 |
+| 1×256×512 | 16.6% (12,305 cyc) | 16.6% (12,304 cyc) | 16.6% (12,306 cyc) | 16.6% (12,311 cyc) | 32 → 64 | 256 → 1,024 |
+| 1×256×1024 | 16.7% (24,593 cyc) | 16.7% (24,592 cyc) | 16.7% (24,594 cyc) | 16.7% (24,599 cyc) | 32 → 64 | 256 → 1,024 |
+| 1×256×4096 | 16.7% (98,321 cyc) | 16.7% (98,320 cyc) | 16.7% (98,322 cyc) | 16.7% (98,327 cyc) | 32 → 64 | 256 → 1,024 |
+| 2304×16×8 | 46.9% (9,817 cyc) | 88.5% (5,209 cyc) | 99.5% (4,631 cyc) | 93.6% (4,921 cyc) | 4,608 → 2,304 | 36,864 → 36,864 |
 
 The layout writes the next layer's padded panel, so where M ≤ T/2 the tile has T/2 padded rows and the chaining column writes more bytes than int8 rows (the GEMV rows above); those are bytes the next layer's stream would read anyway. Ragged M and N pay similarly at large T.
 
 Drain exposure, 64×64×K (M = N = 8T, 64 tiles): utilization and `wait_drain` cycles.
 
-| K | int8 rows | int8 chain (row-serial) | int8 chain (`MODE[12]`) |
+| K | int8 rows | int8 chain (column snapshot) | int8 chain (`MODE[12]`) |
 | --- | --- | --- | --- |
-| 8 | 85.2%, 64 | 64.6%, 253 | 95.7%, 0 |
-| 16 | 97.5%, 0 | 97.2%, 0 | 97.8%, 0 |
-| 24 | 98.3%, 0 | 98.1%, 0 | 98.5%, 0 |
-| 32 | 98.7%, 0 | 98.6%, 0 | 98.9%, 0 |
-| 64 | 99.4%, 0 | 99.3%, 0 | 99.4%, 0 |
+| 8 | 85.2%, 64 | 95.7%, 0 | 90.0%, 32 |
+| 16 | 97.5%, 0 | 97.8%, 0 | 97.5%, 0 |
+| 24 | 98.3%, 0 | 98.5%, 0 | 98.3%, 0 |
+| 32 | 98.7%, 0 | 98.9%, 0 | 98.7%, 0 |
+| 64 | 99.4%, 0 | 99.4%, 0 | 99.4%, 0 |
 
 ## 11. Epilogue delivery (bias and per-column scale)
 

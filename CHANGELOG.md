@@ -36,8 +36,13 @@ being produced (see below) and are not yet part of `flow/records/`.
     per-quadrant operand-select muxes ahead of the `9×9` multipliers (`t8_mac3`, closing `> 1.08 GHz`
     post-route on ASAP7) and pre-selects row 0 of `active_q` on `SWAP_C`.
   - **`MODE[12]` zero-repack layer-chaining output (`CHAIN_C`) & single-bank `BANKS = 1` MCU profiles:**
-    1-cycle `2T`-byte snapshot drain directly in the next layer's `A`-panel layout, plus ultra-compact
+    int8 C drained directly in the next layer's `A`-panel layout. The array accumulates `Cᵀ` in this
+    mode (operands swapped at its inputs), so the ordinary row read port returns one C column per
+    cycle and no second bank read port is needed (about 1k cells instead of 16k). Plus ultra-compact
     single-bank `t8_mcu`, `t8_mcu_mac1`, and `t4_mcu` profiles (`ROOT_CG`, `PERF = 0`).
+  - **`LOAD_C = 0` in the lean and MCU reference builds:** the in-core `C += A × B` load port (a load
+    mux on every accumulator bit, about 6k cells) stays in the inference (`t8_epi2`, `t8_epi4`) and
+    AXI (`t8_axi`) builds that K-tile layers in a bounded SRAM.
   - **Portable synchronous `1RW` SRAM wrapper (`gml_sram_1rw.sv`):** maps `PANEL_BYTES > 128` cleanly
     to OpenRAM `sky130_sram_1rw1r_128x256_8` (`GML_SRAM_SKY130`), ASAP7 FakeRAM (`GML_SRAM_ASAP7`),
     inferred FPGA block RAM, or clock-gated flip-flops under `FORMAL`.

@@ -42,32 +42,36 @@ DOCKER_WORK = "/work"                   # ROOT is mounted here inside the contai
 # FIFO depth 4 and MAC queue depth 3 lose no cycle up to an SRAM latency of 3 in the cycle
 # model; the RTL defaults (8 and 4) hide up to 8 cycles.
 Q = dict(FIFO_DEPTH=4, MACQ_DEPTH=3)
+# LOAD_C (OP_LOAD_C, in-core C += A x B and bounded-SRAM K-tiling) costs ~6k cells (a load mux on every
+# accumulator bit); the lean core, its ablations and the MCU profiles leave it out, the inference and
+# AXI SoC profiles (which K-tile layers in a bounded SRAM) keep it.
+NL = dict(LOAD_C=0)
 CONFIGS = {
-    "t8_csa":      dict(T=8, ACC_FORM=0, **Q),
-    "t8_cpa":      dict(T=8, ACC_FORM=1, **Q),
-    "t8_cpa_nocg": dict(T=8, ACC_FORM=1, CLK_GATE=0, **Q),
-    "t8_shared":   dict(T=8, ACC_FORM=1, SHARED_PORT=1, **Q),
+    "t8_csa":      dict(T=8, ACC_FORM=0, **NL, **Q),
+    "t8_cpa":      dict(T=8, ACC_FORM=1, **NL, **Q),
+    "t8_cpa_nocg": dict(T=8, ACC_FORM=1, CLK_GATE=0, **NL, **Q),
+    "t8_shared":   dict(T=8, ACC_FORM=1, SHARED_PORT=1, **NL, **Q),
     # A panel buffer (spec 10.9, gml_sram_1rw): area and energy across 0.5-4 KiB
-    "t8_panel512": dict(T=8, ACC_FORM=1, PANEL_BYTES=512, **Q),
-    "t8_panel1k":  dict(T=8, ACC_FORM=1, PANEL_BYTES=1024, **Q),
-    "t8_panel2k":  dict(T=8, ACC_FORM=1, PANEL_BYTES=2048, **Q),
-    "t8_panel4k":  dict(T=8, ACC_FORM=1, PANEL_BYTES=4096, **Q),
+    "t8_panel512": dict(T=8, ACC_FORM=1, PANEL_BYTES=512, **NL, **Q),
+    "t8_panel1k":  dict(T=8, ACC_FORM=1, PANEL_BYTES=1024, **NL, **Q),
+    "t8_panel2k":  dict(T=8, ACC_FORM=1, PANEL_BYTES=2048, **NL, **Q),
+    "t8_panel4k":  dict(T=8, ACC_FORM=1, PANEL_BYTES=4096, **NL, **Q),
     # k-depth D = 2 (spec 7.3, 128 MACs/cycle on a 256-bit W = 32 B port at T = 8)
-    "t8_d2":       dict(T=8, ACC_FORM=1, K_DEPTH=2, **Q),
+    "t8_d2":       dict(T=8, ACC_FORM=1, K_DEPTH=2, **NL, **Q),
     # one MAC stage (no product register): fewer flops, a longer path (sky130 at 100 MHz)
-    "t8_mac1":     dict(T=8, ACC_FORM=1, MAC_PIPE=1, **Q),
+    "t8_mac1":     dict(T=8, ACC_FORM=1, MAC_PIPE=1, **NL, **Q),
     # three MAC stages (registered operand select + product register): > 1 GHz ASAP7 target
-    "t8_mac3":     dict(T=8, ACC_FORM=1, MAC_PIPE=3, **Q),
+    "t8_mac3":     dict(T=8, ACC_FORM=1, MAC_PIPE=3, **NL, **Q),
     # ultra-compact single-bank RV32 TCM MCU profiles (BANKS = 1, shared port, minimal queues, no epilogue)
-    "t8_mcu":      dict(T=8, BANKS=1, ACC_FORM=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1),
-    "t8_mcu_mac1": dict(T=8, BANKS=1, ACC_FORM=1, MAC_PIPE=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1),
-    "t4_mcu":      dict(T=4, BANKS=1, ACC_FORM=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1),
+    "t8_mcu":      dict(T=8, BANKS=1, ACC_FORM=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1, LOAD_C=0),
+    "t8_mcu_mac1": dict(T=8, BANKS=1, ACC_FORM=1, MAC_PIPE=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1, LOAD_C=0),
+    "t4_mcu":      dict(T=4, BANKS=1, ACC_FORM=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1, LOAD_C=0),
     "t8_epi2":     dict(T=8, ACC_FORM=1, EPI_LANES=2, **Q),    # inference profile (T/4 lanes)
     "t8_epi4":     dict(T=8, ACC_FORM=1, EPI_LANES=4, **Q),    # maximum-speed epilogue (T/2)
-    "t16_csa":     dict(T=16, ACC_FORM=0, **Q),
-    "t16_cpa":     dict(T=16, ACC_FORM=1, **Q),
-    "t32_csa":     dict(T=32, ACC_FORM=0, **Q),
-    "t32_cpa":     dict(T=32, ACC_FORM=1, **Q),
+    "t16_csa":     dict(T=16, ACC_FORM=0, **NL, **Q),
+    "t16_cpa":     dict(T=16, ACC_FORM=1, **NL, **Q),
+    "t32_csa":     dict(T=32, ACC_FORM=0, **NL, **Q),
+    "t32_cpa":     dict(T=32, ACC_FORM=1, **NL, **Q),
     # gml_top with its AXI4-Lite register slave and AXI4 master (rtl/adapters/gml_top_axi.sv): the
     # bus-to-bus boundary of the Gemmini comparison (bench/chipyard/gemmini), whose engine includes
     # its DMA and bus interface
@@ -82,35 +86,18 @@ TOPS = {"t8_axi": "gml_top_axi"}
 # that cannot close the platform clock is recorded at one it closes, so its energy is measured
 # at a clock it really runs at (found with `ppa.py sweep`).
 PERIOD_OVERRIDE = {
+    # D14 netlist (transposed chaining, LOAD_C = 0 in the lean builds): v0.2's clocks first; a config
+    # that misses goes back to the period the D13 netlist closed at (decisions D13, D14)
     ("asap7", "t16_cpa"):     1350,
-    ("asap7", "t8_mcu_mac1"): 1400,       # v0.3 netlist: S -6.2 ps at 1,350 ps (b1 flag -> acc[31]); S -6.0 ps at 1,400 ps with margin 45
-    ("asap7", "t8_axi"):      1100,       # v0.3 netlist, margin 90: repair reached only +35 ps, finish S -32.7 ps at 1,050 ps
-    ("asap7", "t8_csa"):      1200,       # v0.3 netlist: S -50.1 / -48.5 / -35.7 ps at 1,050 / 1,100 / 1,200 ps with margin 45
-    ("asap7", "t8_epi2"):     1100,       # v0.3 netlist: S -12.0 ps at 1,050 ps
-    ("asap7", "t8_epi4"):     1050,
-    ("asap7", "t8_mac3"):     950,
-    ("asap7", "t8_panel1k"):  1050,       # v0.3 netlist, margin 90: GRT WNS -37.9 ps, finish S -19.9 ps at 1,000 ps (pcf_q -> acc)
-    # MAC_PIPE = 1: MODE -> 9x9 multiply -> accumulate in one cycle misses 10 ns by 1.79 ns and
-    # 11.5 ns by 0.94 ns; 12.5 ns (80 MHz) closes (S +9 ps, H +265 ps, DRC 0)
-    ("sky130hd", "t8_mcu_mac1"): 12.5,
-    # 30% util (the 33% reference overflows global route): the larger die adds wire to the array paths.
-    # t8_axi: S -815 ps at 10 ns, +565 ps / H +180 ps at 11 ns; t8_csa: S -537 ps at 11 ns, +451 ps /
-    # H +63 ps at 12 ns (with HOLD_SLACK_MARGIN 0.4); DRC 0 in both
-    ("sky130hd", "t8_axi"):      11,
-    ("sky130hd", "t8_csa"):      12,
-    # MAC_PIPE = 1 at T = 8: S -2.75 ns at 10 ns
-    ("sky130hd", "t8_mac1"):     13,
+    ("asap7", "t8_axi"):      1050,
+    ("asap7", "t8_mac3"):     930,
+    # MAC_PIPE = 1: MODE -> 9x9 multiply -> accumulate in one cycle (D13 netlist: asap7 closed
+    # 1,400 ps; sky130hd t8_mac1 13 ns, t8_mcu_mac1 12.5 ns; 10 ns misses by 1.8-2.8 ns)
+    ("asap7", "t8_mcu_mac1"): 1350,
+    ("sky130hd", "t8_mac1"):     12,
+    ("sky130hd", "t8_mcu_mac1"): 12,
 }
-# sky130hd at the platform's 33%: the widest T = 8 builds overflow global route (t8_csa, t8_epi2,
-# t8_epi4, t8_axi). At 30% they route; t8_epi2 closes at 10 ns (S +403 ps, H +133 ps, DRC 0).
-UTIL_OVERRIDE = {
-    ("sky130hd", "t8_csa"):  30,
-    ("sky130hd", "t8_epi2"): 30,
-    # t8_epi4 at 30%: detailed route detours nets by up to 1.5 mm past global route's estimate in hot
-    # spots (573 max-slew violations, S -3,744 ps on one 0.36 pF net); 28% relieves congestion
-    ("sky130hd", "t8_epi4"): 28,
-    ("sky130hd", "t8_axi"):  30,
-}
+UTIL_OVERRIDE = {}
 # Extra ORFS variables for one reference run, on top of the platform's `extra`. t8_axi, t8_epi4 and
 # t8_d2, the widest/most congested T = 8 builds, lose 0.36-0.53 ns of setup slack in detailed route
 # (sky130hd, after global route), more than the platform's 0.5 ns repair margin covers, so their
@@ -137,7 +124,7 @@ EXTRA_OVERRIDE = {
     ("asap7", "t8_d2"):          {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},  # margin 45: S -12.8 ps at 1,000 ps
     ("asap7", "t8_epi2"):        {"SETUP_SLACK_MARGIN": 45, "HOLD_SLACK_MARGIN": 5},
     ("asap7", "t8_epi4"):        {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},  # margin 45: S -16.4 ps at 1,050 ps
-    ("asap7", "t8_mac3"):        {"SETUP_SLACK_MARGIN": 35},
+    ("asap7", "t8_mac3"):        {"SETUP_SLACK_MARGIN": 35},  # 930 ps (1,075 MHz)
     # v0.3 netlists lose 30-90 ps of setup in asap7 detailed route (t8_csa, t8_mcu_mac1); the
     # platform's 15 ps margin left t8_panel1k at S -27.5 ps (reg_wdata_i -> g_prog, GRT +11 ps).
     ("asap7", "t8_panel1k"):     {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},
@@ -149,12 +136,12 @@ EXTRA_OVERRIDE = {
 # thread count (`jobs`), Docker thread cap, extra ORFS variables. Pinning `jobs`, random seeds,
 # and `SYNTH_REPEATABLE_BUILD` keeps native reference runs deterministic across invocations.
 PLATFORMS = {
-    # sky130hd at 33%: the v0.3 T = 8 netlist (84.6k cells) does not global-route at 40% (GRT
-    # overflow 1,234 GCells) or 36% (212, single-track spots on met4); 33% routes with none.
+    # sky130hd at 55% (v0.2's): the D14 t8_cpa netlist routes clean at 40-55% (55%: 1.094 mm2 core,
+    # S +739 ps, H +267 ps, DRC 0); the D13 netlist needed 33% (28-30% for the widest builds).
     "sky130hd": dict(
         period=10.0,
         unit="ns",
-        util=33,
+        util=55,
         jobs=6,
         max_jobs=8,
         extra={

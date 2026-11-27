@@ -455,11 +455,9 @@ module gml_core #(
 
   // ---------------------------------------------------------------- MAC array
   logic             prod_valid, drain_clear_bank, drain_clear_sel, clear_all_arr, clear_bank_arr, clear_sel_arr;
-  logic             rd_en, rd_bank, rd_chain, rd_rfull;
+  logic             rd_en, rd_bank;
   logic [L2T-1:0]   rd_row;
-  logic [L2T-2:0]   rd_cw;
   logic [T*32-1:0]   rd_val, rd_sum, rd_car;
-  logic [2*T*32-1:0] rd_cval, rd_csum, rd_ccar;
 
   // T3.13: gate row read port to 0 during compute beats and select bank from _q flops only,
   // keeping is_swap completely off the bank/row read mux and ACC_CSA carry-propagate adders.
@@ -470,17 +468,27 @@ module gml_core #(
   assign clear_bank_arr = drain_clear_bank ^ is_load;
   assign clear_sel_arr  = is_load ? active_q : drain_clear_sel;
 
+  // MODE[12] (chaining layout): the array accumulates C^T, B's slice and shape in the A role and A's
+  // in the B role, so the drain's row port reads C columns (spec 10.5; model chain_impl "transpose")
+  logic          ch_swap, arr_rf, arr_cf, arr_as, arr_bs;
+  logic [VB-1:0] arr_a, arr_b;
+  assign ch_swap = !NO_CHAIN && mode[gml_pkg::MODE_CHAIN_C];
+  assign arr_a   = ch_swap ? beat_b  : beat_a;
+  assign arr_b   = ch_swap ? beat_a  : beat_b;
+  assign arr_rf  = ch_swap ? beat_cf : beat_rf;
+  assign arr_cf  = ch_swap ? beat_rf : beat_cf;
+  assign arr_as  = ch_swap ? mode[gml_pkg::MODE_B_SIGNED] : mode[gml_pkg::MODE_A_SIGNED];
+  assign arr_bs  = ch_swap ? mode[gml_pkg::MODE_A_SIGNED] : mode[gml_pkg::MODE_B_SIGNED];
+
   gml_mac_array #(.T(T), .BANKS(BANKS), .K_DEPTH(K_DEPTH), .ACC_FORM(ACC_FORM),
                   .CLK_GATE(CLK_GATE), .MAC_PIPE(MAC_PIPE), .LOAD_C(LOAD_C)) u_array (
       .clk_i, .rst_ni, .test_en_i,
-      .beat_i(beat), .rfull_i(beat_rf), .cfull_i(beat_cf),
-      .bank_i(beat_bank), .a_i(beat_a), .b_i(beat_b),
-      .a_signed_i(mode[gml_pkg::MODE_A_SIGNED]), .b_signed_i(mode[gml_pkg::MODE_B_SIGNED]),
+      .beat_i(beat), .rfull_i(arr_rf), .cfull_i(arr_cf),
+      .bank_i(beat_bank), .a_i(arr_a), .b_i(arr_b),
+      .a_signed_i(arr_as), .b_signed_i(arr_bs),
       .ldc_we_i(ldc_we), .ldc_bank_i(ldc_bank), .ldc_row_i(ldc_row), .ldc_half_i(ldc_half), .ldc_data_i(ldc_data),
       .clear_all_i(clear_all_arr), .clear_bank_i(clear_bank_arr), .clear_bank_sel_i(clear_sel_arr),
       .rd_en_i(rd_en), .rd_bank_i(rd_bank_arr), .rd_row_i(rd_row), .rd_val_o(rd_val), .rd_sum_o(rd_sum), .rd_car_o(rd_car),
-      .rd_chain_i(rd_chain), .rd_rfull_i(rd_rfull), .rd_cw_i(rd_cw),
-      .rd_cval_o(rd_cval), .rd_csum_o(rd_csum), .rd_ccar_o(rd_ccar),
       .prod_valid_o(prod_valid), .bank_pend_o(bank_pend));
 
   // ---------------------------------------------------------------- epilogue parameters (MODE[9])
@@ -597,8 +605,6 @@ module gml_core #(
       .epi_out_i(epi_out[23:0]),
       .bank_pend_i(bank_pend),
       .rd_bank_o(rd_bank), .rd_row_o(rd_row), .rd_val_i(rd_val), .rd_sum_i(rd_sum), .rd_car_i(rd_car),
-      .rd_chain_o(rd_chain), .rd_rfull_o(rd_rfull), .rd_cw_o(rd_cw),
-      .rd_cval_i(rd_cval), .rd_csum_i(rd_csum), .rd_ccar_i(rd_ccar),
       .wr_valid_o(wr_pending), .wr_addr_o(wr_addr_o), .wr_be_o(wr_be_o), .wr_data_o(wr_wdata_o),
       .wr_fire_i(wr_fire),
       .clear_bank_o(drain_clear_bank), .clear_bank_sel_o(drain_clear_sel),

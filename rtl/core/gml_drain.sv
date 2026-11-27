@@ -9,6 +9,12 @@
 // One carry-propagate / requantization stage feeds a one-word staging register; the write port
 // takes the staged word.
 //
+// MODE[12] (chaining layout): the core accumulates C^T (operands swapped at the array), so bank row
+// j is C column j, one k-slice of the next layer's A panel. The drain reads one bank row per cycle,
+// w = panel_width(rows) bytes of it (rows >= rows forced to 0), and combines W/w rows into a staged
+// word. The bank is released (cleared, active_o low) once its last row is read; the last word
+// leaves staging ahead of the next drain's first (model: chain_impl "transpose", drain_tail).
+//
 // TFLite epilogue (MODE[9], spec 10.1; model: _epi_plan): EPI_LANES values per cycle enter a
 // five-stage lane pipeline (+ bias and << left shift; the partial products of the multiply by M0;
 // their sum with the rounding term; rounding high multiply and rounding right shift; + zero point
@@ -57,12 +63,6 @@ module gml_drain #(
     input  logic [T*32-1:0] rd_val_i,
     input  logic [T*32-1:0] rd_sum_i,        // the row as (sum, carry): the epilogue lanes add
     input  logic [T*32-1:0] rd_car_i,        // the carry in gml_requant_pre (carry-save form)
-    output logic            rd_chain_o,
-    output logic            rd_rfull_o,
-    output logic [L2T-2:0]  rd_cw_o,
-    input  logic [2*T*32-1:0] rd_cval_i,
-    input  logic [2*T*32-1:0] rd_csum_i,
-    input  logic [2*T*32-1:0] rd_ccar_i,
     // write port
     output logic            wr_valid_o,
     output logic [31:0]     wr_addr_o,
@@ -101,13 +101,7 @@ module gml_drain #(
   logic [4:0]     shift_q;
   logic [RCW-1:0] rows_q, cols_q;
   logic [L2T-1:0] prow_q;
-  logic [CWW-1:0] cw_q;
   logic [31:0]    c_ld_q, paddr_q;
-  // MODE[12] 1-cycle wide snapshot register ahead of stg_*_q (fill = 1)
-  logic           ch_v_q, ch_last_q;
-  logic [31:0]    ch_addr_q;
-  logic [W-1:0]   ch_be_q;
-  logic [W*8-1:0] ch_data_q;
   // staging register
   logic           stg_v_q, stg_last_q;
   logic [31:0]    stg_addr_q;
@@ -116,11 +110,11 @@ module gml_drain #(
 
   // current drain parameters (a drain starting this cycle may produce its first word at once)
   logic           bank, pdone, phalf, out_int8, chain, chain_eff, rfull, src_act, stable;
-  logic           produce_row, ch_move, ch_produce, ch_last, stg_load, last, cols_gt_h, split_row;
+  logic           produce_row, stg_load, last, cols_gt_h, split_row, ch_slot0, ch_full, ch_release;
   logic [4:0]     out_shift;
-  logic [RCW-1:0] rows, cols;
+  logic [RCW-1:0] rows, cols, nrows;
   logic [L2T-1:0] prow, lanes32;
-  logic [CWW-1:0] cw, c_nwords_m1;
+  logic [CWW-1:0] c_nwords_m1;
   logic [31:0]    c_ld, paddr;
   assign src_act     = act_q || start_i;
   assign bank        = start_i ? start_bank_i       : bank_q;
@@ -132,7 +126,6 @@ module gml_drain #(
   assign cols        = start_i ? cols_i[RCW-1:0]    : cols_q;
   assign c_ld        = start_i ? c_ld_i             : c_ld_q;
   assign prow        = start_i ? '0                 : prow_q;
-  assign cw          = start_i ? '0                 : cw_q;
   assign phalf       = start_i ? 1'b0               : phalf_q;
   assign paddr       = start_i ? c_addr_i           : paddr_q;
   assign pdone       = start_i ? 1'b0               : pdone_q;
@@ -141,32 +134,34 @@ module gml_drain #(
 
   assign stable      = !bank_pend_i[bank];
   logic epi;
-  assign produce_row = src_act && !epi && !chain && !pdone && stable && (!stg_v_q || wr_fire_i);
-  assign ch_move     = !NO_CHAIN && ch_v_q && (!stg_v_q || wr_fire_i);
-  assign ch_produce  = src_act && !epi && chain && !pdone && stable && (!ch_v_q || ch_move);
-  assign ch_last     = (cw == c_nwords_m1);
-  assign stg_load    = produce_row || ch_move;
+  // MODE[12]: bank rows are C columns; a row is the first slot of its word, or merges into the
+  // staged partial word (never valid until its last slot or the drain's last row)
+  logic [L2W-1:0] ch_off, ch_w;
+  assign ch_w        = rfull ? L2W'(T) : L2W'(H);
+  assign ch_off      = paddr[L2W-1:0];
+  assign ch_slot0    = (ch_off == '0);
+  assign nrows       = chain ? cols : rows;
+  assign produce_row = src_act && !epi && !pdone && stable && ((chain && !ch_slot0) || !stg_v_q || wr_fire_i);
+  assign stg_load    = produce_row;
   assign cols_gt_h   = cols > RCW'(H);
   assign split_row   = (K_DEPTH == 1) && !out_int8 && cols_gt_h;
   assign lanes32     = phalf ? cols[L2T-1:0] - L2T'(H) : (cols_gt_h ? L2T'(H) : cols[L2T-1:0]);
-  assign last        = (RCW'(prow) + RCW'(1) == rows) && (phalf || !split_row);
+  assign last        = (RCW'(prow) + RCW'(1) == nrows) && (phalf || !split_row);
+  assign ch_full     = last || ((32'(ch_off) + 32'(ch_w)) == W);
+  assign ch_release  = produce_row && chain && last;
 
   assign rd_bank_o   = bank;
-  assign rd_chain_o  = src_act && chain;
-  assign rd_rfull_o  = rfull;
   // rd_row_o / rd_cw_o: plain path or epilogue path (below)
 
   logic [T-1:0]    be_int8;
   logic [T*8-1:0]  row_int8;
-  logic [W*8-1:0]  data32, data8, data, ch_data_n;
-  logic [W-1:0]    be32, be8, be, ch_be_n;
+  logic [W*8-1:0]  data32, data8, data;
+  logic [W-1:0]    be32, be8, be;
 
   // Output-mode isolation: only the selected output path sees the bank values, so the other
   // path's shifters, clamps and lane muxes hold still. out_int8 / chain are constant for a drain.
   logic [T*32-1:0]   val8;
-  logic [2*T*32-1:0] cval8;
-  assign val8  = rd_val_i  & {(T*32){out_int8 && !chain && !epi}};
-  assign cval8 = rd_cval_i & {(2*T*32){!epi && chain}};
+  assign val8  = rd_val_i  & {(T*32){out_int8 && !epi}};
 
   if (K_DEPTH == 1) begin : g_w32_d1
     logic [H*32-1:0] half_val;
@@ -202,48 +197,28 @@ module gml_drain #(
     logic               en;
     assign sh                 = $signed(val8[l*32 +: 32]) >>> out_shift;
     assign q8                 = (sh[31:7] == {25{sh[31]}}) ? sh[7:0] : (sh[31] ? 8'h80 : 8'h7f);
-    assign en                 = RCW'(l) < cols;
-    assign be_int8[l]         = en;
+    // MODE[12]: values of C rows >= rows are padding (0), written within the w-byte slot
+    assign en                 = RCW'(l) < (chain ? rows : cols);
+    assign be_int8[l]         = chain ? (L2W'(l) < ch_w) : en;
     assign row_int8[l*8 +: 8] = en ? q8 : 8'd0;
-  end
-
-  if (K_DEPTH == 1) begin : g_cw8_d1
-    for (genvar k = 0; k < 2 * T; k++) begin : g_cw8
-      logic signed [31:0] sh;
-      logic [7:0]         q8;
-      logic [RCW-1:0]     rk;
-      logic [L2T-1:0]     ck_half, ck;
-      logic               col_ok, row_ok;
-      assign sh      = $signed(cval8[k*32 +: 32]) >>> out_shift;
-      assign q8      = (sh[31:7] == {25{sh[31]}}) ? sh[7:0] : (sh[31] ? 8'h80 : 8'h7f);
-      assign rk      = rfull ? RCW'(k % T) : RCW'(k % H);
-      if (T == 4) begin : g_ck4
-        assign ck_half = L2T'(k / H);
-      end else begin : g_ckt
-        assign ck_half = {cw[CWW-2:0], 2'(k / H)};
-      end
-      assign ck      = rfull ? {cw, 1'(k / T)} : ck_half;
-      assign col_ok  = RCW'(ck) < cols;
-      assign row_ok  = rk < rows;
-      assign ch_be_n[k]          = col_ok;
-      assign ch_data_n[k*8 +: 8] = (col_ok && row_ok) ? q8 : 8'd0;
-    end
-  end else begin : g_no_cw8
-    assign ch_be_n   = '0;
-    assign ch_data_n = '0;
-    /* verilator lint_off UNUSEDSIGNAL */
-    logic unused_cval8;
-    assign unused_cval8 = ^cval8;
-    /* verilator lint_on UNUSEDSIGNAL */
   end
 
   always_comb begin
     data8 = '0;
     be8   = '0;
-    for (int s = 0; s < 2 * K_DEPTH; s++) begin
-      if (32'(paddr[L2W-1:L2T]) == s) begin
-        data8[s*T*8 +: T*8] = row_int8;
-        be8[s*T +: T]       = be_int8;
+    if (chain && !rfull) begin                    // MODE[12] half-height panel: T/2-byte slots
+      for (int s = 0; s < 4 * K_DEPTH; s++) begin
+        if (32'(paddr[L2W-1:L2T-1]) == s) begin
+          data8[s*H*8 +: H*8] = row_int8[0 +: H*8];
+          be8[s*H +: H]       = be_int8[0 +: H];
+        end
+      end
+    end else begin
+      for (int s = 0; s < 2 * K_DEPTH; s++) begin
+        if (32'(paddr[L2W-1:L2T]) == s) begin
+          data8[s*T*8 +: T*8] = row_int8;
+          be8[s*T +: T]       = be_int8;
+        end
       end
     end
   end
@@ -253,13 +228,18 @@ module gml_drain #(
   // ---------------------------------------------------------------- epilogue (MODE[9])
   // Built only with EPI_LANES > 0; the plain path sees it through these (all 0 without it).
   logic           epi_hold, erow_v, e_fire_last;    // the drain's latched MODE[9], a row staged, its last
+  logic           e_fire;                           // the epilogue's row is written (staging has priority)
+  assign e_fire = wr_fire_i && !stg_v_q;
   logic [31:0]    erow_addr;
   logic [W*8-1:0] edata;
   logic [W-1:0]   ebe;
   if (EPI_LANES > 0) begin : g_epi
     localparam int L   = EPI_LANES;
     localparam int G   = T / L;                        // groups per T-byte row (2*G per W-byte chain word)
-    localparam int EGW = $clog2(2 * G);
+    // MODE[12] half-height word with more lanes than its T/2-byte rows (L = T): a group uses T/2
+    // lanes, one bank row each, W/(T/2) groups per word
+    localparam bit LWIDE = (L > H);
+    localparam int EGW = $clog2(LWIDE ? 4 : 2 * G);
     localparam int NS  = 4;                            // lane stages before the buffer (S1..S4)
     logic            epi_q, edone_q, erow_v_q, elast_q, rfull_q;
     logic [EGW-1:0]  eg_q;
@@ -273,13 +253,24 @@ module gml_drain #(
     assign epi       = start_i ? epi_i : epi_q;
     assign eg        = start_i ? '0    : eg_q;
     assign erow      = start_i ? '0    : erow_q;
-    assign frz       = erow_v_q && !wr_fire_i;
+    assign frz       = erow_v_q && !e_fire;
     assign e_enter   = src_act && epi && !(start_i ? 1'b0 : edone_q) && stable && par_valid_i && !frz;
-    assign eg_last   = chain ? (32'(eg) == 2 * G - 1) : (32'(eg) == G - 1);
+    logic le_half, le_half_q;                            // LWIDE and a half-height MODE[12] word
+    assign le_half   = LWIDE && chain && !rfull;
+    assign eg_last   = chain ? (32'(eg) == (le_half ? 3 : 2 * G - 1)) : (32'(eg) == G - 1);
     assign erow_last = chain ? (erow[CWW-1:0] == c_nwords_m1) : (RCW'(erow) + RCW'(1) == rows);
     // T3.13: act_q pre-selects row 0 / bank when !act_q, keeping start_i (is_swap) off the array read mux.
-    assign rd_row_o  = !act_q ? '0 : (chain ? '0 : (epi_q ? erow_q : prow_q));
-    assign rd_cw_o   = !act_q ? '0 : (epi_q ? erow_q[CWW-1:0] : cw_q);
+    // MODE[12] epilogue: a group's L lanes read one bank row (one C column): the word's column
+    // of the group's first value (col_s1 of lane 0)
+    logic [L2T:0]   ek0;
+    logic [L2T-1:0] ech_row;
+    assign ek0       = (L2T + 1)'(32'(eg_q) * (le_half_q ? H : L));
+    if (T == 4) begin : g_echr4
+      assign ech_row = rfull_q ? {erow_q[CWW-1:0], ek0[L2T]} : ek0[L2T : L2T-1];
+    end else begin : g_echrt
+      assign ech_row = rfull_q ? {erow_q[CWW-1:0], ek0[L2T]} : {erow_q[CWW-2:0], ek0[L2T : L2T-1]};
+    end
+    assign rd_row_o  = !act_q ? '0 : (epi_q ? (chain_eff ? ech_row : erow_q) : prow_q);
 
     // per-tensor values (EPI_OUT), latched at the drain's start like MODE[9] and MODE[10]
     logic [23:0]       eout_q;
@@ -295,26 +286,27 @@ module gml_drain #(
 
     // the lanes' inputs are held at zero outside the epilogue
     logic [T*32-1:0]   e_sum, e_car;
-    logic [2*T*32-1:0] e_csum, e_ccar;
-    assign e_sum  = rd_sum_i  & {(T*32){(epi_q || epi_i) && !chain}};
-    assign e_car  = rd_car_i  & {(T*32){(epi_q || epi_i) && !chain}};
-    assign e_csum = rd_csum_i & {(2*T*32){(epi_q || epi_i) && chain}};
-    assign e_ccar = rd_ccar_i & {(2*T*32){(epi_q || epi_i) && chain}};
+    assign e_sum  = rd_sum_i  & {(T*32){epi_q || epi_i}};
+    assign e_car  = rd_car_i  & {(T*32){epi_q || epi_i}};
     logic [L*32-1:0] s1_xs_q, s1_xs_n;
     logic [L*5-1:0]  s1_left_q, s1_right_q, s1_left_n, s1_right_n;
     for (genvar l = 0; l < L; l++) begin : g_s1
       logic [L2T:0]   k_s1;
       logic [L2T-1:0] col_half, col_s1;
       logic [31:0]    acc_s1, car_s1;
-      assign k_s1   = (L2T + 1)'(32'(eg) * L + l);
+      assign k_s1   = (L2T + 1)'(32'(eg) * (le_half ? H : L) + l);
       if (T == 4) begin : g_es1_4
         assign col_half = k_s1[L2T : L2T-1];
       end else begin : g_es1_t
         assign col_half = {erow[CWW-2:0], k_s1[L2T : L2T-1]};
       end
+      // MODE[12]: col_s1 (the C column, i.e. the bank row read for this group) indexes the
+      // parameters; the lane's value is C row k_s1 mod w of that bank row
+      logic [L2T-1:0] vi_s1;
       assign col_s1 = chain ? (rfull ? {erow[CWW-1:0], k_s1[L2T]} : col_half) : k_s1[L2T-1:0];
-      assign acc_s1 = chain ? e_csum[32'(k_s1) * 32 +: 32] : e_sum[32'(k_s1[L2T-1:0]) * 32 +: 32];
-      assign car_s1 = chain ? e_ccar[32'(k_s1) * 32 +: 32] : e_car[32'(k_s1[L2T-1:0]) * 32 +: 32];
+      assign vi_s1  = (chain && !rfull) ? {1'b0, k_s1[L2T-2:0]} : k_s1[L2T-1:0];
+      assign acc_s1 = e_sum[32'(vi_s1) * 32 +: 32];
+      assign car_s1 = e_car[32'(vi_s1) * 32 +: 32];
       gml_requant_pre u_pre (
           .acc_i(acc_s1), .car_i(car_s1),
           .bias_i(par_bias_i[32'(col_s1) * 32 +: 32]),
@@ -330,7 +322,7 @@ module gml_drain #(
       logic [L2T:0]   k_s2;
       logic [L2T-1:0] col_half2, col_s2;
       logic [31:0]    m0;
-      assign k_s2   = (L2T + 1)'(32'(pg_q[0 +: EGW]) * L + l);
+      assign k_s2   = (L2T + 1)'(32'(pg_q[0 +: EGW]) * (le_half_q ? H : L) + l);
       if (T == 4) begin : g_es2_4
         assign col_half2 = k_s2[L2T : L2T-1];
       end else begin : g_es2_t
@@ -369,6 +361,12 @@ module gml_drain #(
           .q_o(b_q8[l*8 +: 8]));
     end
 
+    logic [H*8-1:0] b_q8_h;                              // the first T/2 lanes (LWIDE)
+    if (LWIDE) begin : g_bq8h
+      assign b_q8_h = b_q8[0 +: H * 8];
+    end else begin : g_no_bq8h
+      assign b_q8_h = '0;
+    end
     logic gclk_e1, gclk_e2, gclk_e3, gclk_e4, gclk_eb;
     gml_cg #(.EN(CLK_GATE)) u_cg_e1 (.clk_i, .en_i(e_enter), .test_en_i, .gclk_o(gclk_e1));
     always_ff @(posedge gclk_e1) begin
@@ -409,14 +407,19 @@ module gml_drain #(
     gml_cg #(.EN(CLK_GATE)) u_cg_eb (.clk_i, .en_i(pv_q[3] && !frz), .test_en_i, .gclk_o(gclk_eb));
     always_ff @(posedge gclk_eb) begin
       if ((pv_q[3] && !frz) || CLK_GATE) begin
-        for (int g = 0; g < 2 * G; g++)
-          if (32'(pg_q[3*EGW +: EGW]) == g) ebuf_q[g * L * 8 +: L * 8] <= b_q8;
+        if (le_half_q) begin                             // T/2 bytes per group (LWIDE only)
+          for (int g = 0; g < 4; g++)
+            if (32'(pg_q[3*EGW +: EGW]) == g) ebuf_q[g * H * 8 +: H * 8] <= b_q8_h;
+        end else begin
+          for (int g = 0; g < 2 * G; g++)
+            if (32'(pg_q[3*EGW +: EGW]) == g) ebuf_q[g * L * 8 +: L * 8] <= b_q8;
+        end
       end
     end
 
     always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
-        epi_q <= 1'b0; edone_q <= 1'b0; pv_q <= '0; prl_q <= '0; pfin_q <= '0; pg_q <= '0;
+        epi_q <= 1'b0; le_half_q <= 1'b0; edone_q <= 1'b0; pv_q <= '0; prl_q <= '0; pfin_q <= '0; pg_q <= '0;
         erow_v_q <= 1'b0; elast_q <= 1'b0; rfull_q <= 1'b0;
         eg_q <= '0; erow_q <= '0; wcw_q <= '0; pcw_s1_q <= '0; erow_addr_q <= '0;
       end else if (clear_i) begin
@@ -424,13 +427,14 @@ module gml_drain #(
       end else begin
         if (start_i) begin
           epi_q       <= epi_i;
+          le_half_q   <= LWIDE && !NO_CHAIN && chain_i && !(rows_i[RCW-1:0] > RCW'(H));
           rfull_q     <= rows_i[RCW-1:0] > RCW'(H);
           edone_q     <= 1'b0;
           eg_q        <= '0;
           erow_q      <= '0;
           wcw_q       <= '0;
           erow_addr_q <= c_addr_i;
-        end else if (wr_fire_i && erow_v_q) begin
+        end else if (e_fire && erow_v_q) begin
           erow_addr_q <= erow_addr_q + (chain_eff ? 32'(W) : c_ld_q);
           wcw_q       <= wcw_q + CWW'(1);
         end
@@ -452,12 +456,12 @@ module gml_drain #(
         if (pv_q[NS-1] && !frz && prl_q[NS-1]) begin
           erow_v_q <= 1'b1;
           elast_q  <= pfin_q[NS-1];
-        end else if (wr_fire_i) begin
+        end else if (e_fire) begin
           erow_v_q <= 1'b0;
         end
       end
     end
-    assign e_fire_last = wr_fire_i && erow_v_q && elast_q;
+    assign e_fire_last = e_fire && erow_v_q && elast_q;
 
     // the epilogue's write word: one T-byte row, or in MODE[12] one W-byte column group
     logic [T-1:0]   ebe_row;
@@ -517,11 +521,11 @@ module gml_drain #(
     always_comb begin
       if (rst_ni) begin
         if (!act_q) begin
-          assert (!stg_v_q && !ch_v_q && !erow_v_q && pv_q == '0);
+          assert ((!stg_v_q || chain_q) && !erow_v_q && pv_q == '0);
         end else if (!epi_q) begin
           assert (!erow_v_q && pv_q == '0 && !(stg_v_q && stg_last_q && !pdone_q));
         end else begin
-          assert (!stg_v_q && !ch_v_q);
+          assert (!stg_v_q || !stg_last_q);
           if (pv_q[0] && pfin_q[0]) assert (prl_q[0] && edone_q);
           if (pv_q[1] && pfin_q[1]) assert (prl_q[1] && edone_q && !pv_q[0]);
           if (pv_q[2] && pfin_q[2]) assert (prl_q[2] && edone_q && pv_q[1:0] == '0);
@@ -533,8 +537,11 @@ module gml_drain #(
 `endif
   end else begin : g_no_epi                      // MODE[9] is reserved (gml_frontend)
     assign epi         = 1'b0;
-    assign rd_row_o    = (!act_q || chain) ? '0 : prow_q;
-    assign rd_cw_o     = !act_q ? '0 : cw_q;
+    assign rd_row_o    = !act_q ? '0 : prow_q;
+    /* verilator lint_off UNUSEDSIGNAL */
+    logic unused_efire;
+    assign unused_efire = ^{e_fire, c_nwords_m1};
+    /* verilator lint_on UNUSEDSIGNAL */
     assign epi_hold    = 1'b0;
     assign erow_v      = 1'b0;
     assign e_fire_last = 1'b0;
@@ -547,17 +554,17 @@ module gml_drain #(
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_epi;
     assign unused_epi = ^{epi_i, single_i, par_valid_i, par_bias_i, par_m0_i, par_shift_i, epi_out_i,
-                          rd_sum_i, rd_car_i, rd_csum_i, rd_ccar_i};
+                          rd_sum_i, rd_car_i};
     /* verilator lint_on UNUSEDSIGNAL */
   end
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) begin
       act_q <= 1'b0; bank_q <= 1'b0; pdone_q <= 1'b0; phalf_q <= 1'b0; int8_q <= 1'b0; chain_q <= 1'b0;
-      rows_q <= '0; cols_q <= '0; prow_q <= '0; cw_q <= '0;
-      ch_v_q <= 1'b0; ch_last_q <= 1'b0; stg_v_q <= 1'b0; stg_last_q <= 1'b0;
+      rows_q <= '0; cols_q <= '0; prow_q <= '0;
+      stg_v_q <= 1'b0; stg_last_q <= 1'b0;
     end else if (clear_i) begin
-      act_q <= 1'b0; pdone_q <= 1'b0; ch_v_q <= 1'b0; ch_last_q <= 1'b0; stg_v_q <= 1'b0; stg_last_q <= 1'b0;
+      act_q <= 1'b0; pdone_q <= 1'b0; stg_v_q <= 1'b0; stg_last_q <= 1'b0;
     end else begin
       if (start_i) begin
         act_q   <= 1'b1;
@@ -567,22 +574,13 @@ module gml_drain #(
         rows_q  <= rows_i[RCW-1:0];
         cols_q  <= cols_i[RCW-1:0];
         prow_q  <= '0;
-        cw_q    <= '0;
         phalf_q <= 1'b0;
         pdone_q <= 1'b0;
-        ch_v_q  <= 1'b0;
-      end
-      if (ch_produce) begin
-        ch_v_q    <= 1'b1;
-        ch_last_q <= ch_last;
-        if (ch_last) pdone_q <= 1'b1;
-        else cw_q <= cw + CWW'(1);
-      end else if (ch_move) begin
-        ch_v_q <= 1'b0;
       end
       if (stg_load) begin
-        stg_v_q    <= 1'b1;
-        stg_last_q <= ch_move ? ch_last_q : last;
+        // MODE[12]: the word is valid once full; the release (ch_release) already ended the drain
+        stg_v_q    <= !chain || ch_full;
+        stg_last_q <= !chain && last;
         if (produce_row) begin
           if (last) pdone_q <= 1'b1;
           else if (!phalf && split_row) phalf_q <= 1'b1;
@@ -594,7 +592,7 @@ module gml_drain #(
       end else if (wr_fire_i) begin
         stg_v_q <= 1'b0;
       end
-      if ((wr_fire_i && stg_last_q && stg_v_q) || e_fire_last) act_q <= 1'b0;
+      if ((wr_fire_i && stg_last_q && stg_v_q) || e_fire_last || ch_release) act_q <= 1'b0;
     end
   end
 
@@ -604,21 +602,10 @@ module gml_drain #(
       shift_q  <= out_shift_i;
       paddr_q  <= c_addr_i;
     end
-    if (ch_produce && !ch_last) paddr_q <= paddr + 32'(W);
-    else if (produce_row) begin
-      if (!last && (phalf || !split_row)) paddr_q <= paddr + c_ld;
+    if (produce_row) begin
+      if (chain) paddr_q <= paddr + 32'(ch_w);       // MODE[12]: next w-byte slot (next word after the last)
+      else if (!last && (phalf || !split_row)) paddr_q <= paddr + c_ld;
       else paddr_q <= paddr;
-    end
-  end
-
-  // MODE[12] wide snapshot stage (gated on ch_produce)
-  logic gclk_ch;
-  gml_cg #(.EN(CLK_GATE)) u_cg_ch (.clk_i, .en_i(ch_produce), .test_en_i, .gclk_o(gclk_ch));
-  always_ff @(posedge gclk_ch) begin
-    if (ch_produce || CLK_GATE) begin
-      ch_addr_q <= paddr;
-      ch_be_q   <= ch_be_n;
-      ch_data_q <= ch_data_n;
     end
   end
 
@@ -626,24 +613,30 @@ module gml_drain #(
   logic gclk_stg;
   gml_cg #(.EN(CLK_GATE)) u_cg_stg (.clk_i, .en_i(stg_load), .test_en_i, .gclk_o(gclk_stg));
   localparam logic [31:0] INT8_SLOT_MASK = 32'((2 * K_DEPTH - 1) * T);
+  logic ch_merge;
+  assign ch_merge = chain && !ch_slot0;              // MODE[12]: a later slot ORs into the partial word
   always_ff @(posedge gclk_stg) begin
     if (stg_load || CLK_GATE) begin
-      stg_addr_q <= ch_move ? ch_addr_q : ((paddr & ~(out_int8 ? INT8_SLOT_MASK : 32'd0)) + (phalf ? 32'(W) : 32'd0));
-      stg_be_q   <= ch_move ? ch_be_q   : be;
-      stg_data_q <= ch_move ? ch_data_q : data;
+      stg_addr_q <= chain ? (paddr & ~(32'(W - 1)))
+                          : ((paddr & ~(out_int8 ? INT8_SLOT_MASK : 32'd0)) + (phalf ? 32'(W) : 32'd0));
+      stg_be_q   <= ch_merge ? (stg_be_q | be)     : be;
+      stg_data_q <= ch_merge ? (stg_data_q | data) : data;
     end
   end
 
+  // A staged word (a released MODE[12] drain's last one) is written ahead of an epilogue row.
   assign wr_valid_o       = stg_v_q || erow_v;
-  assign wr_addr_o        = erow_v ? (erow_addr & ~(chain_eff ? 32'd0 : INT8_SLOT_MASK)) : stg_v_q ? stg_addr_q : 32'd0;
-  assign wr_be_o          = erow_v ? ebe : stg_v_q ? stg_be_q : '0;
+  assign wr_addr_o        = stg_v_q ? stg_addr_q : erow_v ? (erow_addr & ~(chain_eff ? 32'd0 : INT8_SLOT_MASK)) : 32'd0;
+  assign wr_be_o          = stg_v_q ? stg_be_q : erow_v ? ebe : '0;
   // The data holds the last staged word between writes (it is valid only with wr_req, spec 6.3),
   // so the W-byte bus and the SRAM's data inputs do not swing to zero and back between writes.
-  assign wr_data_o        = epi_hold ? edata : stg_data_q;
-  assign clear_bank_o     = (wr_fire_i && stg_v_q && stg_last_q) || e_fire_last;
-  assign clear_bank_sel_o = bank_q;
+  assign wr_data_o        = (epi_hold && !stg_v_q) ? edata : stg_data_q;
+  assign clear_bank_o     = (wr_fire_i && stg_v_q && stg_last_q) || e_fire_last || ch_release;
+  assign clear_bank_sel_o = bank;
   assign active_o         = act_q;
-  assign active_next_o    = src_act && !((wr_fire_i && stg_v_q && stg_last_q) || e_fire_last);
+  // drain work next cycle: the bank, or a staged word still to write (a released MODE[12] drain)
+  assign active_next_o    = (src_act && !((wr_fire_i && stg_v_q && stg_last_q) || e_fire_last || ch_release))
+                         || (stg_v_q && !wr_fire_i) || (stg_load && (!chain || ch_full));
   assign align_err_o      = start_i && (c_base_err_i || ((!chain_i || NO_CHAIN) && (c_ld_i[L2W-1:0] != '0)));
 
 endmodule

@@ -109,12 +109,12 @@ def test_correct_under_any_timing(p):
 
 @pytest.mark.parametrize("tile", [4, 8, 16, 32])
 @pytest.mark.parametrize("m,n,k", [(19, 21, 24), (13, 5, 9), (8, 8, 8)])
-@pytest.mark.parametrize("snapshot", [False, True, None])
-def test_chaining_output_layout(tile, m, n, k, snapshot):
+@pytest.mark.parametrize("impl,snapshot", [("transpose", None), ("snapshot", False), ("snapshot", True), ("snapshot", None)])
+def test_chaining_output_layout(tile, m, n, k, impl, snapshot):
     """MODE[12] (chain_c) writes C as the next layer's A panels bit for bit, in fewer words than int8 rows."""
     rng = np.random.default_rng(tile * 1000 + m * 10 + n)
     a, b = rand(rng, (m, k), np.int8), rand(rng, (k, n), np.int8)
-    p = Params(tile=tile, out_bytes=1, chain_c=True, chain_snapshot=snapshot)
+    p = Params(tile=tile, out_bytes=1, chain_c=True, chain_impl=impl, chain_snapshot=snapshot)
     c, s = run_gemm(a, b, p)
     ref = np.clip(reference(a, b) >> 8, -128, 127).astype(np.int8)
     np.testing.assert_array_equal(c, ref)
@@ -129,15 +129,13 @@ def test_chaining_output_layout(tile, m, n, k, snapshot):
     _, s_rows = run_gemm(a, b, Params(tile=tile, out_bytes=1))
     assert s.write_vectors < s_rows.write_vectors
     assert s.write_bytes <= len(packed)
-    # a wide bank read (default None or True) removes the fill cycles vs row-serial (False), never changing writes
-    _, s_fill = run_gemm(a, b, Params(tile=tile, out_bytes=1, chain_c=True, chain_snapshot=False))
+    # every implementation writes the same words and never needs more cycles than the row-serial study
+    _, s_fill = run_gemm(a, b, Params(tile=tile, out_bytes=1, chain_c=True, chain_impl="snapshot", chain_snapshot=False))
+    _, s_snap = run_gemm(a, b, Params(tile=tile, out_bytes=1, chain_c=True, chain_impl="snapshot"))
     assert s.write_vectors == s_fill.write_vectors and s.write_bytes == s_fill.write_bytes
-    if snapshot is not False:
-        assert s.mac_state.get("wait_drain", 0) <= s_fill.mac_state.get("wait_drain", 0)
-        assert s.cycles <= s_fill.cycles
-        if snapshot is None:
-            _, s_true = run_gemm(a, b, Params(tile=tile, out_bytes=1, chain_c=True, chain_snapshot=True))
-            assert s.cycles == s_true.cycles
+    assert s.cycles <= s_fill.cycles and s_snap.cycles <= s_fill.cycles
+    if impl == "snapshot" and snapshot is not False:
+        assert s.cycles == s_snap.cycles
 
 
 def test_chaining_param_checks():
@@ -145,6 +143,8 @@ def test_chaining_param_checks():
         Params(chain_c=True)                      # needs int8 output
     with pytest.raises(ValueError):
         Params(out_bytes=1, chain_snapshot=True)  # needs the chaining layout
+    with pytest.raises(ValueError):
+        Params(out_bytes=1, chain_c=True, chain_snapshot=True)   # needs chain_impl = snapshot
     with pytest.raises(ValueError):
         Params(out_bytes=1, chain_snapshot=False) # needs the chaining layout
     with pytest.raises(ValueError):

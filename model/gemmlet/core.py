@@ -46,9 +46,13 @@ Modelling assumptions (stated in model/README.md):
     w = panel_width(rows) bytes per column and W/w columns per W-byte write, so it is already
     packed as the next layer's A with half (full-height) or a quarter (half-height) of the int8
     row-layout write transactions. Padding rows within w are written as zero; C_LD is unused.
-    Works with both shift-only int8 (MODE[2], 1-cycle wide bank snapshot before staging;
-    Params.chain_snapshot = False models a T-1-cycle row-serial study) and the TFLite epilogue
-    (MODE[9]/MODE[10], 2*T/epi_lanes cycles per W-byte word), as well as MODE[8] and MODE[11].
+    The array accumulates C^T in this mode (operands, shape and signs swapped at its inputs), so
+    the drain's row port reads one C column per cycle: shift-only int8 (MODE[2]) packs W/w columns
+    into a staged word, written with its last column, and the bank is free once its last column is
+    read (the word leaves staging ahead of the next drain's first); the TFLite epilogue
+    (MODE[9]/MODE[10]) takes W/min(epi_lanes, w) cycles per W-byte word. Works with MODE[8] and
+    MODE[11]. Params.chain_impl = "snapshot" models the v0.3 column-group port study (a 1-cycle wide
+    snapshot of 2T values; chain_snapshot = False its T-1-cycle row-serial variant).
   * TFLite int8 epilogue (MODE[9], spec 10.1; run_gemm(..., epi=...)): the drain requantizes
     with per-column (bias, M0, shift) from the table at CFG EPI_BASE, loaded (5 port words) through
     the read port ahead of A/B reads when the tile column changes, epi_lanes values per cycle, a
@@ -114,8 +118,8 @@ class Params:
     # Chaining output layout (MODE[12], spec 10.5): int8 C only (needs out_bytes = 1). build_gemm
     # sets MODE_CHAIN_C; the drain writes each tile as contiguous bytes in the next layer's A-panel
     # order (column-major, W/w columns per word), so C is already packed as the next layer's A.
-    # By default (chain_snapshot is None or True) the shift-only drain takes a 1-cycle wide snapshot
-    # of 2T bank elements, matching the RTL; chain_snapshot = False models a row-serial T-1-cycle study.
+    # chain_snapshot (chain_impl "snapshot" only): None/True a 1-cycle wide 2T-value snapshot,
+    # False a row-serial T-1-cycle study.
     chain_c: bool = False
     chain_snapshot: bool | None = None
     # Column-major tile walk (MODE[8], spec 6.1): build_gemm sets MODE_WALK_COLS. LOOP_T walks down
@@ -136,6 +140,18 @@ class Params:
     # In-core C += A x B (LOAD_C, opcode 0xA): loads each tile's int32 C from (C_BASE, C_LD)
     # into the active accumulator bank before VOUTER_MAC; when False (RTL LOAD_C = 0), 0xA raises ERR_OPCODE.
     load_c: bool = True
+    # Implementation studies (bench/model/dse.md): chain_impl "snapshot" reads a 2T-value column group
+    # of the bank per cycle (v0.3 RTL); "transpose" accumulates C^T for MODE[12] runs (operands
+    # swapped at the array), so the row read port drains one C column per cycle and cpw rows pack
+    # into a word. ldc_impl "bank" loads C into the bank before the MACs (v0.3 RTL); "drain" makes
+    # LOAD_C a ZERO_C that marks the bank, and the drain reads C and adds it (acc + C).
+    chain_impl: str = "transpose"
+    ldc_impl: str = "bank"
+    ldc_buf: int = 2             # ldc_impl "drain": C words buffered or in flight (RTL LDC_BUF)
+    # Debug: time every plain (stg_sim) / non-chaining epilogue (epi_sim) drain with the explicit
+    # per-cycle staging / lane simulation that LOAD_C drains use (must equal the closed form).
+    stg_sim: bool = False
+    epi_sim: bool = False
     # k-depth D (K_DEPTH in RTL for D in {1, 2}; model also covers 4, 8 in dse.md section 16):
     # every array cell sums D products per beat (D consecutive k steps of the D = 1 beat) into one
     # accumulator update, so a beat is T*T*D MACs and the balanced port is 2*T*D bytes. Every shape's
@@ -197,8 +213,10 @@ class Params:
             raise ValueError("chain_c needs int8 output")
         if self.chain_c and self.port_bytes != 2 * self.tile:
             raise ValueError("chain_c needs the balanced port (port_bytes = 2*tile)")
-        if self.chain_snapshot is not None and not self.chain_c:
-            raise ValueError("chain_snapshot needs chain_c")
+        if self.chain_snapshot is not None and (not self.chain_c or self.chain_impl != "snapshot"):
+            raise ValueError("chain_snapshot needs chain_c and chain_impl = snapshot")
+        if self.chain_impl not in ("snapshot", "transpose") or self.ldc_impl not in ("bank", "drain"):
+            raise ValueError("chain_impl must be snapshot or transpose, ldc_impl bank or drain")
         lanes = self.epi_lanes or max(1, self.tile // 2)
         if self.epi_lanes < 0 or self.tile % lanes or self.epi_latency < 1:
             raise ValueError("epi_lanes must divide tile (0 = tile/2) and epi_latency >= 1")
@@ -338,6 +356,9 @@ class GemmletCore:
         self.last_write = [-1, -1]
         self.drain = None        # dict(bank, tile, ready, writes: deque)
         self.ldc = None          # dict(bank, tile, cols, lanes, addrs: deque, pend, infl, from)
+        self.ldc_tile = [None, None]  # ldc_impl "drain": the LOAD_C tile marked on each bank
+        self.dc = None           # ldc_impl "drain": C reads of the draining tile (addrs, infl, arr, from)
+        self.drain_tail = None   # chain_impl "transpose": a released drain's last word, still to write
         self.swap_wait = False
         self.gnt = GrantSource(self.p.gnt_stall, self.p.gnt_seed)
         self.rd_pend = None             # stream of a read request held for gnt
@@ -479,7 +500,7 @@ class GemmletCore:
 
     def all_idle(self):
         return (not self.macq and self.cur is None and self.stream_idle()
-                and self.drain is None and self.wr_out == 0)
+                and self.drain is None and self.drain_tail is None and self.wr_out == 0)
 
     def stream_stuck(self):
         """No stream can deliver anything more by itself: no reads or replays in flight, and each
@@ -497,7 +518,7 @@ class GemmletCore:
         operands are missing. A real deadlock, so ERR_OPERAND (spec 6.4); legal programs never
         get here."""
         if not (not self.beat_ran and self.cur is None and self.ldc is None and self.stream_stuck()
-                and self.drain is None and self.wr_out == 0):
+                and self.drain is None and self.drain_tail is None and self.wr_out == 0):
             return False
         if not self.macq:
             return True
@@ -511,7 +532,8 @@ class GemmletCore:
         if self.halted:
             return
         if self.fence:
-            if not self.macq and self.cur is None and self.ldc is None and self.drain is None and self.wr_out == 0:
+            if (not self.macq and self.cur is None and self.ldc is None and self.drain is None
+                    and self.drain_tail is None and self.wr_out == 0):
                 if self.stream_idle() and not self.fifo["A"].n and not self.fifo["B"].n:
                     self.halted = True
                     self.ev("fe", "halt")
@@ -652,6 +674,9 @@ class GemmletCore:
         ti, tj = self.tile_coords(tile)
         rows, cols = min(T, m - T * ti), min(T, n - T * tj)
         vals = (self.sum[bank] + self.carry[bank]).view(np.int32)  # CPA, wraps mod 2^32
+        addc = self.p.ldc_impl == "drain" and self.ldc_tile[bank] is not None
+        if addc:
+            vals = self._drain_add_c(bank, vals, min(T, m - T * ti), min(T, n - T * tj))
         base = self.cfg[isa.C_BASE] + T * ti * self.cfg[isa.C_LD] + ob * T * tj
         npad, w = kp(n), panel_width(rows, T)
         cpw = self.W // w                                 # columns per W-byte word in chain_c
@@ -672,6 +697,8 @@ class GemmletCore:
                           "vals": vals[:rows, :cols].astype(np.int64), "base": base, "base_ready": base_ready,
                           "rounding": "single" if mode & isa.MODE_ROUND1 else "double",
                           "epi_out": self.cfg[isa.EPI_OUT]}           # latched at the start, as MODE
+            if addc or (self.p.epi_sim and not chain):
+                self.drain["lanes_sim"] = True
             if self.epi_col == tj:
                 self._epi_plan(self.cycle)
             else:
@@ -700,7 +727,21 @@ class GemmletCore:
             # chain_snapshot = False models the T-1-cycle row-serial study (dse.md section 10).
             fill = T - 1 if self.p.chain_snapshot is False else 1
             ready = max(self.cycle, self.last_write[bank]) + self.p.cpa_latency + fill
+            if self.p.chain_impl == "transpose":
+                # C^T in the bank: one bank row (a C column) per cycle into the staging word, a
+                # word written with its last row (cpw rows; the final word may hold fewer)
+                # one staging register: a word's rows are produced from the cycle the previous word
+                # is written (or the drain's first produce cycle t0 - 1), one per cycle
+                t0 = max(self.cycle, self.last_write[bank]) + self.p.cpa_latency
+                wn = deque(min(cpw, cols - i * cpw) for i in range(len(writes)))
+                wr_at = deque([t0 + wn[0] - 1])
+                self.drain = {"bank": bank, "tile": tile, "ready": wr_at[0], "writes": writes,
+                              "wr_at": wr_at, "wn": wn}
+                self.ev("mac", "drain_start", bank=bank, tile=tile, writes=len(writes))
+                return
         else:
+            wn = deque()                                    # C words each write consumes (LOAD_C)
+            wpr = -(-cols // min(T, self.W // 4))
             for rr in range(rows):
                 for v in range(-(-cols // lanes_per_write)):
                     lo = lanes_per_write * v
@@ -709,9 +750,94 @@ class GemmletCore:
                     data = (np.clip(v >> shift, -128, 127).astype(np.int8).tobytes() if ob == 1
                             else v.astype("<i4").tobytes())
                     writes.append((base + rr * self.cfg[isa.C_LD] + ob * lo, data))
+                    wn.append((wpr if ob == 1 else 1) if addc else 0)
             ready = max(self.cycle, self.last_write[bank]) + self.p.cpa_latency
         self.drain = {"bank": bank, "tile": tile, "ready": ready, "writes": writes}
+        if not chain and (addc or self.p.stg_sim):
+            # explicit staging: a word is produced (its C words popped) when staging is free, the
+            # bank is stable and its C words are buffered; it is written from the next cycle
+            self.drain.update(stg_sim=True, ready=None, wn=wn, prod=0, nprod=len(writes),
+                              stg=None, t_first=ready - 1)
         self.ev("mac", "drain_start", bank=bank, tile=tile, writes=len(writes))
+
+    def _drain_add_c(self, bank, vals, rows, cols):
+        """ldc_impl "drain": add int32 C to the drained values. C is read at the address the LOAD_C
+        marked (its tile's C[0][0]), C_LD apart, with the drained tile's rows and cols: for each row
+        ceil(cols / (W/4)) aligned words (the bank load's read pattern). Queues the reads."""
+        T = self.T
+        base = self.ldc_tile[bank]
+        self.ldc_tile[bank] = None
+        lpw = min(T, self.W // 4)
+        addrs = deque()
+        cmat = np.zeros((T, T), np.int64)
+        for rr in range(rows):
+            for v in range(-(-cols // lpw)):
+                a = base + rr * self.cfg[isa.C_LD] + v * self.W
+                if a < 0 or a + self.W > len(self.mem):
+                    raise ValueError(f"bus error: read out of bounds at 0x{a:x} ({self.W} bytes, mem size 0x{len(self.mem):x})")
+                nl = min(lpw, cols - v * lpw)
+                cmat[rr, v * lpw:v * lpw + nl] = self.mem[a:a + 4 * nl].view("<i4")
+                addrs.append(a)
+        out = ((vals.astype(np.int64) + cmat + (1 << 31)) % (1 << 32) - (1 << 31)).astype(np.int32)
+        self.dc = {"addrs": addrs, "infl": 0, "got": 0, "consumed": 0, "from": self.cycle + 1,
+                   "wpr": -(-cols // lpw)}
+        self.ev("mac", "load_start", bank=bank, reads=len(addrs))
+        return out
+
+    def _drain_step(self, fired):
+        """After this cycle's write decision (fired: this drain's word was written): advance the
+        explicit staging (stg_sim) or epilogue lanes (lanes_sim), as the RTL drain does."""
+        d = self.drain
+        if d is None:
+            return
+        dc = self.dc
+        avail = (dc["got"] - dc["consumed"]) if dc is not None else 0
+        if d.get("stg_sim"):
+            if d["stg"] is None and d["prod"] < d["nprod"] and self.cycle >= d["t_first"]:
+                need = d["wn"][d["prod"]]
+                if avail >= need:
+                    if need:
+                        dc["consumed"] += need
+                    d["stg"] = self.cycle + 1
+                    d["prod"] += 1
+        elif d.get("ls") is not None:
+            ls = d["ls"]
+            frz = ls["erow_v"] and not fired
+            if frz:
+                return
+            new_v = False
+            if ls["pv"][-1] is not None and ls["pv"][-1]:
+                new_v = True                               # a row's last group leaves the lanes
+            enter = None
+            if (not ls["edone"] and self.cycle >= ls["from"]
+                    and (dc is None or avail >= dc["wpr"])):
+                last_g = ls["g"] == ls["G"] - 1
+                enter = last_g
+                if last_g:
+                    if dc is not None:
+                        dc["consumed"] += dc["wpr"]
+                    ls["g"] = 0
+                    ls["row"] += 1
+                    ls["edone"] = ls["row"] == ls["rows"]
+                else:
+                    ls["g"] += 1
+            ls["pv"] = [enter] + ls["pv"][:-1]
+            ls["erow_v"] = new_v
+
+    def _release_rows_done(self):
+        """chain_impl "transpose": once a drain has read its last bank row (the cycle before its
+        last word's write), the bank is free; the word waits in staging and is written ahead of
+        the next drain's first word (drain_tail)."""
+        d = self.drain
+        if (d is None or not d.get("wr_at") or len(d["writes"]) != 1 or self.drain_tail is not None
+                or self.cycle < d["wr_at"][0]):
+            return
+        self.drain_tail = d["writes"].popleft()
+        bank = d["bank"]
+        self.sum[bank] = 0
+        self.carry[bank] = 0
+        self.ev("mac", "drain_done", bank=bank, tile=d["tile"])
+        self.drain = None
 
     def _epi_arrive(self, data):
         """An epilogue parameter word arrived; with the last one the tile column's parameters are
@@ -750,12 +876,28 @@ class GemmletCore:
                 chunk = b"".join(qp[:, c].tobytes() for c in range(lo_c, min(lo_c + cpw, cols)))
                 d["writes"].append((d["tbase"] + cw * self.W, chunk))
             g_steps = 2 * (self.T // self.epi_lanes)
+            if self.p.chain_impl == "transpose":
+                # a group's lanes read one bank row (w values): with more lanes than w (half-height
+                # panel, epi_lanes = T) only w of them are used, W/w groups per word
+                g_steps = self.W // min(self.epi_lanes, w)
         else:
             for rr in range(q.shape[0]):
                 d["writes"].append((d["base"] + rr * self.cfg[isa.C_LD], q[rr].tobytes()))
             g_steps = self.T // self.epi_lanes
+            if "c_rows_cum" in d:
+                # a row's groups enter the lanes once its C words are in: write g_steps - 1 +
+                # epi_latency cycles after the cycle following the last one's arrival
+                d["c_need"] = deque(d["c_rows_cum"])
+                d["c_lat"] = g_steps + self.p.epi_latency
         d["g_steps"] = g_steps
         d["ready"] = max(d["base_ready"] - 1, t) + g_steps - 1 + self.p.epi_latency
+        if d.get("lanes_sim"):
+            # groups enter one per cycle from max(bank stable, parameters loaded); the NS = 4 lane
+            # stages and the row buffer (epi_latency 5) are held while a finished row waits
+            d["ready"] = None
+            d["ls"] = {"from": max(d["base_ready"] - 1, t), "row": 0, "g": 0, "G": g_steps,
+                       "rows": q.shape[0], "edone": False, "erow_v": False,
+                       "pv": [None] * (self.p.epi_latency - 1)}
 
     def start_load_c(self, bank, tile):
         """Start loading int32 C of `tile` from (C_BASE, C_LD) into `bank` (LOAD_C, opcode 0xA)."""
@@ -793,6 +935,7 @@ class GemmletCore:
     def step_mac(self):
         self.swap_wait = False
         self.beat_ran = False
+        self._release_rows_done()
         st = self.stats.mac_state
         if self.cur is not None:
             self.beat_ran = True
@@ -814,6 +957,7 @@ class GemmletCore:
                     return
                 self.sum[:] = 0
                 self.carry[:] = 0
+                self.ldc_tile = [None, None]
                 self.macq.popleft()
                 self.ev("mac", "zero")
                 ctl = True
@@ -838,6 +982,18 @@ class GemmletCore:
                     st["wait_drain"] += 1
                     return
                 self.macq.popleft()
+                if self.p.ldc_impl == "drain":
+                    # ZERO_C of the active bank that marks it: its drain adds the tile's C
+                    if self.cfg[isa.C_BASE] % self.W or self.cfg[isa.C_LD] % self.W:
+                        self.err_align = True
+                    self.sum[self.active] = 0
+                    self.carry[self.active] = 0
+                    lti, ltj = self.tile_coords(cmd[1])          # the tile's int32 C[0][0]
+                    self.ldc_tile[self.active] = (self.cfg[isa.C_BASE] + self.T * lti * self.cfg[isa.C_LD]
+                                                  + 4 * self.T * ltj)
+                    self.ev("mac", "load_mark", bank=self.active, tile=cmd[1])
+                    ctl = True
+                    continue
                 self.start_load_c(self.active, cmd[1])
                 st["wait_load"] += 1
                 return
@@ -937,6 +1093,15 @@ class GemmletCore:
             self.stats.epi_reads += 1
             self.ev("port", "rd", s="E", addr=addr, n=self.W)
             return
+        if s == "D":                                     # ldc_impl "drain": C word of the draining tile
+            addr = self.dc["addrs"].popleft()
+            self.inflight.append((self.cycle + self.p.mem_latency, "D", None))
+            self.dc["infl"] += 1
+            self.stats.read_vectors += 1
+            self.stats.read_bytes += self.W
+            self.stats.ldc_reads += 1
+            self.ev("port", "rd", s="C", addr=addr, n=self.W)
+            return
         if s == "C":                                     # LOAD_C int32 tile word
             rr, lo, addr = self.ldc["addrs"].popleft()
             if addr < 0 or addr + self.W > len(self.mem):
@@ -969,14 +1134,26 @@ class GemmletCore:
         self.ev("port", "rd", s=s, addr=addr, n=nb)
 
     def _issue_write(self):
+        if self.drain_tail is not None:                  # a released drain's last word goes first
+            addr, data = self.drain_tail
+            self.drain_tail = None
+            self._mem_write(addr, data)
+            d = self.drain
+            if d is not None and d.get("wr_at"):
+                d["wr_at"][0] = max(d["wr_at"][0], self.cycle + d["wn"][0])
+                d["ready"] = d["wr_at"][0]
+            return
         addr, data = self.drain["writes"].popleft()
-        if addr < 0 or addr + len(data) > len(self.mem):
-            raise ValueError(f"bus error: write out of bounds at 0x{addr:x} ({len(data)} bytes, mem size 0x{len(self.mem):x})")
-        self.mem[addr:addr + len(data)] = np.frombuffer(data, np.uint8)  # byte-enable masked
-        self.stats.write_vectors += 1
-        self.stats.write_bytes += len(data)
-        self.ev("port", "wr", addr=addr, n=len(data), data=data.hex())
-        if self.drain.get("epi"):                        # the lanes resume: next word g_steps cycles on
+        self._fired = True
+        if self.drain.get("wr_at"):
+            self.drain["wr_at"].popleft()
+            self.drain["wn"].popleft()
+            if self.drain["wn"]:
+                self.drain["wr_at"].append(self.cycle + self.drain["wn"][0])
+        if self.drain.get("stg_sim"):
+            self.drain["stg"] = None
+        self._mem_write(addr, data)
+        if self.drain.get("epi") and self.drain.get("ls") is None:   # the lanes resume: next word g_steps cycles on
             self.drain["ready"] = self.cycle + self.drain["g_steps"]
         if not self.drain["writes"]:
             bank = self.drain["bank"]
@@ -984,6 +1161,15 @@ class GemmletCore:
             self.carry[bank] = 0
             self.ev("mac", "drain_done", bank=bank, tile=self.drain["tile"])
             self.drain = None
+            self.dc = None
+
+    def _mem_write(self, addr, data):
+        if addr < 0 or addr + len(data) > len(self.mem):
+            raise ValueError(f"bus error: write out of bounds at 0x{addr:x} ({len(data)} bytes, mem size 0x{len(self.mem):x})")
+        self.mem[addr:addr + len(data)] = np.frombuffer(data, np.uint8)  # byte-enable masked
+        self.stats.write_vectors += 1
+        self.stats.write_bytes += len(data)
+        self.ev("port", "wr", addr=addr, n=len(data), data=data.hex())
 
     def _try_write(self, gnt):
         self.wr_pend = not gnt
@@ -1007,14 +1193,28 @@ class GemmletCore:
         unchanged until granted: a held read skips stream arbitration (and panel loads), and on a
         shared port a held read or write keeps the port."""
         rd_gnt, wr_gnt = self.gnt.next()
+        self._fired = False
         epi_rd = (self.epi_fetch is not None and self.epi_fetch["left"] > 0
                   and self.cycle >= self.epi_fetch["from"])
         ldc_rd = (self.ldc is not None and len(self.ldc["addrs"]) > 0
                   and self.ldc["infl"] < self.p.fifo_depth and self.cycle >= self.ldc["from"])
-        cand = self.rd_pend or ("E" if epi_rd else "C" if ldc_rd else self._read_candidate())
+        dc = self.dc
+        dc_rd = (dc is not None and len(dc["addrs"]) > 0 and self.cycle >= dc["from"]
+                 and dc["infl"] + dc["got"] - dc["consumed"] < self.p.ldc_buf)
+        cand = self.rd_pend or ("E" if epi_rd else "C" if ldc_rd else "D" if dc_rd else self._read_candidate())
         room = self.wr_pend or not self.p.wr_ack or self.wr_out < self.p.wr_out_max
-        can_write = (self.drain is not None and self.drain["ready"] is not None
-                     and self.cycle >= self.drain["ready"] and room)
+        d = self.drain
+        dep = True
+        if d is not None and d.get("wr_at"):
+            dep = self.cycle >= d["wr_at"][0]
+        can_write = (d is not None and d["ready"] is not None
+                     and self.cycle >= d["ready"] and room and dep)
+        if d is not None and d.get("stg_sim"):
+            can_write = d["stg"] is not None and self.cycle >= d["stg"] and room
+        elif d is not None and d.get("ls") is not None:
+            can_write = d["ls"]["erow_v"] and room
+        if self.drain_tail is not None:
+            can_write = room
         if not self.p.shared_port:
             if can_write:
                 self._try_write(wr_gnt)
@@ -1024,6 +1224,8 @@ class GemmletCore:
             self._try_write(wr_gnt)
         elif cand:
             self._try_read(cand, rd_gnt)
+        fired = self._fired
+        self._drain_step(fired)
         self.step_panel()
         # write responses due this cycle (wr_ack)
         while self.wr_done_at and self.wr_done_at[0] <= self.cycle:
@@ -1038,6 +1240,10 @@ class GemmletCore:
                 continue
             if s == "C":
                 self._ldc_arrive(data)
+                continue
+            if s == "D":
+                self.dc["infl"] -= 1
+                self.dc["got"] += 1
                 continue
             self.inflight_n[s] -= len(data)
             self.fifo[s].push(data)
@@ -1067,7 +1273,7 @@ class GemmletCore:
                len(self.scmd["A"]), len(self.scmd["B"]), self.stream["A"] is not None,
                self.stream["B"] is not None)
         if (not self.halted and cur == prev and not self.inflight and not self.pinflight
-                and self.drain is None and self.ldc is None and self.wr_out == 0 and self.cur is None
+                and self.drain is None and self.drain_tail is None and self.ldc is None and self.wr_out == 0 and self.cur is None
                 and self.rd_pend is None and not self.wr_pend):
             self._no_progress += 1
             if self._no_progress > 64:
