@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 // Hand-written AMX fp32 GEMM on pre-packed operands: a like-for-like counterpart to the Gemmlet model.
 // Output-stationary 32x32 tile held in Z (4 x 16x16 fp32 tiles). Per k: 1 ldy pair (32 A values),
 // 1 ldx pair (32 B values), 4 fma32 = 1024 MACs per 64 fp32 loaded = 256 B per 1024 MACs

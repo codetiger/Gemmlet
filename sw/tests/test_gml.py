@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Checks the C driver (sw/gml.c) against the cycle model's host side, byte for byte:
 program (isa.gemm_config + gemm_kernel), packing (packing.pack_a / pack_b), C row stride
 (core.build_gemm), the epilogue table (core.epi_table), and the register sequence of gml_probe /

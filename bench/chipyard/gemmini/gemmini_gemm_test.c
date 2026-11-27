@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Bare-metal GEMM on Gemmini (Gemmini8x8RocketConfig): the same A x B as
 // bench/chipyard/gemmlet/gml_gemm_test.c (64 x 64 x 64 int8, the same generator for A and B), through

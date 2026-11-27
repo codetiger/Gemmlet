@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Check that hand-written docs quote the current physical-design results.
 
     python3 tools/check_doc_numbers.py

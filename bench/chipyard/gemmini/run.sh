@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 #
 # Run the Gemmini 8x8 baseline (Configs.scala, Gemmini8x8RocketConfig) in Chipyard's Verilator
 # simulation on the same 64 x 64 x 64 GEMM as the Gemmlet SoC bench (gemmini_gemm_test.c, checked

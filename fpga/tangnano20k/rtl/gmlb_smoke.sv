@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Phase 0 of the Tang Nano 20K bring-up (fpga/tangnano20k/host/smoke.py): the open flow end to end, the
 // pins and the BL616 UART link. Every received byte is sent back unchanged through a 16-entry

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """A panel buffer (spec 10.9): A panels of a tile row are read once and replayed."""
 import itertools
 

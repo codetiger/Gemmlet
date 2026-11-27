@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Coverage-guided program fuzzer for Gemmlet (`T5.1`).
 
     python3 tools/fuzz_cov.py --iters 600 --seed 1

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Deterministic 100%-Exact Silicon Layout Extractor (`6_final.def` + PDK LEFs + `6_final.v`).
 
 Unlike routine UI trace generation (`build_ui_data.py`), this script is ONLY invoked during an

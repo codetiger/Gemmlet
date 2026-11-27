@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Generate golden reference vectors and build bare-metal RV32IM / RV64GC firmware for bench/xif/.
 
 Uses Clang's RISC-V backend (--target=riscv32-unknown-elf / riscv64-unknown-elf -ffreestanding)

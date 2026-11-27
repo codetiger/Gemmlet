@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Export the TFLite golden references for the end-to-end runs (bench/e2e/README.md).
 
 Runs an MLPerf Tiny int8 model (the keyword-spotting DS-CNN, kws_ref_model.tflite, or the

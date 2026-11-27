@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """End-to-end int8 networks (MLPerf Tiny DS-CNN and ResNet-8) on Gemmlet cycle model.
 
 The convolutions and the fully connected layers run on the core: the host builds A (im2col, or the

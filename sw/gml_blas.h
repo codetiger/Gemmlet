@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Standard integer CBLAS shim for Gemmlet (`cblas_gemm_s8s8s32`, `cblas_gemm_s8u8s32`, and
 // `gml_blas_gemm_i8`). Freestanding C99, zero floating-point, zero libgcc on RV32I/IMC.

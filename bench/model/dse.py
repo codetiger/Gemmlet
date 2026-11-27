@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Design-space sweep over tile size T (and port width W) with the cycle model.
 
 Run: python3 bench/model/dse.py      (writes dse.md next to this file)

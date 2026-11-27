@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """TFLite int8 epilogue in the drain (MODE[9], spec 10.1): bit-exact with gemmlet.requant, with
 TFLite's default double rounding or, with MODE[10], TFLITE_SINGLE_ROUNDING."""
 import numpy as np

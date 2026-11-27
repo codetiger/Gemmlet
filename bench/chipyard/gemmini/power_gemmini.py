@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Gemmini's activity-based power and energy per MAC on its routed engine.
 
     python3 bench/chipyard/gemmini/power_gemmini.py sky130hd [--run gemmini8x8_p28]

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Toggle census: switching per functional block and per beat, from an activity SAIF.
 
     python3 flow/census.py t8_cpa gemm64 mbv1_pw8_16       # one column per workload

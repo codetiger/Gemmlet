@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 #
 # Formal proofs of the AXI4 memory master (gml_axi_mem, W = 4, 3 transactions in flight):
 #   prove         unbounded (ABC PDR), BURST_BEATS = 1, native width, every property (~20 s)

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Gemmlet on the Sipeed Tang Nano 20K: gml_top (T = 4 by default) with an on-chip operand memory
 // and a UART command bridge to the host (gmlb_bridge; fpga/tangnano20k/host/gml_board.py). Not part of the

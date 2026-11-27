@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // OpenHW CV32E40X + Gemmlet CV-X-IF + OBI SoC testbench top (bench/xif/).
 //

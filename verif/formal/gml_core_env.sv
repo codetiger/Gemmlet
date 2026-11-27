@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Formal environment for gml_core (verif/formal/gml_core.sby). START and ABORT may arrive at any
 // time; gnt and read data are free on every cycle. The program is one arbitrary constant:

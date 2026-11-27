@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Verilator C++ harness for `vicuna_soc` (`bench/rvv/`): 256 KiB 128-bit 1-cycle SRAM (matching
 // Gemmlet's reference SRAM latency 1 = model `mem_latency = 2`), MMIO window markers around the

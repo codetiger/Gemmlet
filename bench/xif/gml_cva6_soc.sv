@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // OpenHW CVA6 (RV64GC) + Gemmlet CV-X-IF (X_ISSUE_REGISTER_SPLIT = 1) + AXI4 SoC testbench top (bench/xif/).
 //

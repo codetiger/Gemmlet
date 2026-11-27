@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Deterministic 100%-Lossless Silicon Routing & Row-Orientation Detail Bundler.
 
 Extracts 100% of routed metal wire segments, 100% of inter-metal/pin vias, standard-cell

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Bare-metal int8 layers & host-cost benchmark on Gemmlet in a Chipyard Rocket SoC
 // (GemmletRocketConfig via MMIO + PLIC, and GemmletRoccConfig via -DGML_ROCC + mip.rocc):

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Every clock-gated register uses the template that gml_cg.sby proves equivalent to an
 enable flop (rtl/README.md): a register clocked by anything but clk_i must sit in an
 always_ff whose write condition ORs in the gate parameter (`|| GATE` or `|| CLK_GATE`).

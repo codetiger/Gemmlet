@@ -1,5 +1,5 @@
 <!-- SPDX-FileCopyrightText: 2026 Harishankar Narayanan -->
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary -->
 # Same-flow RVV 1.0 baseline (`Vicuna` `Zve32x`)
 
 Apples-to-apples synthesis, place-and-route, and activity-based workload energy comparison of an

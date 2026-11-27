@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """The RTL regression with one pytest process per test, several at a time.
 
 Each configuration builds into its own build/rtl/<config>/ directory, so the tests share no state

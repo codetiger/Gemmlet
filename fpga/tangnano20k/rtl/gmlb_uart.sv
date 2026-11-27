@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // 8N1 UART for the board designs (not part of the core): a receiver that samples each bit at
 // its middle after a two-flop synchronizer, and a transmitter. DIV = clock / baud, rounded

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 #
 # make            model tests, driver tests, RTL lint, RTL regression, formal, synthesis check
 # make <target>   one of the targets below

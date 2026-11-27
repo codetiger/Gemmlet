@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Bare-metal RV32IM firmware for OpenHW CV32E40X + Gemmlet CV-X-IF + OBI co-simulation (bench/xif/).
 // Compiles freestanding with -DGML_XIF (zero libc / zero libgcc) and exercises:

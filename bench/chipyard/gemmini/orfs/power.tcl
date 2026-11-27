@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 #
 # Activity-based power of Gemmini's routed engine (bench/chipyard/gemmini/power_gemmini.py, run
 # through ORFS `make run`). The same steps as flow/tcl/power.tcl for gml_top: SAIF nets, then every

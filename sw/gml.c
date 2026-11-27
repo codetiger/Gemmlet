@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Bare-metal Gemmlet driver. Reference implementations: model/gemmlet/isa.py (program),
 // model/gemmlet/packing.py (packing), verif/tb/gml_tb.py (run sequence).

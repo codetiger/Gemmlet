@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 #
 # Publishes a GitHub Release with the source tarball, golden-vector tarball, and SHA-256 sums
 # when a v* tag is pushed. First runs the full verification suite under read-only permissions,

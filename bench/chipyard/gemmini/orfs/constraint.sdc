@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 #
 # Gemmini engine (bench/chipyard/gemmini/engine.py) timing constraints for ORFS, the same as
 # flow/tcl/constraint.sdc for gml_top: clock period from GML_CLK_PERIOD (platform time unit), 20% of

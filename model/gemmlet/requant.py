@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """TFLite int8 output requantization, bit-exact reference (spec 10.1).
 
 TFLite quantizes a conv / fully-connected output per channel as

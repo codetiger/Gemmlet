@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Formal environment for the clock-gating template (verif/formal/gml_cg.sby, multiclock).
 // Every gated register in the RTL follows one pattern (rtl/README.md):

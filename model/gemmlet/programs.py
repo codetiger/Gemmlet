@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Edge-case and illegal programs, built from the GEMM program (isa.gemm_config + gemm_kernel).
 Shared by the model tests (tests/test_errors.py) and the RTL regression (verif/), so both run
 the same bytes.

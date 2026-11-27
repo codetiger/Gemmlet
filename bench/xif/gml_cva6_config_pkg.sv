@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // OpenHW CVA6 RV64GC + CV-X-IF configuration package for Gemmlet co-simulation (bench/xif/).
 

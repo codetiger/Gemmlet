@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Generate the Gemmlet architecture block diagram (SVG and high-DPI PNG).
 
 The layout mirrors classic decoupled accelerator block diagrams (top memory bar,
@@ -397,7 +397,7 @@ class DualCanvas:
     def save(self, svg_path: Path, png_path: Path) -> None:
         svg_header = f"""<?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-FileCopyrightText: 2026 Harishankar Narayanan -->
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.w} {self.h}" width="{self.w}" height="{self.h}">
   <defs>
     <filter id="drop-shadow" x="-5%" y="-5%" width="112%" height="116%">

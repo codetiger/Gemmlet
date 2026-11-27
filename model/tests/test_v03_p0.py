@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Tests for v0.3 P0 core model extensions:
   - T3.14: LOAD_C (opcode 0xA, C += A x B and bounded-SRAM K-splitting with int32 / int8 / epilogue)
   - T3.1:  k_depth = 2 (128 MACs/cycle at T = 8, 256-bit port, including TFLite epilogue & LOAD_C)

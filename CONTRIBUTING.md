@@ -1,5 +1,5 @@
 <!-- SPDX-FileCopyrightText: 2026 Harishankar Narayanan -->
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary -->
 
 # Contributing
 
@@ -57,8 +57,8 @@ make spdx-check          # license headers
 
 ## Coding rules
 
-- **SPDX header on every source file**: `Apache-2.0` for software, `Apache-2.0 WITH SHL-2.1` for
-  `rtl/`, `verif/`, `flow/` and `fpga/`. `make spdx-check` enforces the set.
+- **SPDX header on every source file**: `SPDX-FileCopyrightText` and
+  `SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary`. `make spdx-check` enforces it.
 - **RTL**: Yosys-compatible SystemVerilog; no `import`, `return`, `$bits(type)`, `break` or
   `continue`. Refer to package items as `gml_pkg::NAME`. Use `gml_cg` for clock-gated registers and keep
   `verif/formal/check_cg_pattern.py` in sync. Lint with Verilator and elaborate with Yosys.
@@ -82,5 +82,5 @@ labelled as an estimate.
 
 ## License
 
-By contributing, you agree that your contribution is licensed under the same terms as the files you
-touch: Apache-2.0 for software, Solderpad Hardware License 2.1 for `rtl/`, `verif/`, `flow/` and `fpga/`.
+Gemmlet is proprietary (all rights reserved, see `LICENSE`). Contributions are accepted only under a
+prior written agreement with the copyright holder.

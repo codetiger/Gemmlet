@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Condense a finished native Vicuna RVV 1.0 ORFS + power run into `bench/rvv/records/<platform>.json`.
 
     python3 bench/rvv/collect_rvv.py sky130hd [--run vicuna128] [--force]

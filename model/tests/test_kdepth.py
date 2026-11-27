@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """k-depth D (Params.k_depth, model study E2; not in the RTL): each cell sums D products per beat.
 Results stay bit-exact for every shape, port mode and walk. A full-tile beat is T*T*D MACs, and
 D = 1 is the unchanged core."""

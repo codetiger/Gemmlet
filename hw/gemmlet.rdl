@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // SystemRDL 2.0 register description for Gemmlet (`rtl/core/gml_regs.sv`, `docs/specification.md` §6.4).
 // 4 KiB peripheral window (`0x000..0xFFF`), 32-bit little-endian registers.

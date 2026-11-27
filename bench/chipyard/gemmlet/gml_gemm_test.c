@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Bare-metal GEMM on Gemmlet in a Chipyard Rocket SoC (GemmletRocketConfig): runs
 // C = A x B through the driver's GEMM API (sw/gml.c, gml_gemm_run: pack, program, run, unpack),

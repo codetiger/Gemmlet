@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Bare-metal driver for Gemmlet matrix core (docs/specification.md 5.3, 6.1, 6.2, 6.4).
 // Freestanding C99: needs only <stdint.h> and <stddef.h>, no allocation, no libc.

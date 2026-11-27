@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Formal environment for gml_obi_mem (verif/formal/gml_obi_mem.sby), W = 4 bytes (32-bit core
 // port) over an OBI_DATA_W-bit unified OBI master (32-bit native or 16-bit 2:1 downsized), with

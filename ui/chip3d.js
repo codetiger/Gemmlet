@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 /**
  * Next-Generation Hybrid Procedural Solid-Manifold + MRT Deferred PBR WebGL 2.0 Silicon Renderer
  *

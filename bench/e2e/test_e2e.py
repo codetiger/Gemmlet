@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """DS-CNN and ResNet-8 end to end on the cycle model, bit-exact against the TFLite interpreter
 (bench/e2e)."""
 import numpy as np

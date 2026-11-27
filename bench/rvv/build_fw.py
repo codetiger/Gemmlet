@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Build bare-metal RV32IM_Zve32x firmware and uniform int8 64x64x64 test data (`bench/rvv/`)."""
 from __future__ import annotations
 

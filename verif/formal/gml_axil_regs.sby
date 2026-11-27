@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 #
 # Unbounded proof (k-induction) of the AXI4-Lite register adapter, for any master that keeps
 # the AXI handshake rules, and any register port (gnt free, read data any number of cycles

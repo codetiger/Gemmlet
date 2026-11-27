@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 #
 # Unbounded proof (ABC PDR) for gml_core at T = 4 with minimal queues (FIFO depth 2, MAC queue 2):
 # any program, START / ABORT at any time, any gnt pattern and any memory latency

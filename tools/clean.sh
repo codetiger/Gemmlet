@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 #
 # Clean recreatable build outputs, formal work directories, simulator artifacts,
 # and temporary caches while preserving tracked files and private/ planning notes.

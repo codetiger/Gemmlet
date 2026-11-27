@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 #
 # Generate the Gemmini 8x8 baseline's Verilog with Chipyard, inside a Linux container.
 # Chipyard ships conda environments for Linux only (linux-64, linux-aarch64), so on an Apple

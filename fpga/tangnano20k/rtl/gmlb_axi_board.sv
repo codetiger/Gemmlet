@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Gemmlet on the Tang Nano 20K through its AXI adapters: gml_top_axi (AXI4-Lite registers,
 // gml_axi_mem as the AXI4 memory master) with the board's SDRAM as memory (gmlb_axi_sdram,

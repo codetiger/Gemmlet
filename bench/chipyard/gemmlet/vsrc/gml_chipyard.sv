@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // gml_top_axi for a Chipyard SoC (bench/chipyard/gemmlet): active-high reset, and a full AXI4 slave
 // port for the registers. The AXI4-Lite slave takes one transaction at a time, so the ID of the

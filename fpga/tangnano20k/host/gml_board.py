@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Host side of the Tang Nano 20K board design (fpga/tangnano20k/rtl/gmlb_board.sv): run GEMM
 cases on the FPGA and check them against the cycle model, as the RTL regression does.
 

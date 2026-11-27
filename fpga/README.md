@@ -1,5 +1,5 @@
 <!-- SPDX-FileCopyrightText: 2026 Harishankar Narayanan -->
-<!-- SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1 -->
+<!-- SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary -->
 # FPGA build (ECP5, open tools)
 
 An out-of-context build of `gml_top` on a Lattice ECP5-85F (`LFE5U-85F`, CABGA381, speed 6: the ULX3S / OrangeCrab part) with Yosys `synth_ecp5` (and optional `nextpnr-ecp5` place and route). Only the synthesis-only resource sanity check has been run (`nextpnr-ecp5` place and route is optional). It is **not** a PPA result: FPGA numbers never go into `flow/records/` or `flow/results.md`.

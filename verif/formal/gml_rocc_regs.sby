@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 #
 # Unbounded proof (k-induction) of the RoCC register adapter (gml_rocc_regs):
 #   prove   XLEN = 64, CHECK_PRIV = 0

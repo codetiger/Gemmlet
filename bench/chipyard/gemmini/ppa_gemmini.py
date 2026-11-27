@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Gemmini's engine through the reference ORFS flow.
 
 Same ORFS commit, platforms, clock, floorplan utilization, thread count and seeds as flow/ppa.py

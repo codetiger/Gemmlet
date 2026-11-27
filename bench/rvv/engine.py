@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Prepare the Vicuna RVV 1.0 (`Zve32x`) baseline sources and configuration package (`bench/rvv/`).
 
     python3 bench/rvv/engine.py

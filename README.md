@@ -113,4 +113,4 @@ make ui-serve                     # open the interactive RTL & 3D silicon explor
 
 ## License
 
-Copyright 2026 Harishankar Narayanan. Hardware (`rtl/`, `verif/`, `flow/`, `fpga/`) is under the [Solderpad Hardware License 2.1](LICENSE.hardware). Everything else is under the [Apache License 2.0](LICENSE). Each source file carries an SPDX license identifier.
+Copyright 2026 Harishankar Narayanan. All rights reserved; see [LICENSE](LICENSE).

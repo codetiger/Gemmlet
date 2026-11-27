@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // RoCC custom-instruction macros, written for this repository from the RoCC encoding (an R-type
 // instruction on major opcode custom-0..3; funct3 = {xd, xs1, xs2}; funct7 = the accelerator's

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """TFLite requantization reference (gemmlet.requant): vectorized == line-by-line C++ transcription."""
 import numpy as np
 import pytest
