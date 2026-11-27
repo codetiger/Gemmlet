@@ -14,19 +14,10 @@ A single-page interactive hardware visualization pipeline connecting:
   ```bash
   make ui-data      # or: python3 tools/ui/build_ui_data.py
   ```
-- **Silicon 3D layout bundles** (`ui/data/chip_asap7.js`, `ui/data/chip_sky130hd.js`) are extracted 1:1 from `6_final.def` + PDK LEFs + `6_final.v` (`tools/ui/extract_layout.py`) **only** when publishing a new versioned layout release via `python3 flow/release_layout.py --version vX.Y.Z`, and are integrity-locked by SHA-256 in [`flow/LAYOUT_LOCK.json`](../flow/LAYOUT_LOCK.json) (enforced by `make lock-check`, CI, and GitHub Pages). Full-die lossless wire/via & row-orientation detail bundles (`ui/data/detail_asap7.js`, `ui/data/detail_sky130hd.js`) are extracted from the same `def_sha256`-verified `6_final.def` via `python3 tools/ui/extract_detail.py`.
+- **Silicon 3D layout bundles** (`ui/data/chip_asap7.js`, `ui/data/chip_sky130hd.js`) are extracted 1:1 from `6_final.def` + PDK LEFs + `6_final.v` (`tools/ui/extract_layout.py`) **only** when publishing a new versioned layout release via `python3 flow/release_layout.py --version vX.Y.Z`, and are integrity-locked by SHA-256 in [`flow/LAYOUT_LOCK.json`](../flow/LAYOUT_LOCK.json) (enforced by `make lock-check` and CI). Full-die lossless wire/via & row-orientation detail bundles (`ui/data/detail_asap7.js`, `ui/data/detail_sky130hd.js`) are extracted from the same `def_sha256`-verified `6_final.def` via `python3 tools/ui/extract_detail.py`.
 
 Open `ui/index.html` directly in any browser, or serve locally:
 
 ```bash
 make ui-serve     # serves http://localhost:8080
 ```
-
-## GitHub Pages Deployment (`.github/workflows/pages.yml`)
-
-GitHub Pages verifies `python flow/check_lock.py` and deploys the exact committed `ui/data/*.js` artifacts verbatim without regenerating or mutating layout data on the runner.
-
-### One-Time Repository Setup
-In your GitHub repository:
-1. Go to **Settings → Pages**.
-2. Under **Build and deployment → Source**, select **GitHub Actions**.
