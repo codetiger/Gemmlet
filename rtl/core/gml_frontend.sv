@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Front end: decodes one instruction per cycle from the program buffer, runs the zero-overhead
 // loop stack (2 levels), walks output tiles, and issues commands to the MAC and stream queues.

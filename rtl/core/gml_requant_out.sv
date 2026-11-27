@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // TFLite epilogue lane, the last stage of gml_drain (spec 10.1): + the round-up bit of
 // gml_requant_post and the output zero point, clamp to [act_lo, act_hi], as int8. The clamp compares

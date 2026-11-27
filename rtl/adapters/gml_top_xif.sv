@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // gml_top attached to a CPU through CV-X-IF (gml_xif_regs): registers are reached with the
 // gml.wr / gml.rd custom instructions. The memory ports stay native (OBI-style, W bytes,

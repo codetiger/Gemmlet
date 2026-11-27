@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Unified OBI v1.x memory master & width downsizer for the core's two memory ports (spec 6.3).
 // Bridges gml_top's W-byte read and write ports onto a single OBI master port of width

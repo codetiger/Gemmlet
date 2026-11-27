@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // gml_top for an AXI SoC: AXI4-Lite register slave (gml_axil_regs) and an AXI4 memory master
 // (gml_axi_mem) with configurable AXI_DATA_W, read bursts (BURST_BEATS), coalesced write bursts

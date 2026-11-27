@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // TFLite epilogue lane, stage 2 of gml_drain (spec 10.1): the four 16 x 17 partial products of
 // xs * M0, with xs and M0 split into a signed high half and an unsigned low half; gml_requant_sum

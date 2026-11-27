@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // TFLite epilogue lane, before the multiply (spec 10.1; model: requant.mbqm): acc + bias (int32
 // wrap), the per-channel shift clamped to [-31, 30] and split into a left and a right shift for

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // TFLite epilogue lane, stage 3 of gml_drain (spec 10.1): the sum of gml_requant_mul's partial products
 // with the rounding term, x = xs * M0 + nudge (64 bits; one carry-save tree and one adder): 2^30 for

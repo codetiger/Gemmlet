@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Gemmlet top level: register port + core. This is the unit an SoC integrates, through an
 // adapter for its bus (spec 6.4) and its memory (spec 6.3).

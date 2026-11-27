@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Integrated clock-gating cell, used by gml_cg. The model (a latch transparent while the clock
 // is low, then an AND) is for simulation and generic synthesis. Physical design maps it to the

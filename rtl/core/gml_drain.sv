@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
+// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 //
 // Drain unit (spec 5.1, 10.1): after SWAP_C, writes the finished bank to C as aligned port words,
 // T/2 int32 lanes per word (or one T-byte int8 tile row per write when out_int8_i is set) with
