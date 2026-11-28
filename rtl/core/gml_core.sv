@@ -28,9 +28,7 @@ module gml_core #(
                                        // 0: no epilogue (MODE[9], MODE[10] reserved)
     parameter bit LOAD_C      = 1'b1,  // 1: OP_LOAD_C (0xA, C += A*B) enabled; 0: reserved
     parameter bit [4:0] FORMAL_CUT = 5'b0,  // formal only: gml_pkg::FCUT_* bits; 0 in every build
-    localparam int H   = T / 2,
     localparam int L2T = $clog2(T),
-    localparam int RCW = L2T + 1,
     localparam int W   = 2 * T * K_DEPTH,
     localparam int VB  = W * 8,
     localparam int L2W = $clog2(W),
@@ -358,79 +356,19 @@ module gml_core #(
     if (opb_hi_en || CLK_GATE) opb_hi_q <= opb_n[VB-1 : VB/2];
   end
 
-  // ---------------------------------------------------------------- LOAD_C fetch & row writer (T3.14)
+  // ---------------------------------------------------------------- LOAD_C fetch & row writer (gml_ldc)
   logic               ldc_req, ldc_fire, ldc_rvalid, ldc_we, ldc_bank, ldc_half, ldc_busy_next, ldc_align_err;
   logic [31:0]        ldc_addr;
   logic [L2T-1:0]     ldc_row;
   logic [L32*32-1:0]  ldc_data;
   if (!NO_LOADC) begin : g_ldc
-    logic               ldc_bank_q, iss_half_q, iss_done_q, got_half_q, ldc_split, ldc_last_got;
-    logic [RCW-1:0]     ldc_rows_q, ldc_cols_q;
-    logic [L2T-1:0]     iss_row_q, got_row_q;
-    logic [31:0]        iss_addr_q, ldc_cld_q;
-    logic [QCW-1:0]     ldc_infl_q;
-    assign ldc_split     = (K_DEPTH == 1) && (ldc_cols_q > RCW'(H));
-    assign ldc_req       = ldc_act_q && !iss_done_q && (32'(ldc_infl_q) < FIFO_DEPTH);
-    assign ldc_addr      = iss_addr_q + (iss_half_q ? 32'(W) : 32'd0);
-    assign ldc_last_got  = ldc_rvalid && (got_half_q || !ldc_split) && (RCW'(got_row_q) + RCW'(1) == ldc_rows_q);
-    assign ldc_busy_next = is_load || (ldc_act_q && !ldc_last_got);
-    assign ldc_align_err = is_load && ((c_base[L2W-1:0] != '0) || (c_ld[L2W-1:0] != '0));
-    assign ldc_we        = ldc_rvalid;
-    assign ldc_bank      = ldc_bank_q;
-    assign ldc_row       = got_row_q;
-    assign ldc_half      = got_half_q;
-    for (genvar j = 0; j < L32; j++) begin : g_ldc_mask
-      logic [RCW-1:0] col_j;
-      assign col_j = (K_DEPTH == 1) ? (got_half_q ? RCW'(H + j) : RCW'(j)) : RCW'(j);
-      assign ldc_data[j*32 +: 32] = (col_j < ldc_cols_q) ? rd_rdata_i[j*32 +: 32] : 32'd0;
-    end
-    /* verilator lint_off UNUSEDSIGNAL */
-    logic unused_ldc_hi;
-    assign unused_ldc_hi = ^{e0.rows[7:RCW], e0.cols[7:RCW]};
-    /* verilator lint_on UNUSEDSIGNAL */
-    always_ff @(posedge clk_i or negedge rst_ni) begin
-      if (!rst_ni) begin
-        ldc_act_q <= 1'b0; ldc_bank_q <= 1'b0; ldc_rows_q <= '0; ldc_cols_q <= '0; ldc_cld_q <= '0;
-        iss_row_q <= '0; iss_half_q <= 1'b0; iss_addr_q <= '0; iss_done_q <= 1'b0;
-        got_row_q <= '0; got_half_q <= 1'b0; ldc_infl_q <= '0;
-      end else if (clear) begin
-        ldc_act_q <= 1'b0; iss_done_q <= 1'b0; ldc_infl_q <= '0;
-      end else begin
-        if (is_load) begin
-          ldc_act_q  <= 1'b1;
-          ldc_bank_q <= active_q;
-          ldc_rows_q <= e0.rows[RCW-1:0];
-          ldc_cols_q <= e0.cols[RCW-1:0];
-          ldc_cld_q  <= c_ld;
-          iss_row_q  <= '0;
-          iss_half_q <= 1'b0;
-          iss_addr_q <= e0.c_addr;
-          iss_done_q <= 1'b0;
-          got_row_q  <= '0;
-          got_half_q <= 1'b0;
-          ldc_infl_q <= '0;
-        end else begin
-          ldc_infl_q <= ldc_infl_q + QCW'(ldc_fire) - QCW'(ldc_rvalid);
-          if (ldc_fire) begin
-            if (!iss_half_q && ldc_split) iss_half_q <= 1'b1;
-            else if (RCW'(iss_row_q) + RCW'(1) == ldc_rows_q) iss_done_q <= 1'b1;
-            else begin
-              iss_half_q <= 1'b0;
-              iss_row_q  <= iss_row_q + L2T'(1);
-              iss_addr_q <= iss_addr_q + ldc_cld_q;
-            end
-          end
-          if (ldc_rvalid) begin
-            if (!got_half_q && ldc_split) got_half_q <= 1'b1;
-            else if (RCW'(got_row_q) + RCW'(1) == ldc_rows_q) ldc_act_q <= 1'b0;
-            else begin
-              got_half_q <= 1'b0;
-              got_row_q  <= got_row_q + L2T'(1);
-            end
-          end
-        end
-      end
-    end
+    gml_ldc #(.T(T), .K_DEPTH(K_DEPTH), .FIFO_DEPTH(FIFO_DEPTH)) u_ldc (
+        .clk_i, .rst_ni, .clear_i(clear),
+        .start_i(is_load), .bank_i(active_q), .c_addr_i(e0.c_addr), .rows_i(e0.rows), .cols_i(e0.cols),
+        .c_base_lo_i(c_base[L2W-1:0]), .c_ld_i(c_ld),
+        .act_o(ldc_act_q), .busy_next_o(ldc_busy_next), .align_err_o(ldc_align_err),
+        .req_o(ldc_req), .addr_o(ldc_addr), .fire_i(ldc_fire), .rvalid_i(ldc_rvalid), .rdata_i(rd_rdata_i),
+        .we_o(ldc_we), .bank_o(ldc_bank), .row_o(ldc_row), .half_o(ldc_half), .data_o(ldc_data));
   end else begin : g_no_ldc
     assign ldc_act_q     = 1'b0;
     assign ldc_req       = 1'b0;
@@ -489,68 +427,41 @@ module gml_core #(
   // ---------------------------------------------------------------- epilogue parameters (MODE[9])
   localparam int EW = $clog2(gml_pkg::EPI_WORDS + 1);
   logic          epi_mode, epi_start, epi_fire, epi_rvalid, par_v_q;
-  logic [15:0]   par_col_q, fetch_col_q;
-  logic [EW-1:0] fetch_left_q, fetch_got_q;
+  logic [15:0]   par_col_q;
+  logic [EW-1:0] fetch_left_q;
   logic [31:0]   fetch_addr_q, epi_col_addr;
-  logic [gml_pkg::EPI_WORDS-1:0][VB-1:0] par_q;
+  logic [gml_pkg::EPI_WORDS*VB-1:0] par_flat;
+`ifdef GML_FORMAL_EPI_LEMMA
+  logic [EW-1:0] fetch_got_q;
+`endif
   assign epi_mode  = EPI && mode[gml_pkg::MODE_EPI];
   assign epi_start = is_swap && epi_mode && !(par_v_q && par_col_q == e0_tcol);
   assign epi_col_addr = epi_base + ({16'b0, e0_tcol} << (L2W + 2)) + ({16'b0, e0_tcol} << L2W);
   if (EPI) begin : g_fetch
-    always_ff @(posedge clk_i or negedge rst_ni) begin
-      if (!rst_ni) begin
-        par_v_q <= 1'b0; par_col_q <= '0; fetch_col_q <= '0; fetch_left_q <= '0; fetch_got_q <= '0;
-        fetch_addr_q <= '0;
-      end else if (clear) begin
-        par_v_q <= 1'b0; fetch_left_q <= '0; fetch_got_q <= '0;
-      end else begin
-        if (epi_start) begin
-          par_v_q      <= 1'b0;
-          fetch_col_q  <= e0_tcol;
-          fetch_addr_q <= epi_col_addr;
-          fetch_left_q <= EW'(gml_pkg::EPI_WORDS);
-          fetch_got_q  <= '0;
-        end else if (epi_fire) begin
-          fetch_addr_q <= fetch_addr_q + 32'(W);
-          fetch_left_q <= fetch_left_q - EW'(1);
-        end
-        if (epi_rvalid) begin
-          fetch_got_q <= fetch_got_q + EW'(1);
-          if (32'(fetch_got_q) == gml_pkg::EPI_WORDS - 1) begin
-            par_v_q   <= 1'b1;
-            par_col_q <= fetch_col_q;
-          end
-        end
-      end
-    end
+    gml_epi_fetch #(.T(T), .K_DEPTH(K_DEPTH), .CLK_GATE(CLK_GATE)) u_fetch (
+        .clk_i, .rst_ni, .clear_i(clear), .test_en_i,
+        .start_i(epi_start), .col_i(e0_tcol), .addr_i(epi_col_addr),
+        .valid_o(par_v_q), .col_o(par_col_q),
+        .left_o(fetch_left_q), .req_addr_o(fetch_addr_q), .fire_i(epi_fire), .rvalid_i(epi_rvalid),
+        .rdata_i(rd_rdata_i),
+`ifdef GML_FORMAL_EPI_LEMMA
+        .f_got_o(fetch_got_q),
+`endif
+        .par_o(par_flat));
   end else begin : g_no_fetch
     assign par_v_q      = 1'b0;
     assign par_col_q    = '0;
-    assign fetch_col_q  = '0;
     assign fetch_left_q = '0;
-    assign fetch_got_q  = '0;
     assign fetch_addr_q = '0;
+    assign par_flat     = '0;
+`ifdef GML_FORMAL_EPI_LEMMA
+    assign fetch_got_q  = '0;
+`endif
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_fetch;
-    assign unused_fetch = ^{epi_fire, epi_rvalid, fetch_col_q, fetch_got_q, epi_col_addr};
+    assign unused_fetch = ^{epi_fire, epi_rvalid, epi_col_addr};
     /* verilator lint_on UNUSEDSIGNAL */
   end
-  for (genvar i = 0; i < gml_pkg::EPI_WORDS; i++) begin : g_par
-    if (EPI) begin : g_w
-      logic          we, gclk;
-      logic [VB-1:0] q;
-      assign we = epi_rvalid && 32'(fetch_got_q) == i;
-      gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i, .en_i(we), .test_en_i, .gclk_o(gclk));
-      always_ff @(posedge gclk) begin
-        if (we || CLK_GATE) q <= rd_rdata_i;
-      end
-      assign par_q[i] = q;
-    end else begin : g_none
-      assign par_q[i] = '0;
-    end
-  end
-  logic [gml_pkg::EPI_WORDS*VB-1:0] par_flat;
-  assign par_flat = par_q;
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused_par;
   assign unused_par = ^{par_flat[gml_pkg::EPI_WORDS*VB-1 : T*72], epi_out[31:24]};

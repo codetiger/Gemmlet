@@ -48,6 +48,10 @@ and an OR into its register read data.
 - **Regression:** 4,197 cases in 72 configurations (`t8_acc_csa`, `t8_mac1_csa_shared` and
   `t8_d2_csa_shared` retired; `t8_chain_epi` and `t8_mac3` now build the plain adder).
 - **Tooling and docs:**
+  - `gml_core.sv` is split: the `OP_LOAD_C` row writer is `rtl/core/gml_ldc.sv` and the epilogue
+    parameter fetch `rtl/core/gml_epi_fetch.sv` (`gml_core` 810 → 719 lines). Logic unchanged.
+  - `tools/netlist_equiv.py` keeps every public wire name, so a net that a new module boundary
+    renames still pairs through its old name; its v0.3.0 renames apply only against `9cd0d99`.
   - `gml_core.sby shape` (PDR, ~6 min, `make formal`) proves the registered shape selects equal to the
     selects decoded from the MAC queue heads; until now only simulation asserts checked them. The core
     proofs now build the registered form too (it is outside their cone).

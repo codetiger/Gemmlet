@@ -70,7 +70,7 @@ ack_split:    verilog_defines -DGML_FORMAL_NO_HEAD_LEMMA
 panel:        verilog_defines -DGML_FORMAL_NO_HEAD_LEMMA
 epi:          verilog_defines -DGML_FORMAL_FIFO_INV -DGML_FORMAL_EPI_LEMMA
 epi_nw:       verilog_defines -DGML_FORMAL_FIFO_INV -DGML_FORMAL_EPI_LEMMA
-read_verilog -sv -formal -DSYNTHESIS -DGML_FORMAL_CORE gml_pkg.sv gml_icg.sv gml_cg.sv gml_sram_1rw.sv gml_fifo.sv gml_frontend.sv gml_stream.sv gml_mac_array.sv gml_requant_pre.sv gml_requant_mul.sv gml_requant_sum.sv gml_requant_post.sv gml_requant_out.sv gml_drain.sv gml_core.sv gml_core_env.sv
+read_verilog -sv -formal -DSYNTHESIS -DGML_FORMAL_CORE gml_pkg.sv gml_icg.sv gml_cg.sv gml_sram_1rw.sv gml_fifo.sv gml_frontend.sv gml_stream.sv gml_mac_array.sv gml_requant_pre.sv gml_requant_mul.sv gml_requant_sum.sv gml_requant_post.sv gml_requant_out.sv gml_drain.sv gml_ldc.sv gml_epi_fetch.sv gml_core.sv gml_core_env.sv
 # features a task reserves: CUT_* (gml_core FORMAL_CUT) and LOAD_C 0
 split:        chparam -set KERNEL 0 -set SHARED_PORT 0 -set CUT_EPI 1 -set CUT_INT4 1 -set CUT_CHAIN 1 -set LOAD_C 0 -set CUT_DEADLOCK 1 gml_core_env
 bank1_split:  chparam -set KERNEL 0 -set BANKS 1 -set SHARED_PORT 0 -set CUT_EPI 1 -set CUT_INT4 1 -set CUT_CHAIN 1 -set LOAD_C 0 -set CUT_DEADLOCK 1 gml_core_env
@@ -114,5 +114,7 @@ setundef -anyseq
 ../../rtl/core/gml_requant_post.sv
 ../../rtl/core/gml_requant_out.sv
 ../../rtl/core/gml_drain.sv
+../../rtl/core/gml_ldc.sv
+../../rtl/core/gml_epi_fetch.sv
 ../../rtl/core/gml_core.sv
 gml_core_env.sv

@@ -9,11 +9,13 @@
 A cleanup that passes here leaves the layout records of the base commit valid for the new RTL, so
 it needs no new PPA batch. For each profile of flow/ppa.py, both trees are read with the generic
 Yosys front end (-DSYNTHESIS, the profile's parameters on its top), elaborated and flattened
-(`prep -flatten`), and compared with equiv_make / equiv_simple / equiv_induct. Each tree uses its
+(`prep -flatten`, keeping every public wire name, so a net renamed by a new module boundary still
+pairs through its old name), and compared with equiv_make / equiv_simple / equiv_induct. Each tree uses its
 own rtl/files.f. A profile parameter that a tree's top does not have is left out for that tree
 (a parameter removed with its default behaviour kept). Hierarchy scopes renamed since the base
-(RENAMES, or --rename OLD=NEW) are renamed in the base netlist's names before the comparison, so
-its flops pair with the new ones by name; only names change, never logic.
+(RENAMES, which hold for the default base only, or --rename OLD=NEW) are renamed in the base
+netlist's names before the comparison, so its flops pair with the new ones by name; only names
+change, never logic.
 """
 import argparse
 import subprocess
@@ -29,15 +31,22 @@ DEFAULT_BASE = "9cd0d99"
 # t8_axi is not in the default set: since MEM_ATTR moved into gml_attr_regs, its internal register
 # read data (gml_top -> gml_axil_regs) differs from 9cd0d99's between read responses (the old
 # gml_regs held the last MEM_ATTR value, the new block reads the live register). gml_axil_regs samples
-# it only with reg_rvalid, so the ports behave the same, but equiv_induct cannot pair that held state:
-# 31,553 of 31,569 cells prove, the 16 left are reg_rdata[15:0]. The regression (t8_axi*) covers it.
+# it only with reg_rvalid, so the ports behave the same, but equiv_induct cannot pair that held state
+# (16 cells unproven when only one name per net was kept, 78 with every alias kept). The regression
+# (t8_axi*) covers it; compare t8_axi against a later base (--base HEAD t8_axi).
 DEFAULT_PROFILES = ["t8_cpa", "t8_epi2", "t8_mcu", "t8_d2", "t16_cpa"]
 # Generate scopes renamed since 9cd0d99: the accumulator cell lost its `g_cpa` block when the
 # carry-save form was retired, and the product-register and bank clock gates their `g_p1`,
 # `g_b0_1`, `g_b1_1` blocks when the T >= 16 gate split was dropped (both after v0.3.0).
 RENAMES = [(".g_cpa.", "."), (".g_p1.", "."), (".g_b0_1.", "."), (".g_b1_1.", "."),
            # MEM_ATTR moved from gml_regs into gml_attr_regs (gml_top_axi)
-           ("u_gml.u_regs.g_mem_attr.attr_q", "u_attr.attr_q")]
+           ("u_gml.u_regs.g_mem_attr.attr_q", "u_attr.attr_q"),
+           # the LOAD_C row writer and the epilogue parameter fetch moved out of gml_core into
+           # gml_ldc (g_ldc.u_ldc) and gml_epi_fetch (g_fetch.u_fetch); flops that gml_core still
+           # names through a port keep their gml_core name as an alias
+           (".g_ldc.", ".g_ldc.u_ldc."), ("u_core.g_par[", "u_core.g_fetch.u_fetch.g_par["), ("].g_w.", "]."),
+           ("u_core.fetch_col_q", "u_core.g_fetch.u_fetch.fetch_col_q"),
+           ("u_core.fetch_got_q", "u_core.g_fetch.u_fetch.fetch_got_q")]
 # Output ports added or removed since 9cd0d99 (gml_top's AXI sidebands moved into gml_top_axi and
 # idle_o took their place). They are left out of the comparison on both sides; every other port is
 # compared.
@@ -62,7 +71,7 @@ def elaborate(tree: Path, top: str, params: dict, out: Path, name: str) -> None:
     sets = " ".join(f"-set {k} {v}" for k, v in params.items() if k in known)
     chparam = f"chparam {sets} {top}; " if sets else ""
     script = (f"read_verilog -sv -DSYNTHESIS {files}; {chparam}hierarchy -check -top {top}; "
-              f"prep -flatten -top {top}; async2sync; opt_clean -purge; rename {top} {name}; "
+              f"prep -flatten -top {top}; async2sync; opt_clean; rename {top} {name}; "
               f"write_rtlil {out}")
     subprocess.run(["yosys", "-q", "-p", script], check=True)
 
@@ -77,7 +86,12 @@ def main() -> int:
     ap.add_argument("--rename", action="append", default=[], metavar="OLD=NEW",
                     help="extra name substitution in the base netlist (repeatable)")
     args = ap.parse_args()
-    renames = RENAMES + [tuple(r.split("=", 1)) for r in args.rename]
+    def rev(c):
+        return subprocess.run(["git", "-C", str(ROOT), "rev-parse", c], check=True,
+                              capture_output=True, text=True).stdout.strip()
+    # RENAMES describe the changes since DEFAULT_BASE; a later base already has the new names
+    renames = (RENAMES if rev(args.base) == rev(DEFAULT_BASE) else []) + \
+        [tuple(r.split("=", 1)) for r in args.rename]
     failed = []
     with tempfile.TemporaryDirectory(prefix="gml_equiv_") as tmp:
         tmp = Path(tmp)

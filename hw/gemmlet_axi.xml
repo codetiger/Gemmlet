@@ -159,6 +159,8 @@
       <ipxact:file><ipxact:name>../rtl/core/gml_requant_post.sv</ipxact:name><ipxact:fileType>systemVerilogSource</ipxact:fileType></ipxact:file>
       <ipxact:file><ipxact:name>../rtl/core/gml_requant_out.sv</ipxact:name><ipxact:fileType>systemVerilogSource</ipxact:fileType></ipxact:file>
       <ipxact:file><ipxact:name>../rtl/core/gml_drain.sv</ipxact:name><ipxact:fileType>systemVerilogSource</ipxact:fileType></ipxact:file>
+      <ipxact:file><ipxact:name>../rtl/core/gml_ldc.sv</ipxact:name><ipxact:fileType>systemVerilogSource</ipxact:fileType></ipxact:file>
+      <ipxact:file><ipxact:name>../rtl/core/gml_epi_fetch.sv</ipxact:name><ipxact:fileType>systemVerilogSource</ipxact:fileType></ipxact:file>
       <ipxact:file><ipxact:name>../rtl/core/gml_stream.sv</ipxact:name><ipxact:fileType>systemVerilogSource</ipxact:fileType></ipxact:file>
       <ipxact:file><ipxact:name>../rtl/core/gml_core.sv</ipxact:name><ipxact:fileType>systemVerilogSource</ipxact:fileType></ipxact:file>
       <ipxact:file><ipxact:name>../rtl/core/gml_regs.sv</ipxact:name><ipxact:fileType>systemVerilogSource</ipxact:fileType></ipxact:file>

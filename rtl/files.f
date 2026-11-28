@@ -11,6 +11,8 @@ rtl/core/gml_requant_sum.sv
 rtl/core/gml_requant_post.sv
 rtl/core/gml_requant_out.sv
 rtl/core/gml_drain.sv
+rtl/core/gml_ldc.sv
+rtl/core/gml_epi_fetch.sv
 rtl/core/gml_stream.sv
 rtl/core/gml_core.sv
 rtl/core/gml_regs.sv
