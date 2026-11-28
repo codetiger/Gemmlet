@@ -10,10 +10,8 @@ module gml_top_apb #(
     parameter int K_DEPTH     = 1,
     parameter int FIFO_DEPTH  = 8,
     parameter int MACQ_DEPTH  = 4,
-    parameter int SCMD_DEPTH  = 2,
     parameter bit SHARED_PORT = 1'b0,
     parameter int PROG_BYTES  = 64,
-    parameter int ACC_FORM    = gml_pkg::ACC_CPA,
     parameter bit CLK_GATE    = 1'b1,
     parameter bit ROOT_CG     = 1'b0,
     parameter bit WR_ACK      = 1'b0,
@@ -85,7 +83,7 @@ module gml_top_apb #(
 
   /* verilator lint_off PINCONNECTEMPTY */
   gml_top #(.T(T), .BANKS(BANKS), .K_DEPTH(K_DEPTH), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH),
-           .SCMD_DEPTH(SCMD_DEPTH), .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES), .ACC_FORM(ACC_FORM),
+           .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES),
            .CLK_GATE(CLK_GATE), .ROOT_CG(ROOT_CG), .WR_ACK(WR_ACK), .WR_OUT_MAX(WR_OUT_MAX),
            .PANEL_BYTES(PANEL_BYTES), .MAC_PIPE(MAC_PIPE), .PERF(PERF),
            .EPI_LANES(EPI_LANES), .LOAD_C(LOAD_C), .MEM_ADDR_W(MEM_ADDR_W)) u_gml (
@@ -95,7 +93,7 @@ module gml_top_apb #(
       .irq_o,
       .rd_req_o, .rd_addr_o, .rd_gnt_i, .rd_rvalid_i, .rd_rdata_i,
       .wr_req_o, .wr_addr_o, .wr_be_o, .wr_wdata_o, .wr_gnt_i, .wr_done_i, .bus_err_i,
-      .flush_o, .mem_attr_o(), .mem_user_o(), .ext_pending_i);
+      .flush_o, .idle_o(), .ext_pending_i);
   /* verilator lint_on PINCONNECTEMPTY */
 
 endmodule

@@ -23,7 +23,6 @@ module gml_core_env #(
     parameter int  MACQ_DEPTH  = 2,
     parameter int  SCMD_DEPTH  = 2,
     parameter bit  SHARED_PORT = 1'b0,
-    parameter int  ACC_FORM    = 1,          // gml_pkg::ACC_CPA, as gml_top
     parameter int  PROG_BYTES  = 32,
     parameter bit  KERNEL      = 1'b0,
     parameter bit  WR_ACK      = 1'b0,       // 1: writes complete at a free wr_done_i (any latency)
@@ -65,10 +64,10 @@ module gml_core_env #(
   logic [VB-1:0] wr_wdata;
 
   gml_core #(.T(T), .BANKS(BANKS), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH), .SCMD_DEPTH(SCMD_DEPTH),
-            .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES), .ACC_FORM(ACC_FORM),
+            .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES),
             .CLK_GATE(1'b0), .WR_ACK(WR_ACK), .WR_OUT_MAX(3),
             .PANEL_BYTES(PANEL_BYTES), .EPI_LANES(T / 2)) dut (
-      .clk_i, .rst_ni, .start_i, .abort_i, .prog_i(prog),
+      .clk_i, .rst_ni, .test_en_i(1'b0), .start_i, .abort_i, .prog_i(prog),
       .clear_o(), .busy_o(busy), .pending_o(),
       .done_o(done), .error_o(error), .err_code_o(err_code), .cfg_o(cfg),
       .perf_cycles_o(p_cyc), .perf_instret_o(p_ret), .perf_beats_o(p_beat),

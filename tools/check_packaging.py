@@ -106,11 +106,15 @@ def main() -> int:
         if got != c_regs:
             errors.append(f"{label}: register map {got} != sw/gml.h {c_regs}")
 
-    # Check gml_regs.sv implements 0x034, 0x038, 0x03C
-    regs_sv = (ROOT / "rtl" / "core" / "gml_regs.sv").read_text()
-    for hex_off in ("12'h034", "12'h038", "12'h03c"):
-        if hex_off not in regs_sv.lower():
-            errors.append(f"rtl/core/gml_regs.sv: missing offset {hex_off}")
+    # Every register offset is decoded by gml_regs.sv or, for the AXI-only MEM_ATTR / MEM_USER, by
+    # gml_attr_regs.sv (gml_top_axi)
+    decoders = {"rtl/core/gml_regs.sv": ("12'h034",),
+                "rtl/adapters/gml_attr_regs.sv": ("12'h034", "12'h038", "12'h03c")}
+    for rel, offsets in decoders.items():
+        text = (ROOT / rel).read_text().lower()
+        for hex_off in offsets:
+            if hex_off not in text:
+                errors.append(f"{rel}: missing offset {hex_off}")
 
     # 3. IP-XACT port list vs gml_top_axi.sv
     sv_ports = parse_sv_ports(ROOT / "rtl" / "adapters" / "gml_top_axi.sv")

@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 """Run gml_top through OpenROAD-flow-scripts (ORFS).
 
-    python3 flow/ppa.py run sky130hd t8_csa              # full flow, RTL to routed layout
-    python3 flow/ppa.py run sky130hd t8_csa --to synth   # stop after a stage
+    python3 flow/ppa.py run sky130hd t8_cpa              # full flow, RTL to routed layout
+    python3 flow/ppa.py run sky130hd t8_cpa --to synth   # stop after a stage
     python3 flow/ppa.py run asap7 t8_cpa --period 900    # override the clock period
-    python3 flow/ppa.py --docker run sky130hd t8_csa     # the pinned Docker image instead
+    python3 flow/ppa.py --docker run sky130hd t8_cpa     # the pinned Docker image instead
     python3 flow/ppa.py sweep asap7 t8_cpa 950 900 850   # one run per period, then a closure table
     python3 flow/ppa.py sweep-util asap7 t8_cpa 60 65 70 # sweep floorplan utilization (%)
     python3 flow/ppa.py list                             # platforms and configurations
@@ -47,35 +47,32 @@ Q = dict(FIFO_DEPTH=4, MACQ_DEPTH=3)
 # AXI SoC profiles (which K-tile layers in a bounded SRAM) keep it.
 NL = dict(LOAD_C=0)
 CONFIGS = {
-    "t8_csa":      dict(T=8, ACC_FORM=0, **NL, **Q),
-    "t8_cpa":      dict(T=8, ACC_FORM=1, **NL, **Q),
-    "t8_cpa_nocg": dict(T=8, ACC_FORM=1, CLK_GATE=0, **NL, **Q),
-    "t8_shared":   dict(T=8, ACC_FORM=1, SHARED_PORT=1, **NL, **Q),
+    "t8_cpa":      dict(T=8, **NL, **Q),
+    "t8_cpa_nocg": dict(T=8, CLK_GATE=0, **NL, **Q),
+    "t8_shared":   dict(T=8, SHARED_PORT=1, **NL, **Q),
     # A panel buffer (spec 10.9, gml_sram_1rw): area and energy across 0.5-4 KiB
-    "t8_panel512": dict(T=8, ACC_FORM=1, PANEL_BYTES=512, **NL, **Q),
-    "t8_panel1k":  dict(T=8, ACC_FORM=1, PANEL_BYTES=1024, **NL, **Q),
-    "t8_panel2k":  dict(T=8, ACC_FORM=1, PANEL_BYTES=2048, **NL, **Q),
-    "t8_panel4k":  dict(T=8, ACC_FORM=1, PANEL_BYTES=4096, **NL, **Q),
+    "t8_panel512": dict(T=8, PANEL_BYTES=512, **NL, **Q),
+    "t8_panel1k":  dict(T=8, PANEL_BYTES=1024, **NL, **Q),
+    "t8_panel2k":  dict(T=8, PANEL_BYTES=2048, **NL, **Q),
+    "t8_panel4k":  dict(T=8, PANEL_BYTES=4096, **NL, **Q),
     # k-depth D = 2 (spec 7.3, 128 MACs/cycle on a 256-bit W = 32 B port at T = 8)
-    "t8_d2":       dict(T=8, ACC_FORM=1, K_DEPTH=2, **NL, **Q),
+    "t8_d2":       dict(T=8, K_DEPTH=2, **NL, **Q),
     # one MAC stage (no product register): fewer flops, a longer path (sky130 at 100 MHz)
-    "t8_mac1":     dict(T=8, ACC_FORM=1, MAC_PIPE=1, **NL, **Q),
+    "t8_mac1":     dict(T=8, MAC_PIPE=1, **NL, **Q),
     # three MAC stages (registered operand select + product register): > 1 GHz ASAP7 target
-    "t8_mac3":     dict(T=8, ACC_FORM=1, MAC_PIPE=3, **NL, **Q),
+    "t8_mac3":     dict(T=8, MAC_PIPE=3, **NL, **Q),
     # ultra-compact single-bank RV32 TCM MCU profiles (BANKS = 1, shared port, minimal queues, no epilogue)
-    "t8_mcu":      dict(T=8, BANKS=1, ACC_FORM=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1, LOAD_C=0),
-    "t8_mcu_mac1": dict(T=8, BANKS=1, ACC_FORM=1, MAC_PIPE=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1, LOAD_C=0),
-    "t4_mcu":      dict(T=4, BANKS=1, ACC_FORM=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1, LOAD_C=0),
-    "t8_epi2":     dict(T=8, ACC_FORM=1, EPI_LANES=2, **Q),    # inference profile (T/4 lanes)
-    "t8_epi4":     dict(T=8, ACC_FORM=1, EPI_LANES=4, **Q),    # maximum-speed epilogue (T/2)
-    "t16_csa":     dict(T=16, ACC_FORM=0, **NL, **Q),
-    "t16_cpa":     dict(T=16, ACC_FORM=1, **NL, **Q),
-    "t32_csa":     dict(T=32, ACC_FORM=0, **NL, **Q),
-    "t32_cpa":     dict(T=32, ACC_FORM=1, **NL, **Q),
+    "t8_mcu":      dict(T=8, BANKS=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1, LOAD_C=0),
+    "t8_mcu_mac1": dict(T=8, BANKS=1, MAC_PIPE=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1, LOAD_C=0),
+    "t4_mcu":      dict(T=4, BANKS=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1, LOAD_C=0),
+    "t8_epi2":     dict(T=8, EPI_LANES=2, **Q),    # inference profile (T/4 lanes)
+    "t8_epi4":     dict(T=8, EPI_LANES=4, **Q),    # maximum-speed epilogue (T/2)
+    "t16_cpa":     dict(T=16, **NL, **Q),
+    "t32_cpa":     dict(T=32, **NL, **Q),
     # gml_top with its AXI4-Lite register slave and AXI4 master (rtl/adapters/gml_top_axi.sv): the
     # bus-to-bus boundary of the Gemmini comparison (bench/chipyard/gemmini), whose engine includes
     # its DMA and bus interface
-    "t8_axi":      dict(T=8, ACC_FORM=1, EPI_LANES=2, **Q),   # vs Gemmini (it scales outputs): with the epilogue
+    "t8_axi":      dict(T=8, EPI_LANES=2, **Q),   # vs Gemmini (it scales outputs): with the epilogue
 }
 
 # Top module of a configuration other than gml_top. An adapter top has other ports than gml_top's,
@@ -114,14 +111,12 @@ EXTRA_OVERRIDE = {
     ("sky130hd", "t8_mac1"):     {"SETUP_SLACK_MARGIN": 1.4},
     # 30%, 11 ns: input-port hold (rd_rdata_i -> QA, 2.2 ns input delay against a ~2.5 ns clock
     # insertion delay on the 1.85 mm die) ends at H -270 ps after detailed route; repair aims higher.
-    ("sky130hd", "t8_csa"):      {"HOLD_SLACK_MARGIN": 0.4},
     # The OpenRAM macro LEF (ORFS platforms/sky130ram) overlaps 516 of its vdd/gnd met3 pin squares,
     # so the final IR-drop analysis reports VDD shorted to gnd inside the macro and stops the flow.
     # The analysis is skipped for this build only; power-grid integrity to the macro is unverified.
     ("sky130hd", "t8_panel1k"):  {"PWR_NETS_VOLTAGES": "", "GND_NETS_VOLTAGES": ""},
     ("asap7", "t8_cpa"):         {"SETUP_SLACK_MARGIN": 45},
     ("asap7", "t8_shared"):      {"SETUP_SLACK_MARGIN": 45, "HOLD_SLACK_MARGIN": 5},
-    ("asap7", "t8_csa"):         {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},  # GRT WNS +54 ps -> finish -35.7 ps at 1,200 ps (drain act_q -> stg_data_q, weak INVx1/HAxp5 left unsized)
     ("asap7", "t8_cpa_nocg"):    {"SETUP_SLACK_MARGIN": 45, "HOLD_SLACK_MARGIN": 5},
     ("asap7", "t8_mcu"):         {"SETUP_SLACK_MARGIN": 45, "HOLD_SLACK_MARGIN": 5},
     ("asap7", "t8_mcu_mac1"):    {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},  # detailed route costs ~51 ps on b1 -> acc; 45 left S -6 ps at 1,350 and 1,400 ps

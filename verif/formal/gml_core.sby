@@ -7,7 +7,7 @@
 # (operand FIFOs, command queues, read tags) overflows or underflows, and a request without gnt
 # is held unchanged (OBI request stability). The accumulator form doesn't matter: the datapath
 # is outside the cone of these properties and is removed first.
-# Run: sby -f gml_core.sby split     (~6–12 min, every CI push: make formal)
+# Run: sby -f gml_core.sby split     (7.6 and 38 min on 2026-11-28 for the same logic: PDR runtime varies: make formal)
 #      sby -f gml_core.sby split_bmc (split's setup to depth 16, a few minutes: the quick check
 #                                   while the RTL changes, make quick; split stays the proof)
 #      sby -f gml_core.sby shared    (1-80 min, varies widely, nightly CI: make formal-nightly)
@@ -20,13 +20,13 @@
 # The epilogue (MODE[9]) is only in the epi tasks; the others read the RTL with GML_FORMAL_NO_EPI
 # (MODE[9] reserved, and the read-tag FIFO without the parameter-read slots): with it split did
 # not converge in 60 min (was ~9). 4-bit B (MODE[11]) is only in the int4 tasks (split's setup
-# without GML_FORMAL_NO_INT4): with it split had not converged after 20 min.
+# without GML_FORMAL_NO_INT4): int4 proves it unbounded (5 and 23 min on 2026-11-28; make formal-nightly).
 #      sby -f gml_core.sby int4      (4-bit B, unbounded)   sby -f gml_core.sby int4_bmc (depth 16)
 # The v1.1 deadlock rules (ERR_OPERAND when no progress is possible, SWAP_C with M or N = 0) are
 # only in deadlock_bmc (depth 16); the others read the RTL with GML_FORMAL_NO_DEADLOCK (the v1.0
 # rules): with them split had not converged after 20 min.
 # The MAC queue's registered heads (gml_fifo REG_HEADS) have a lemma tying them to the queue memory
-# (proved in gml_fifo.sby). PDR is sensitive to it both ways: split (~19 min) and shared (~13 min)
+# (proved in gml_fifo.sby). PDR is sensitive to it both ways: split and shared (~13 min)
 # converge with the lemma; ack (~12 min), ack_split (~4.6 min) and panel (~6.8 min) read the RTL
 # with GML_FORMAL_NO_HEAD_LEMMA.
 

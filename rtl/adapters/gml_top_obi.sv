@@ -11,10 +11,8 @@ module gml_top_obi #(
     parameter int K_DEPTH     = 1,
     parameter int FIFO_DEPTH  = 8,
     parameter int MACQ_DEPTH  = 4,
-    parameter int SCMD_DEPTH  = 2,
     parameter bit SHARED_PORT = 1'b0,
     parameter int PROG_BYTES  = 64,
-    parameter int ACC_FORM    = gml_pkg::ACC_CPA,
     parameter bit CLK_GATE    = 1'b1,
     parameter bit ROOT_CG     = 1'b0,
     parameter int MAX_OUT     = 16,
@@ -67,7 +65,7 @@ module gml_top_obi #(
 
   /* verilator lint_off PINCONNECTEMPTY */
   gml_top #(.T(T), .BANKS(BANKS), .K_DEPTH(K_DEPTH), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH),
-           .SCMD_DEPTH(SCMD_DEPTH), .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES), .ACC_FORM(ACC_FORM),
+           .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES),
            .CLK_GATE(CLK_GATE), .ROOT_CG(ROOT_CG), .WR_ACK(1'b1), .WR_OUT_MAX(WR_OUT_MAX),
            .PANEL_BYTES(PANEL_BYTES), .MAC_PIPE(MAC_PIPE), .PERF(PERF),
            .EPI_LANES(EPI_LANES), .LOAD_C(LOAD_C), .MEM_ADDR_W(MEM_ADDR_W)) u_gml (
@@ -77,7 +75,7 @@ module gml_top_obi #(
       .rd_req_o(rd_req), .rd_addr_o(rd_addr), .rd_gnt_i(rd_gnt), .rd_rvalid_i(rd_rvalid), .rd_rdata_i(rd_rdata),
       .wr_req_o(wr_req), .wr_addr_o(wr_addr), .wr_be_o(wr_be), .wr_wdata_o(wr_wdata), .wr_gnt_i(wr_gnt),
       .wr_done_i(wr_done), .bus_err_i(bus_err), .flush_o(flush_unused),
-      .mem_attr_o(), .mem_user_o(), .ext_pending_i(obi_pending));
+      .idle_o(), .ext_pending_i(obi_pending));
   /* verilator lint_on PINCONNECTEMPTY */
 
   gml_obi_mem #(.W(W), .OBI_DATA_W(OBI_DATA_W), .MEM_ADDR_W(MEM_ADDR_W), .MAX_OUT(MAX_OUT),

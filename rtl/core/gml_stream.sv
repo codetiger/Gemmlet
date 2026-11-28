@@ -129,11 +129,7 @@ module gml_stream #(
     output logic          f_stream_zero_o,
     output logic [5:0]    f_outs_o,
 `endif
-`ifndef GML_NO_PORT_DEFAULTS
-    input  logic          test_en_i = 1'b0
-`else
     input  logic          test_en_i
-`endif
 );
   // ---------------------------------------------------------------- command queues
   gml_pkg::scmd_t ha, hb, unused_a1, unused_b1;

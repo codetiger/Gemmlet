@@ -142,7 +142,6 @@ typedef struct {
     uint32_t perf;          // 1: PERF_* counters count (0: they read 0)
     uint32_t wr_ack;        // 1: writes complete at their response (WR_ACK, e.g. behind AXI)
     uint32_t wr_out_max;    // outstanding writes with wr_ack
-    uint32_t acc_csa;       // 1: carry-save accumulator (ACC_FORM); same results
     uint32_t mac_pipe;      // MAC pipeline stages (1, 2 or 3; same results)
     uint32_t panel_bytes;   // panel buffer size (spec 10.9), 0 = none
     uint32_t round1;        // MODE[10] epilogue single rounding (GML_ROUND_SINGLE)
@@ -150,7 +149,7 @@ typedef struct {
     uint32_t addr_hi;       // HW_CONFIG[21]: 1 if GML_REG_ADDR_HI extends addresses above 4 GiB
     uint32_t banks;         // accumulator banks: 2 (default) or 1 (HW_CONFIG[22] single-bank MCU build)
     uint32_t chain_c;       // HW_CONFIG[23]: MODE[12] chaining output layout (GML_MODE_CHAIN_C)
-    // HW_CONFIG3 features (v0.3+; default cleanly when HW_CONFIG3 reads 0)
+    // HW_CONFIG3 features
     uint32_t load_c;        // HW_CONFIG3[0]: OP_LOAD_C (0xA) in-core C += A * B accumulate
     uint32_t k_depth;       // 1 << HW_CONFIG3[2:1]: MAC k-depth D in {1, 2} (0 treated as 1)
     uint32_t mem_attr;      // HW_CONFIG3[4]: 1 if GML_REG_MEM_ATTR (0x038) is implemented

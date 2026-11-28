@@ -171,9 +171,8 @@ int gml_probe(volatile uint32_t *base, gml_info *info) {
     info->walk_cols = hw2 & 0x1u;
     info->epilogue = (hw2 >> 1) & 0x1u;
     info->epi_lanes = info->epilogue ? 1u << ((hw2 >> 16) & 0xFu) : 0u;
-    info->perf = hw2 ? (hw2 >> 4) & 0x1u : 1u;           // fallback to 1 when HW_CONFIG2 reads 0
+    info->perf = (hw2 >> 4) & 0x1u;
     info->wr_ack = (hw2 >> 5) & 0x1u;
-    info->acc_csa = (hw2 >> 6) & 0x1u;
     info->mac_pipe = ((hw3 >> 3) & 0x1u) ? 3u : (((hw2 >> 7) & 0x1u) ? 1u : 2u);
     info->wr_out_max = (hw2 >> 8) & 0xFFu;
     info->panel_bytes = ((hw2 >> 20) & 0xFFFu) * info->port_bytes;

@@ -9,6 +9,47 @@ All notable changes to the Gemmlet project. This format follows
 
 ## [Unreleased]
 
+Cleanup after the `v0.3.0` freeze. `make equiv` proves the RTL logically equal to `9cd0d99` on `t8_cpa`,
+`t8_epi2`, `t8_mcu`, `t8_d2` and `t16_cpa`, so those `v0.3.0` layout records still describe it (for
+`t16_cpa` only the clock-gate structure changed, see below). `t8_axi` changed (R6): three flag flops
+and an OR into its register read data.
+
+- **Removed (breaking, before any public release):**
+  - The carry-save accumulator: `ACC_FORM` and `gml_pkg::ACC_CSA`/`ACC_CPA`, the carry inputs of the drain
+    and `gml_requant_pre`, and the `gml_info.acc_csa` field. `HW_CONFIG2[6]` is reserved and reads 0. The
+    plain adder was already the default and is smaller and lower energy at the same clock (spec §10.2).
+  - The `SCMD_DEPTH` parameter of `gml_top` and the adapter tops: the stream command queues are fixed at
+    depth 2.
+  - Model-only options: the drain-side `LOAD_C` study (`ldc_impl`, `ldc_buf`), the `stg_sim`/`epi_sim`
+    debug timings, and the `cpa_latency`/`panel_latency`/`epi_latency` fields (now constants). They no
+    longer appear in a golden vector's `meta.json` `params`.
+  - `gml_probe`'s fallback for cores without `HW_CONFIG2`.
+- **Changed:**
+  - The internal modules (`rtl/core`, `rtl/common`) no longer default `test_en_i`; the tops and adapter
+    building blocks keep their port defaults.
+  - The model accumulates with 32-bit wrapping adds instead of 3:2 carry-save reduction (same values,
+    1.3× faster).
+  - The `GML_FORMAL_CORE` copy of the epilogue parameter fetch is gone (every formal task builds the
+    epilogue, so it was identical).
+- **Added:** `make equiv` (`tools/netlist_equiv.py`), `make gate` (the CI jobs except the long proofs,
+  run locally), `make results-check`, post-route clock and regression-size checks in
+  `tools/check_doc_numbers.py`, the unbounded `gml_core.sby int4` proof in `make formal-nightly` (4-bit B; it existed but no target ran it), and tests for `gml_gemm_run_w4`, `gml_layer_run_w4`, the K-tiled
+  workspace sizes and the `K_DEPTH` packed sizes.
+- **AXI sidebands out of the core (R6):** `gml_top` loses `HAS_MEM_ATTR`, `USER_W`, `AXPROT`,
+  `AXCACHE`, `AXQOS`, `AXREGION`, `AXUSER` and the `mem_attr_o` / `mem_user_o` ports, and gains
+  `idle_o`. `MEM_ATTR` (`0x038`), `MEM_USER` (`0x03C`) and `HW_CONFIG3[10:4]` are now implemented by
+  `rtl/adapters/gml_attr_regs.sv` inside `gml_top_axi`; the register map, the driver and
+  `gml_top_axi`'s ports are unchanged, and the other tops read 0 there as before.
+- **No clock-gate split at T ≥ 16:** the product register and the accumulator banks keep one clock
+  gate per quadrant (plane) at every T. At v0.3.0 the split doubled asap7 `t16_cpa` clock power
+  (21.0 → 40.3 mW on gemm64) for +0.5% Fmax. The logic is unchanged at every T (`make equiv`). A new asap7 `t16_cpa` layout (not yet a record) measures
+  0.632 pJ/MAC on gemm64 (v0.3.0: 0.758) and −16.2% energy per MAC (geometric mean of the six record
+  workloads), back to the v0.2 level, at 767.0 MHz post-route (v0.3.0: 778.8 MHz).
+- - **Regression:** 4,197 cases in 72 configurations (`t8_acc_csa`, `t8_mac1_csa_shared` and
+  `t8_d2_csa_shared` retired; `t8_chain_epi` and `t8_mac3` now build the plain adder).
+- **Fixed:** the T = 16 post-route clock in the spec and integration guide (779 MHz, not the v0.2 figure
+  775 MHz); stale error-code comments in `gml_pkg`; the `t8_edge_cases` count in `verif/README.md`.
+
 ## [v0.3.0] — 2026-11-26
 
 Complete RISC-V & commercial SoC GEMM release: in-core `C += A × B` (`OP_LOAD_C = 0xA`) and bounded-SRAM

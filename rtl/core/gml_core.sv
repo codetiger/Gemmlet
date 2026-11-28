@@ -18,7 +18,6 @@ module gml_core #(
     parameter int SCMD_DEPTH  = 2,     // stream command queues
     parameter bit SHARED_PORT = 1'b0,  // drain writes share the read port
     parameter int PROG_BYTES  = 64,
-    parameter int ACC_FORM    = gml_pkg::ACC_CPA,  // accumulator form (gml_mac_array, spec 10.2)
     parameter bit CLK_GATE    = 1'b1,  // clock gates on the wide register groups (gml_cg)
     parameter bit WR_ACK      = 1'b0,  // 1: a write completes at wr_done_i, not at its grant (AXI)
     parameter int WR_OUT_MAX  = 15,    // WR_ACK: most writes granted and not yet complete
@@ -71,11 +70,7 @@ module gml_core #(
 `ifdef GML_FORMAL_EPI_LEMMA
     output logic [5:0]              f_outs_o,
 `endif
-`ifndef GML_NO_PORT_DEFAULTS
-    input  logic                    test_en_i = 1'b0
-`else
     input  logic                    test_en_i
-`endif
 );
   // ---------------------------------------------------------------- run control
   logic running_q, err_q;
@@ -457,10 +452,10 @@ module gml_core #(
   logic             prod_valid, drain_clear_bank, drain_clear_sel, clear_all_arr, clear_bank_arr, clear_sel_arr;
   logic             rd_en, rd_bank;
   logic [L2T-1:0]   rd_row;
-  logic [T*32-1:0]   rd_val, rd_sum, rd_car;
+  logic [T*32-1:0]   rd_val;
 
   // T3.13: gate row read port to 0 during compute beats and select bank from _q flops only,
-  // keeping is_swap completely off the bank/row read mux and ACC_CSA carry-propagate adders.
+  // keeping is_swap completely off the bank/row read mux.
   logic rd_bank_arr;
   assign rd_en         = drain_act || (!b1_q && (e0.kind == gml_pkg::MC_SWAP));
   assign rd_bank_arr   = drain_act ? rd_bank : active_q;
@@ -480,7 +475,7 @@ module gml_core #(
   assign arr_as  = ch_swap ? mode[gml_pkg::MODE_B_SIGNED] : mode[gml_pkg::MODE_A_SIGNED];
   assign arr_bs  = ch_swap ? mode[gml_pkg::MODE_A_SIGNED] : mode[gml_pkg::MODE_B_SIGNED];
 
-  gml_mac_array #(.T(T), .BANKS(BANKS), .K_DEPTH(K_DEPTH), .ACC_FORM(ACC_FORM),
+  gml_mac_array #(.T(T), .BANKS(BANKS), .K_DEPTH(K_DEPTH),
                   .CLK_GATE(CLK_GATE), .MAC_PIPE(MAC_PIPE), .LOAD_C(LOAD_C)) u_array (
       .clk_i, .rst_ni, .test_en_i,
       .beat_i(beat), .rfull_i(arr_rf), .cfull_i(arr_cf),
@@ -488,7 +483,7 @@ module gml_core #(
       .a_signed_i(arr_as), .b_signed_i(arr_bs),
       .ldc_we_i(ldc_we), .ldc_bank_i(ldc_bank), .ldc_row_i(ldc_row), .ldc_half_i(ldc_half), .ldc_data_i(ldc_data),
       .clear_all_i(clear_all_arr), .clear_bank_i(clear_bank_arr), .clear_bank_sel_i(clear_sel_arr),
-      .rd_en_i(rd_en), .rd_bank_i(rd_bank_arr), .rd_row_i(rd_row), .rd_val_o(rd_val), .rd_sum_o(rd_sum), .rd_car_o(rd_car),
+      .rd_en_i(rd_en), .rd_bank_i(rd_bank_arr), .rd_row_i(rd_row), .rd_val_o(rd_val),
       .prod_valid_o(prod_valid), .bank_pend_o(bank_pend));
 
   // ---------------------------------------------------------------- epilogue parameters (MODE[9])
@@ -501,34 +496,6 @@ module gml_core #(
   assign epi_mode  = EPI && mode[gml_pkg::MODE_EPI];
   assign epi_start = is_swap && epi_mode && !(par_v_q && par_col_q == e0_tcol);
   assign epi_col_addr = epi_base + ({16'b0, e0_tcol} << (L2W + 2)) + ({16'b0, e0_tcol} << L2W);
-`ifdef GML_FORMAL_CORE
-  always_ff @(posedge clk_i or negedge rst_ni) begin
-    if (!rst_ni) begin
-      par_v_q <= 1'b0; par_col_q <= '0; fetch_col_q <= '0; fetch_left_q <= '0; fetch_got_q <= '0;
-      fetch_addr_q <= '0;
-    end else if (clear) begin
-      par_v_q <= 1'b0; fetch_left_q <= '0; fetch_got_q <= '0;
-    end else begin
-      if (epi_start) begin
-        par_v_q      <= 1'b0;
-        fetch_col_q  <= e0_tcol;
-        fetch_addr_q <= epi_col_addr;
-        fetch_left_q <= EW'(gml_pkg::EPI_WORDS);
-        fetch_got_q  <= '0;
-      end else if (epi_fire) begin
-        fetch_addr_q <= fetch_addr_q + 32'(W);
-        fetch_left_q <= fetch_left_q - EW'(1);
-      end
-      if (epi_rvalid) begin
-        fetch_got_q <= fetch_got_q + EW'(1);
-        if (32'(fetch_got_q) == gml_pkg::EPI_WORDS - 1) begin
-          par_v_q   <= 1'b1;
-          par_col_q <= fetch_col_q;
-        end
-      end
-    end
-  end
-`else
   if (EPI) begin : g_fetch
     always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
@@ -568,7 +535,6 @@ module gml_core #(
     assign unused_fetch = ^{epi_fire, epi_rvalid, fetch_col_q, fetch_got_q, epi_col_addr};
     /* verilator lint_on UNUSEDSIGNAL */
   end
-`endif
   for (genvar i = 0; i < gml_pkg::EPI_WORDS; i++) begin : g_par
     if (EPI) begin : g_w
       logic          we, gclk;
@@ -604,7 +570,7 @@ module gml_core #(
       .par_bias_i(par_flat[0 +: T*32]), .par_m0_i(par_flat[T*32 +: T*32]), .par_shift_i(par_flat[T*64 +: T*8]),
       .epi_out_i(epi_out[23:0]),
       .bank_pend_i(bank_pend),
-      .rd_bank_o(rd_bank), .rd_row_o(rd_row), .rd_val_i(rd_val), .rd_sum_i(rd_sum), .rd_car_i(rd_car),
+      .rd_bank_o(rd_bank), .rd_row_o(rd_row), .rd_val_i(rd_val),
       .wr_valid_o(wr_pending), .wr_addr_o(wr_addr_o), .wr_be_o(wr_be_o), .wr_data_o(wr_wdata_o),
       .wr_fire_i(wr_fire),
       .clear_bank_o(drain_clear_bank), .clear_bank_sel_o(drain_clear_sel),

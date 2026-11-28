@@ -3,7 +3,6 @@
 #
 # Longer formal proofs (`make formal-nightly`), run on manual dispatch only (no schedule, so a
 # private repository does not spend Actions minutes every day):
-#   - gml_mac_array.sby csa1: lazy accumulator clear, carry-save with MAC_PIPE = 1
 #   - gml_core.sby shared:    unbounded core proof on a shared memory port
 #   - gml_core.sby ack:       unbounded core proof with WR_ACK = 1 (shared port)
 #   - gml_core.sby ack_split: unbounded core proof with WR_ACK = 1 (split port)

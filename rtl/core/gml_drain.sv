@@ -6,7 +6,7 @@
 // byte enables, then clears the bank.
 // Model: GemmletCore.start_drain / _issue_write (model/gemmlet/core.py).
 //
-// One carry-propagate / requantization stage feeds a one-word staging register; the write port
+// One output stage (int32 lanes, int8 shift and clamp, or the epilogue lanes) feeds a one-word staging register; the write port
 // takes the staged word.
 //
 // MODE[12] (chaining layout): the core accumulates C^T (operands swapped at the array), so bank row
@@ -61,8 +61,6 @@ module gml_drain #(
     output logic            rd_bank_o,
     output logic [L2T-1:0]  rd_row_o,
     input  logic [T*32-1:0] rd_val_i,
-    input  logic [T*32-1:0] rd_sum_i,        // the row as (sum, carry): the epilogue lanes add
-    input  logic [T*32-1:0] rd_car_i,        // the carry in gml_requant_pre (carry-save form)
     // write port
     output logic            wr_valid_o,
     output logic [31:0]     wr_addr_o,
@@ -78,11 +76,7 @@ module gml_drain #(
 `ifdef GML_FORMAL_EPI_LEMMA
     output logic            f_epi_wait_o,
 `endif
-`ifndef GML_NO_PORT_DEFAULTS
-    input  logic            test_en_i = 1'b0
-`else
     input  logic            test_en_i
-`endif
 );
   localparam int RCW = L2T + 1;
   localparam int CWW = L2T - 1;
@@ -285,15 +279,14 @@ module gml_drain #(
     logic [NS*EGW-1:0]  pg_q;                            // per stage: group index
 
     // the lanes' inputs are held at zero outside the epilogue
-    logic [T*32-1:0]   e_sum, e_car;
-    assign e_sum  = rd_sum_i  & {(T*32){epi_q || epi_i}};
-    assign e_car  = rd_car_i  & {(T*32){epi_q || epi_i}};
+    logic [T*32-1:0]   e_sum;
+    assign e_sum  = rd_val_i  & {(T*32){epi_q || epi_i}};
     logic [L*32-1:0] s1_xs_q, s1_xs_n;
     logic [L*5-1:0]  s1_left_q, s1_right_q, s1_left_n, s1_right_n;
     for (genvar l = 0; l < L; l++) begin : g_s1
       logic [L2T:0]   k_s1;
       logic [L2T-1:0] col_half, col_s1;
-      logic [31:0]    acc_s1, car_s1;
+      logic [31:0]    acc_s1;
       assign k_s1   = (L2T + 1)'(32'(eg) * (le_half ? H : L) + l);
       if (T == 4) begin : g_es1_4
         assign col_half = k_s1[L2T : L2T-1];
@@ -306,9 +299,8 @@ module gml_drain #(
       assign col_s1 = chain ? (rfull ? {erow[CWW-1:0], k_s1[L2T]} : col_half) : k_s1[L2T-1:0];
       assign vi_s1  = (chain && !rfull) ? {1'b0, k_s1[L2T-2:0]} : k_s1[L2T-1:0];
       assign acc_s1 = e_sum[32'(vi_s1) * 32 +: 32];
-      assign car_s1 = e_car[32'(vi_s1) * 32 +: 32];
       gml_requant_pre u_pre (
-          .acc_i(acc_s1), .car_i(car_s1),
+          .acc_i(acc_s1),
           .bias_i(par_bias_i[32'(col_s1) * 32 +: 32]),
           .shift_i(par_shift_i[32'(col_s1) * 8 +: 8]), .single_i(single), .xs_o(s1_xs_n[l*32 +: 32]),
           .left_o(s1_left_n[l*5 +: 5]), .right_o(s1_right_n[l*5 +: 5]));
@@ -553,8 +545,7 @@ module gml_drain #(
 `endif
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_epi;
-    assign unused_epi = ^{epi_i, single_i, par_valid_i, par_bias_i, par_m0_i, par_shift_i, epi_out_i,
-                          rd_sum_i, rd_car_i};
+    assign unused_epi = ^{epi_i, single_i, par_valid_i, par_bias_i, par_m0_i, par_shift_i, epi_out_i};
     /* verilator lint_on UNUSEDSIGNAL */
   end
 

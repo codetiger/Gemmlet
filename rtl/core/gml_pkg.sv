@@ -19,10 +19,6 @@ package gml_pkg;
   localparam logic [3:0] OP_FENCE    = 4'h9;
   localparam logic [3:0] OP_LOAD_C   = 4'hA;  // load tile's int32 C from (C_BASE, C_LD) into active bank
 
-  // ---- accumulator form (gml_mac_array ACC_FORM, spec 10.2) ----
-  localparam int ACC_CSA = 0;   // carry-save (sum, carry): 64 bits per cell and bank, CPA at drain
-  localparam int ACC_CPA = 1;   // plain 32-bit value, carry-propagate add in the loop (default)
-
   // ---- config registers ----
   localparam int CFG_A_BASE = 0;
   localparam int CFG_B_BASE = 1;
@@ -49,16 +45,16 @@ package gml_pkg;
   localparam int MODE_CHAIN_C   = 12;  // 1: write int8 C in next layer's A-panel order (needs MODE_OUT_INT8)
   localparam int MODE_RSVD_LSB  = 13;  // MODE[31:13] reserved (ERR_CFG_VAL)
 
-  // ---- error codes (STATUS.err_code) ----
+  // ---- error codes (STATUS.err_code; the full list of causes is in spec 6.4) ----
   localparam logic [3:0] ERR_NONE      = 4'd0;
-  localparam logic [3:0] ERR_OPCODE    = 4'd1;  // undefined opcode
-  localparam logic [3:0] ERR_CFG_REG   = 4'd2;  // CFG to a register index >= 8
-  localparam logic [3:0] ERR_LOOP      = 4'd3;  // a third loop level, or a second LOOP_T
+  localparam logic [3:0] ERR_OPCODE    = 4'd1;  // undefined opcode or non-zero reserved argument bits
+  localparam logic [3:0] ERR_CFG_REG   = 4'd2;  // CFG to a register index >= NUM_CFG
+  localparam logic [3:0] ERR_LOOP      = 4'd3;  // loop body or nesting rules broken, or a second LOOP_T
   localparam logic [3:0] ERR_CFG_LOOP  = 4'd4;  // CFG inside a loop body
-  localparam logic [3:0] ERR_PC        = 4'd5;  // instruction runs past the program buffer
-  localparam logic [3:0] ERR_ALIGN     = 4'd6;  // base address or C_LD not a multiple of the port width
-  localparam logic [3:0] ERR_CFG_VAL   = 4'd7;  // invalid CFG value (K/M/N range, MODE reserved bits, or C_LD < row)
-  localparam logic [3:0] ERR_OPERAND   = 4'd8;  // leftover or starved operands at FENCE / MAC queue full
+  localparam logic [3:0] ERR_PC        = 4'd5;  // instruction or skipped loop runs past the program buffer
+  localparam logic [3:0] ERR_ALIGN     = 4'd6;  // misaligned base address, C_LD or EPI_BASE
+  localparam logic [3:0] ERR_CFG_VAL   = 4'd7;  // invalid CFG value or MODE combination
+  localparam logic [3:0] ERR_OPERAND   = 4'd8;  // leftover operands at FENCE, or no further progress possible
 
   // ---- MAC command queue entry (front end -> MAC unit) ----
   typedef enum logic [1:0] {

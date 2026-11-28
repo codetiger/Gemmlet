@@ -8,8 +8,8 @@ detailed commands and the per-configuration case list are in [`verif/README.md`]
 
 ## 1. Differential regression (RTL vs cycle model)
 
-`make rtl-test` builds `gml_top` (and the adapters) with Verilator for 75 configurations and runs
-**4,328 cases** (plus a standalone Verilator `$readmemh` golden-vector test and the unit testbench of the epilogue's partial products, `verif/unit/`). Each case drives a
+`make rtl-test` builds `gml_top` (and the adapters) with Verilator for 72 configurations and runs
+**4,197 cases** (plus a standalone Verilator `$readmemh` golden-vector test and the unit testbench of the epilogue's partial products, `verif/unit/`). Each case drives a
 real program through the register port, serves memory from a Python SRAM/bus model, records every
 read, write and MAC start, and compares the RTL with the cycle-model run:
 
@@ -17,8 +17,8 @@ read, write and MAC start, and compares the RTL with the cycle-model run:
 2. read/write transactions and MAC-start cycles and shapes;
 3. performance counters, error codes and total cycles.
 
-The configurations cover T = 4/8/16/32, `K_DEPTH = 1` and `2` (`t8_d2`, `t8_d2_csa_shared`), shared and separate ports, double-bank (`BANKS = 2`) and single-bank (`BANKS = 1`, `t4_mcu`/`t8_mcu`/`t8_mcu_mac1`/`t8_bank1_epi`), minimal and reference queues,
-both accumulator forms, `MAC_PIPE = 1/2/3` (`t8_mac1`, `t8_mac3`), clock gating on/off, built-in idle root clock gating (`ROOT_CG = 1`), `PERF = 0`, `PROG_BYTES = 128`, the
+The configurations cover T = 4/8/16/32, `K_DEPTH = 1` and `2` (`t8_d2`), shared and separate ports, double-bank (`BANKS = 2`) and single-bank (`BANKS = 1`, `t4_mcu`/`t8_mcu`/`t8_mcu_mac1`/`t8_bank1_epi`), minimal and reference queues,
+`MAC_PIPE = 1/2/3` (`t8_mac1`, `t8_mac3`), clock gating on/off, built-in idle root clock gating (`ROOT_CG = 1`), `PERF = 0`, `PROG_BYTES = 128`, the
 panel buffer (`gml_sram_1rw.sv`), `OP_LOAD_C` (`0xA` in-core `C += A × B`, `t8_loadc` and `t8_noloadc`), 4-bit B (`MODE[11]`), chaining output layout (`MODE[12]`, `t8_chain`/`t8_chain_epi`/`t4_chain`), single-beat, read-burst, write-burst (`WR_BURST_BEATS = 4`), narrow-bus (`AXI_DATA_W = 32` and `64`), 48-bit physical address (`MEM_ADDR_W = 48` + `ADDR_HI`), and commercial NoC/IOMMU sideband (`USER_W = 12`, runtime `MEM_ATTR`/`MEM_USER`, `t8_axi_user`) AXI, AMBA APB3/APB4 (`CHECK_PROT`), unified 32/64-bit OBI (`WR_RVALID = 1` and `0`), CV-X-IF (`X_ISSUE_REGISTER_SPLIT = 1` and `0`), RoCC (`XLEN = 64` and `XLEN = 32, CHECK_PRIV = 1`), random `gnt` back-pressure (10–80%), SRAM latency
 0–13, illegal programs, seeded random valid/invalid programs (`t8_fuzz`, `t8_fuzz_panel_shared`, `t4_fuzz`; compared with the model, not with numpy), mid-run `ABORT`/error
 restart, and K = 0. The full matrix and the exact counts are in [`verif/README.md`](../verif/README.md).
@@ -33,7 +33,7 @@ MAC shapes and the counters other than cycles.
 | Proof | Scope | When |
 | --- | --- | --- |
 | `gml_cg.sby` + `check_cg_pattern.py` | Every gated register uses the `gml_cg` template; the ICG latch model equals an enable flop, with and without async reset, for 1-, 2-, and 3-level (`ROOT_CG`) hierarchies, and with `test_en_i = 1` scan bypass; no gated clock rises without the clock | `make formal` |
-| `gml_mac_array.sby cpa2/cpa2_b1/cpa2_d2/cpa3/cpa1/cpa1_b1/csa2/csa2_b1/csa3` (`csa1` nightly) | T = 4 array, any inputs: the lazy accumulator clear (with `clear` decoupled from the bank ICG enables) is the eager clear (every quadrant holds the eager value or is zero-flagged with an eager value of zero, and both the row and `MODE[12]` column-group drain read ports return the eager value), across both accumulator forms, `BANKS = 2` and `1`, `K_DEPTH = 1` and `2`, and `MAC_PIPE = 1, 2, 3` | `make formal` / `make formal-nightly` |
+| `gml_mac_array.sby cpa2/cpa2_b1/cpa2_d2/cpa3/cpa1/cpa1_b1` | T = 4 array, any inputs: the lazy accumulator clear (with `clear` decoupled from the bank ICG enables) is the eager clear (every quadrant holds the eager value or is zero-flagged with an eager value of zero, and the drain read port returns the eager value), across `BANKS = 2` and `1`, `K_DEPTH = 1` and `2`, and `MAC_PIPE = 1, 2, 3` | `make formal` |
 | `gml_requant.sby pre/post` | The TFLite epilogue lane (`gml_requant_pre`; `gml_requant_sum`, `gml_requant_post` and `gml_requant_out`: four of its five pipeline stages) equals TFLite's int8 output stage for every input, as a combinational equivalence (one SMT step is a complete proof, ~1 min), in both rounding forms: `pre` against `MultiplyByQuantizedMultiplier`'s `x * (1 << left_shift)` (int32 wrap; the unshifted sum for single rounding) and shift split, with the shift clamped to [−31, 30]; `post`, for every 64-bit product of two int32 values (any partial products whose sum is in the product range) and every shift pair `pre` gives, against `SaturatingRoundingDoublingHighMul` as TFLite writes it (C++ division by 2³¹, which the lane computes as `floor((ab + 2³⁰) / 2³¹)`) and a rounding divide by 2^right defined as round half away from zero, or with `MODE[10]` against `TFLITE_SINGLE_ROUNDING`'s `(x * M0 + (1 << (total_shift - 1))) >> total_shift`; then + zero point, `max(act_min)` then `min(act_max)`. Mutants (logical instead of arithmetic shift, wrong nudge, no negative threshold, no clamp, wrong high-half bits; for single rounding a wrong rounding constant) all fail. The multiply's partial products (`gml_requant_mul`) are not proved (SAT does not finish the multiplier identity in 30 min): `verif/unit/tb_requant_mul.sv` checks their sum against the 32 × 32 product for 256 corner pairs and 4M seeded random pairs (`verif/test_unit.py`, in `make rtl-test`), and the regression's epilogue cases check the whole lane bit-exact | `make formal` |
 | `gml_fifo.sby` | Occupancy and pointer-ring invariants, no overflow/underflow under legal use, in-order data, depths 2/3/4/8/16 | `make formal` |
 | `gml_axil_regs.sby`, `gml_apb_regs.sby` | AXI4-Lite and AMBA APB3/APB4 slaves: handshake rules, response stability, `CHECK_PROT` privilege/security rejection, OBI request stability | `make formal` |
@@ -45,7 +45,7 @@ MAC shapes and the counters other than cycles.
 | `gml_axi_mem.sby` (`ids_cover`, `ids`, `ids_prove`) | `WR_IDS > 0` (an ID per line slot and per write) at `LINES = 2`, `WR_IDS = 2`, `ID_W = 2`, `BURST_BEATS = 2`, `MAX_OUT = 3`, against a slave that answers any ID that has a transaction in flight, with R beats of different IDs interleaved: out-of-order responses reach the core (`ids_cover`); BMC depth 10 (`ids`) and **unbounded proof of every property including read-data equality (`ids_prove`, `CHECK_RDATA = 1`)** | `make formal` |
 | `gml_axi_mem.sby burst_data` | Unbounded single-ID burst proof **including read-data equality at `BURST_BEATS = 2`, `LINES = 2`, `MAX_OUT = 3`** (`MAX_OUT > LINES`, so slot eviction, line hits, orphans, `flush_i`, and write invalidation are all unrestricted) | `make formal-nightly` |
 | `gml_core.sby split`, `epi_nw`, `epi` | T = 4 core (`FIFO_DEPTH = 2`, `MACQ_DEPTH = 2`, `PROG_BYTES = 8`), any program, START/ABORT at any time, any `gnt`, any read latency: no accumulate into the draining bank, no queue overflow/underflow, OBI request stability — proved unbounded both on the split-port baseline (`split`, ABC PDR) and **with the `MODE[9]`/`MODE[10]` TFLite epilogue and parameter fetch live (`epi_nw` and `epi` with `MODE[8]` walk, 4-step `k`-induction under `GML_FORMAL_EPI_LEMMA`)** | `make formal` |
-| `gml_core.sby bank1_split/bank1/shared/ack/ack_split/panel` | The same unbounded core invariants for single-bank (`BANKS = 1`, both `bank1_split` and `bank1` shared port), shared port (`shared`), `WR_ACK = 1` on shared (`ack`) and split (`ack_split`) ports, and panel buffer (`panel`, `PANEL_BYTES = 32`). Every task includes the column walk (`MODE[8]`) except `ack_split`, which builds with `GML_FORMAL_NO_WALK` (`MODE[8]` reserved): with the walk, PDR did not converge in 90 min. `epi_bmc`, `int4_bmc` (`MODE[11]`), `chain_bmc` (`MODE[12]`, with `MODE[8..12]` all live), `loadc_bmc` (`OP_LOAD_C = 0xA` in-core `C += A × B`), and `deadlock_bmc` (full `ERR_OPERAND` deadlock rules and `SWAP_C` with `M` or `N` = 0) check the core invariants to depth 16 | `make formal-nightly` |
+| `gml_core.sby bank1_split/bank1/shared/ack/ack_split/panel` | The same unbounded core invariants for single-bank (`BANKS = 1`, both `bank1_split` and `bank1` shared port), shared port (`shared`), `WR_ACK = 1` on shared (`ack`) and split (`ack_split`) ports, and panel buffer (`panel`, `PANEL_BYTES = 32`). Every task includes the column walk (`MODE[8]`) except `ack_split`, which builds with `GML_FORMAL_NO_WALK` (`MODE[8]` reserved): with the walk, PDR did not converge in 90 min. `int4` (`make formal-nightly`) proves the same invariants unbounded with 4-bit B (`MODE[11]`) live. `epi_bmc`, `int4_bmc` (`MODE[11]`), `chain_bmc` (`MODE[12]`, with `MODE[8..12]` all live), `loadc_bmc` (`OP_LOAD_C = 0xA` in-core `C += A × B`), and `deadlock_bmc` (full `ERR_OPERAND` deadlock rules and `SWAP_C` with `M` or `N` = 0) check the core invariants to depth 16 | `make formal-nightly` |
 
 **What this does not prove:** arithmetic correctness of the GEMM. The core proof keeps only the input
 cone of the structural assertions, so the multipliers and accumulators drop out. Data correctness
@@ -82,7 +82,7 @@ user wrapper or larger `BURST_BEATS` values (which are covered by simulation).
   verifying `wfi` wakeup (`MEIP` and `MIP.rocc`) and bit-exact outputs against numpy and TFLite.
 - `make synth-check`: generic Yosys synthesis of both accumulator forms, no unintended latches, loops
   or undriven nets.
-- `make rtl-lint`: Verilator `-Wall` for 20 parameter sets + 6 adapter tops + burst/narrow/user AXI,
+- `make rtl-lint`: Verilator `-Wall` for 19 parameter sets + 6 adapter tops + burst/narrow/user AXI,
   all 7 tops under `GML_NO_PORT_DEFAULTS` (every optional input port connected inside the hierarchy),
   and Yosys elaboration.
 
@@ -99,13 +99,15 @@ Fmax counts every setup check, clock-gating checks included. Configurations that
 ## 5. What is not covered yet
 
 - **Simulation coverage.** `make rtl-coverage` (the manually dispatched `nightly.yml` workflow, artifact `rtl-coverage`) reruns the
-  regression with Verilator line and toggle coverage across all 75 configurations: **96.3% of line
-  points (`679/705`, 100% of reachable lines)** and **88.2% of toggle points** under `rtl/` are hit
-  (2026-11-25). Every reachable line in `gml_top*` and its adapters (`gml_sram_1rw.sv`, `gml_core.sv`,
-  `gml_drain.sv`, `gml_stream.sv`, `gml_top.sv`, `gml_fifo.sv`, and all adapter tops at 100.0%) is hit;
-  the remaining 26 structural misses are unreachable (`CLK_GATE` arms of gated register writes when
-  gating is on, and defensive `reg_gnt_i`/`default` arms against `gml_regs` which always grants in one
-  cycle). Coverage-guided program fuzzing (`tools/fuzz_cov.py`, `model/tests/test_fuzz_cov.py`) hits
+  regression with Verilator line and toggle coverage across all 72 configurations: **96.3% of line
+  points (`659/684`)** and **88.6% of toggle points** under `rtl/` are hit (2026-11-28). Of the 25
+  missed line points, 20 cannot be reached: `CLK_GATE` arms of gated register writes in builds that only
+  run with gating on (the `MAC_PIPE = 3` stage and, at v0.3.0, the `T >= 16` product-register split), defensive
+  `reg_gnt_i`/`default` arms in the APB, RoCC and CV-X-IF adapters against `gml_regs`, which always
+  grants in one cycle, the `else` of `gml_drain`'s `produce_row` test inside `stg_load` (the same signal),
+  and `gml_frontend`'s `cfg_live` constant function (evaluated at elaboration). Five are reachable and
+  untested: byte-enable-masked writes to `ADDR_HI`, `MEM_ATTR` and `MEM_USER` (`gml_regs.sv`), and one
+  write-burst branch of `gml_axi_mem.sv`. Coverage-guided program fuzzing (`tools/fuzz_cov.py`, `model/tests/test_fuzz_cov.py`) hits
   every opcode, error code, `MODE[8..12]`, `LOAD_C`, `K_DEPTH`, `MAC_PIPE = 1/2/3`, and `BANKS = 1/2`
   combination. Branch and expression coverage are not collected, and coverage is a report, not a gate.
 - **Post-silicon ASIC.** There is no fabricated ASIC test chip (`T = 4` with `92 KiB` BSRAM,
@@ -120,7 +122,7 @@ pip install -r requirements.txt
 make model-test sw-test          # no EDA tools
 make rtl-lint rtl-test           # Verilator + cocotb
 make rtl-coverage                # regression with line + toggle coverage, build/rtl-cov/summary.md
-make formal                      # SymbiYosys, typically 3–12 min (PDR variance can exceed 30 min)
+make formal                      # SymbiYosys; the core split proof alone takes 8–38 min (PDR runtime varies)
 make synth-check                 # generic Yosys
 make lock-check                  # PPA records and locked UI layouts
 python3 flow/results.py >/dev/null   # regenerate flow/results.md from records

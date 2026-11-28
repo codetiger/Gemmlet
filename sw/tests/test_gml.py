@@ -35,7 +35,7 @@ class Gemm(ctypes.Structure):
 class Info(ctypes.Structure):
     _fields_ = [(f, ctypes.c_uint32) for f in
                 ("tile", "port_bytes", "fifo_depth", "macq_depth", "shared_port", "prog_bytes",
-                 "walk_cols", "epilogue", "epi_lanes", "perf", "wr_ack", "wr_out_max", "acc_csa",
+                 "walk_cols", "epilogue", "epi_lanes", "perf", "wr_ack", "wr_out_max",
                  "mac_pipe", "panel_bytes", "round1", "b_int4", "addr_hi", "banks", "chain_c",
                  "load_c", "k_depth", "mem_attr", "user_w")]
 
@@ -243,7 +243,7 @@ def test_probe_and_run(lib):
     regs[6] = 64 << 20 | 2 << 16 | 16 << 8 | 1 << 7 | 1 << 6 | 1 << 5 | 1 << 4 | 0b1111  # HW_CONFIG2
     assert lib.gml_probe(regs, ctypes.byref(info)) == 0
     assert (info.walk_cols, info.epilogue, info.round1, info.b_int4, info.epi_lanes, info.perf, info.wr_ack,
-            info.wr_out_max, info.acc_csa, info.mac_pipe, info.panel_bytes) == (1, 1, 1, 1, 4, 1, 1, 16, 1, 1, 1024)
+            info.wr_out_max, info.mac_pipe, info.panel_bytes) == (1, 1, 1, 1, 4, 1, 1, 16, 1, 1024)
     regs[6] = 0
     regs[1] = (16 << 24) | (1 << 20) | (3 << 16) | (4 << 8) | 3                # T = 3: not a power of two
     assert lib.gml_probe(regs, ctypes.byref(info)) == 19
@@ -424,7 +424,7 @@ def test_layer_api_end_to_end(lib, tile, m, n, k, clamp, walk, rounding):
     b = rng.integers(-128, 128, (k, n)).astype(np.int8)
     e = requant_args(rng, n, clamp, rounding)
     rq, _keep = make_requant(e)
-    info = Info(tile, 2 * tile, 4, 3, 0, 64, walk, 1, tile // 2, 1, 0, 0, 0, 2, 0, 1)
+    info = Info(tile, 2 * tile, 4, 3, 0, 64, walk, 1, tile // 2, 1, 0, 0, 2, 0, 1)
     ws = np.zeros(lib.gml_layer_workspace_bytes(m, n, k, tile) + 64, np.uint8)
     plan = Plan()
     assert lib.gml_layer_prepare(ctypes.byref(plan), ptr(ws), 0, ctypes.byref(info), ptr(a), k, ptr(b), n,
@@ -458,7 +458,7 @@ def test_layer_weights_once_and_output_in_place(lib, tile, m, n, k, w4):
     b = rng.integers(lo, hi, (k, n)).astype(np.int8)
     e = requant_args(rng, n, True, "double")
     rq, _keep = make_requant(e)
-    info = Info(tile, 2 * tile, 4, 3, 0, 64, 1, 1, tile // 2, 1, 0, 0, 0, 2, 0, 1, w4)
+    info = Info(tile, 2 * tile, 4, 3, 0, 64, 1, 1, tile // 2, 1, 0, 0, 2, 0, 1, w4)
     ws = np.zeros(lib.gml_layer_workspace_bytes(m, n, k, tile) + 64, np.uint8)
     plan = Plan()
     prepare = lib.gml_layer_prepare_w4 if w4 else lib.gml_layer_prepare
@@ -497,7 +497,7 @@ def test_layer_api_w4_end_to_end(lib, tile, m, n, k, walk):
     b = rng.integers(-8, 8, (k, n)).astype(np.int8)
     e = requant_args(rng, n, False, "double")
     rq, _keep = make_requant(e)
-    info = Info(tile, 2 * tile, 4, 3, 0, 64, walk, 1, tile // 2, 1, 0, 0, 0, 2, 0, 1, 1)
+    info = Info(tile, 2 * tile, 4, 3, 0, 64, walk, 1, tile // 2, 1, 0, 0, 2, 0, 1, 1)
     ws = np.zeros(lib.gml_layer_workspace_bytes(m, n, k, tile) + 64, np.uint8)
     plan = Plan()
     assert lib.gml_layer_prepare_w4(ctypes.byref(plan), ptr(ws), 0, ctypes.byref(info), ptr(a), k, ptr(b), n,
@@ -523,7 +523,7 @@ def test_layer_api_w4_checks(lib):
     plan = Plan()
     for b_int4, bval, rc in ((0, 0, 22), (1, 8, 19), (1, -9, 19), (1, 7, 0)):   # needs MODE[11]; int4 range
         b = np.full((8, 8), bval, np.int8)
-        info = Info(8, 16, 4, 3, 0, 64, 1, 1, 4, 1, 0, 0, 0, 2, 0, 0, b_int4)
+        info = Info(8, 16, 4, 3, 0, 64, 1, 1, 4, 1, 0, 0, 2, 0, 0, b_int4)
         assert lib.gml_layer_prepare_w4(ctypes.byref(plan), ptr(ws), 0, ctypes.byref(info), ptr(a), 8, ptr(b), 8,
                                        8, 8, 8, ctypes.byref(rq)) == rc
 
@@ -544,7 +544,7 @@ def test_layer_api_needs_the_epilogue(lib):
                                 8, 8, 8, ctypes.byref(bad)) == 19
     single = Requant(rq.bias, rq.m0, rq.shift, 0, -128, 127, 1)
     for round1, rc in ((0, 22), (1, 0)):                                       # single rounding needs MODE[10]
-        info = Info(8, 16, 4, 3, 0, 64, 1, 1, 4, 1, 0, 0, 0, 2, 0, round1)
+        info = Info(8, 16, 4, 3, 0, 64, 1, 1, 4, 1, 0, 0, 2, 0, round1)
         assert lib.gml_layer_prepare(ctypes.byref(plan), ptr(ws), 0, ctypes.byref(info), ptr(a), 8, ptr(a), 8,
                                     8, 8, 8, ctypes.byref(single)) == rc
     bad = Requant(rq.bias, rq.m0, rq.shift, 0, -128, 127, 2)                   # unknown rounding
@@ -786,10 +786,10 @@ def test_layer_chain_zero_repack_end_to_end(lib, tile, m, n1, k, n2, w4):
     e2 = requant_args(rng, n2, False, "single")
     rq1, _k1 = make_requant(e1)
     rq2, _k2 = make_requant(e2)
-    info = Info(tile, 2 * tile, 4, 3, 0, 64, 1, 1, tile // 2, 1, 0, 0, 0, 2, 0, 1, w4, 0, 2, 1)
+    info = Info(tile, 2 * tile, 4, 3, 0, 64, 1, 1, tile // 2, 1, 0, 0, 2, 0, 1, w4, 0, 2, 1)
 
     # Unsupported check when info.chain_c == 0
-    info_no_chain = Info(tile, 2 * tile, 4, 3, 0, 64, 1, 1, tile // 2, 1, 0, 0, 0, 2, 0, 1, w4, 0, 2, 0)
+    info_no_chain = Info(tile, 2 * tile, 4, 3, 0, 64, 1, 1, tile // 2, 1, 0, 0, 2, 0, 1, w4, 0, 2, 0)
     tmp_ws = np.zeros(lib.gml_layer_workspace_bytes_chain(m, n1, k, tile) + 64, np.uint8)
     tmp_a = np.zeros((m, k), np.int8)
     assert lib.gml_layer_prepare_chain(ctypes.byref(Plan()), ptr(tmp_ws), 0, ctypes.byref(info_no_chain),
@@ -955,7 +955,7 @@ def test_loadc_ktiled_and_kdepth_end_to_end(lib, k_depth):
     a = np.ascontiguousarray(rng.integers(-128, 128, (m, k)).astype(np.int8))
     b = np.ascontiguousarray(rng.integers(-128, 128, (k, n)).astype(np.int8))
     c_init = np.ascontiguousarray(rng.integers(-50_000, 50_000, (m, n)).astype(np.int32))
-    info = Info(tile, 2 * tile * k_depth, 8, 4, 0, 64, 1, 1, 4, 1, 0, 0, 0, 2, 0, 1,
+    info = Info(tile, 2 * tile * k_depth, 8, 4, 0, 64, 1, 1, 4, 1, 0, 0, 2, 0, 1,
                 int(k_depth == 1), 0, 2, int(k_depth == 1), 1, k_depth, 0, 0)
     params = Params(tile=tile, k_depth=k_depth)
 
@@ -993,6 +993,75 @@ def test_loadc_ktiled_and_kdepth_end_to_end(lib, k_depth):
         assert np.array_equal(c_l.view(np.int8), want_l)
 
 
+
+def test_size_helpers_and_w4_runners(lib):
+    """The entry points no other test reaches: the K_DEPTH packed sizes (gml_packed_*_bytes_d), the
+    K-tiled workspace sizes (gml_*_ktiled_workspace_bytes), and the one-call W4A8 runners
+    (gml_gemm_run_w4, gml_layer_run_w4), the last two end to end on live GemmletCore."""
+    u8p = ctypes.POINTER(ctypes.c_uint8)
+    for f in ("gml_packed_a_bytes_d", "gml_packed_b_bytes_d"):
+        getattr(lib, f).restype = ctypes.c_size_t
+        getattr(lib, f).argtypes = [ctypes.c_uint32] * 4
+    for f in ("gml_packed_a_bytes", "gml_packed_b_bytes", "gml_gemm_ktiled_workspace_bytes",
+              "gml_layer_ktiled_workspace_bytes", "gml_gemm_workspace_bytes"):
+        getattr(lib, f).restype = ctypes.c_size_t
+        getattr(lib, f).argtypes = [ctypes.c_uint32] * (3 if "packed" in f else 4)
+    lib.gml_layer_ktiled_workspace_bytes_info.restype = ctypes.c_size_t
+    lib.gml_layer_ktiled_workspace_bytes_info.argtypes = [ctypes.c_uint32] * 3 + [ctypes.POINTER(Info)]
+
+    # packed sizes: D = 1 is the plain size; D = 2 pads K to a multiple of 16 instead of 8
+    for tile in (4, 8, 16):
+        for m, k in ((1, 1), (5, 27), (20, 77), (64, 64), (37, 0)):
+            kp16 = -(-k // 16) * 16
+            assert lib.gml_packed_a_bytes_d(m, k, tile, 1) == lib.gml_packed_a_bytes(m, k, tile)
+            assert lib.gml_packed_b_bytes_d(k, m, tile, 1) == lib.gml_packed_b_bytes(k, m, tile)
+            assert lib.gml_packed_a_bytes_d(m, k, tile, 2) == lib.gml_packed_a_bytes(m, kp16, tile)
+            assert lib.gml_packed_b_bytes_d(k, m, tile, 2) == lib.gml_packed_b_bytes(kp16, m, tile)
+
+    # K-tiled workspaces: one chunk's GEMM workspace; the layer form equals its gml_info form at D = 1
+    info8 = Info(8, 16, 8, 4, 0, 64, 1, 1, 4, 1, 0, 0, 2, 0, 1, 1, 0, 2, 1, 1, 1, 0, 0)
+    for m, n, kt in ((19, 21, 32), (64, 64, 64), (1, 10, 16)):
+        assert lib.gml_gemm_ktiled_workspace_bytes(m, n, kt, 8) == lib.gml_gemm_workspace_bytes(m, n, kt, 8)
+        assert lib.gml_layer_ktiled_workspace_bytes(m, n, kt, 8) \
+            == lib.gml_layer_ktiled_workspace_bytes_info(m, n, kt, ctypes.byref(info8)) > 0
+
+    # one-call W4A8 runners
+    lib.gml_gemm_workspace_bytes_w4.restype = ctypes.c_size_t
+    lib.gml_gemm_workspace_bytes_w4.argtypes = [ctypes.c_uint32] * 4
+    lib.gml_layer_workspace_bytes.restype = ctypes.c_size_t
+    lib.gml_layer_workspace_bytes.argtypes = [ctypes.c_uint32] * 4
+    lib.gml_gemm_run_w4.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(Info), u8p, ctypes.c_uint32,
+                                    u8p, ctypes.c_size_t, u8p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_int32),
+                                    ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+                                    ctypes.c_int, ctypes.c_int]
+    lib.gml_layer_run_w4.argtypes = [ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(Info), u8p, ctypes.c_uint32,
+                                     u8p, ctypes.c_size_t, u8p, ctypes.c_size_t, u8p, ctypes.c_size_t,
+                                     ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(Requant),
+                                     ctypes.c_uint32]
+    rng = np.random.default_rng(4242)
+    m, n, k = 19, 21, 40
+    a = np.ascontiguousarray(rng.integers(-128, 128, (m, k)).astype(np.int8))
+    b = np.ascontiguousarray(rng.integers(-8, 8, (k, n)).astype(np.int8))
+    ws = np.zeros(lib.gml_gemm_workspace_bytes_w4(m, n, k, 8) + 128, np.uint8)
+    c = np.full((m, n + 2), -1, np.int32)
+    with _LiveDevice(lib, ws, Params(tile=8)) as dev:
+        assert lib.gml_gemm_run_w4(dev.regs, ctypes.byref(info8), ptr(ws), 0, ptr(a), k, ptr(b), n,
+                                   i32p(c), n + 2, m, n, k, 1, 1) == 0
+        assert dev.runs == 1
+    assert np.array_equal(c[:, :n], reference(a, b)) and np.all(c[:, n:] == -1)
+
+    e = requant_args(rng, n, True, "double")
+    rq, _keep = make_requant(e)
+    ws_l = np.zeros(lib.gml_layer_workspace_bytes(m, n, k, 8) + 128, np.uint8)
+    c8 = np.full((m, n), 0x55, np.uint8)
+    with _LiveDevice(lib, ws_l, Params(tile=8)) as dev:
+        assert lib.gml_layer_run_w4(dev.regs, ctypes.byref(info8), ptr(ws_l), 0, ptr(a), k, ptr(b), n,
+                                    ptr(c8), n, m, n, k, ctypes.byref(rq), 0) == 0
+        assert dev.runs == 1
+    want = requant.requantize(reference(a, b), e["bias"], e["m0"], np.clip(e["shift"], -31, 30), e["zp"],
+                              e["act_min"], e["act_max"], "double")
+    assert np.array_equal(c8.view(np.int8), want)
+
 def test_depthwise_cblas_and_cmsis_nn_end_to_end(lib):
     """Verifies T4.3 (gml_depthwise_run against TFLite DepthwiseConvPerChannel) and T6.8
     (gml_blas_gemm_i8 / cblas_gemm_s8u8s32 and CMSIS-NN CONV_2D, FULLY_CONNECTED, DEPTHWISE_CONV_2D
@@ -1029,7 +1098,7 @@ def test_depthwise_cblas_and_cmsis_nn_end_to_end(lib):
     (oh, ph), (ow, pw) = tr.same_padding(ih, 3, 1), tr.same_padding(iw, 3, 1)
     gc = TqConv(ih, iw, ic, 3, 3, 1, 1, ph, pw, oh, ow, zp_in)
     for tile in (8, 4):
-        info = Info(tile, 2 * tile, 8, 4, 0, 64, 1, 1, tile // 2, 1, 0, 0, 0, 2, 0, 1, 1, 0, 2, 1, 1, 1, 0, 0)
+        info = Info(tile, 2 * tile, 8, 4, 0, 64, 1, 1, tile // 2, 1, 0, 0, 2, 0, 1, 1, 0, 2, 1, 1, 1, 0, 0)
         ws = np.zeros(lib.gml_depthwise_workspace_bytes(oh, ow, 3, 3, tile) + 128, np.uint8)
         y_out = np.zeros((oh * ow, ic), np.uint8)
         with _LiveDevice(lib, ws, Params(tile=tile)) as dev:
@@ -1055,7 +1124,7 @@ def test_depthwise_cblas_and_cmsis_nn_end_to_end(lib):
     a_s8 = np.ascontiguousarray(rng.integers(-128, 128, (m, k)).astype(np.int8))
     b_u8 = np.ascontiguousarray(rng.integers(0, 256, (k, n)).astype(np.uint8))
     c0 = np.ascontiguousarray(rng.integers(-1000, 1000, (m, n)).astype(np.int32))
-    info8 = Info(8, 16, 8, 4, 0, 64, 1, 1, 4, 1, 0, 0, 0, 2, 0, 1, 1, 0, 2, 1, 1, 1, 0, 0)
+    info8 = Info(8, 16, 8, 4, 0, 64, 1, 1, 4, 1, 0, 0, 2, 0, 1, 1, 0, 2, 1, 1, 1, 0, 0)
     ws_b = np.zeros(8192, np.uint8)
     with _LiveDevice(lib, ws_b, Params(tile=8)) as dev:
         bctx = BlasCtx(dev.regs, ctypes.pointer(info8), ptr(ws_b), 0, len(ws_b), 0)

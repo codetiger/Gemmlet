@@ -70,7 +70,7 @@ TB_PERIOD_PS = 10_000                                   # clock in verif/tb/gml_
 
 MODEL_FIELDS = {"T": "tile", "K_DEPTH": "k_depth", "BANKS": "banks", "SHARED_PORT": "shared_port",
                 "FIFO_DEPTH": "fifo_depth", "MACQ_DEPTH": "mac_queue_depth",
-                "SCMD_DEPTH": "stream_queue_depth", "PANEL_BYTES": "panel_bytes",
+                "PANEL_BYTES": "panel_bytes",
                 "MAC_PIPE": "mac_pipe", "LOAD_C": "load_c"}
 
 

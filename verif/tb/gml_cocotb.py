@@ -150,18 +150,19 @@ def hw_config2(rtl: dict, host: str) -> int:
     b4 = int(d == 1) << 3
     return (0b0001 | b4 | (0b0110 if lanes else 0) | rtl.get("PERF", 1) << 4
             | (1 if axi else rtl.get("WR_ACK", 0)) << 5
-            | int(rtl.get("ACC_FORM", 1) == 0) << 6 | int(rtl.get("MAC_PIPE", 2) == 1) << 7
+            | int(rtl.get("MAC_PIPE", 2) == 1) << 7
             | min(wr_out, 255) << 8 | (max(lanes.bit_length() - 1, 0)) << 16
             | rtl.get("PANEL_BYTES", 0) // w << 20)
 
 
 def hw_config3(rtl: dict, host: str) -> int:
-    """HW_CONFIG3 (0x034): [0] LOAD_C, [2:1] log2(K_DEPTH), [3] MAC_PIPE==3, [4] HAS_MEM_ATTR, [10:5] USER_W."""
+    """HW_CONFIG3 (0x034): [0] LOAD_C, [2:1] log2(K_DEPTH), [3] MAC_PIPE==3, and on gml_top_axi
+    (gml_attr_regs) [4] HAS_MEM_ATTR, [10:5] USER_W."""
     d = rtl.get("K_DEPTH", 1)
     axi = host in ("axi", "axi_burst", "axi_ids", "axi_narrow", "axi_addr64", "axi_user")
-    has_attr = int(axi or rtl.get("HAS_MEM_ATTR", 0))
     return (int(rtl.get("LOAD_C", 1)) | ((d.bit_length() - 1) << 1)
-            | (int(rtl.get("MAC_PIPE", 2) == 3) << 3) | (has_attr << 4) | (rtl.get("USER_W", 0) << 5))
+            | (int(rtl.get("MAC_PIPE", 2) == 3) << 3) | (int(axi) << 4)
+            | ((rtl.get("USER_W", 0) if axi else 0) << 5))
 
 
 async def check_host_contract(tb, dut, params, host, perf_off: bool, check_prot: bool = False):
@@ -192,6 +193,14 @@ async def check_host_contract(tb, dut, params, host, perf_off: bool, check_prot:
         await tb.reg_write(0x03C, 0xA5C)
         assert await tb.reg_read(0x038) == new_attr
         assert await tb.reg_read(0x03C) == 0xA5C
+        # byte enables: a write updates only its enabled bytes (MEM_ATTR bit 3 always reads 0)
+        await tb.reg_write(0x038, 0xFFFF, be=0b0010)
+        assert await tb.reg_read(0x038) == (new_attr & 0x00FF) | 0xFF00
+        await tb.reg_write(0x038, new_attr, be=0b0011)
+        await tb.reg_write(0x03C, 0x0FF, be=0b0001)
+        assert await tb.reg_read(0x03C) == 0xAFF
+        await tb.reg_write(0x03C, 0xA5C, be=0b0011)
+        assert await tb.reg_read(0x03C) == 0xA5C
         tb.expect_mem_attr = (0b101, 0xB, 0x4, 0x9)
         tb.expect_mem_user = 0xA5C
     if host not in ("xif", "xif_sync"):
@@ -200,6 +209,10 @@ async def check_host_contract(tb, dut, params, host, perf_off: bool, check_prot:
     if rtl_cfg.get("MEM_ADDR_W", 32) > 32:
         await tb.reg_write(0x01C, 0x2345)
         assert await tb.reg_read(0x01C) == 0x2345
+        hi_mask = (1 << (rtl_cfg["MEM_ADDR_W"] - 32)) - 1             # byte enables apply per byte
+        await tb.reg_write(0x01C, 0xFFFF_FFFF, be=0b0010)
+        assert await tb.reg_read(0x01C) == (0x2345 & 0xFF) | (0xFF00 & hi_mask)
+        await tb.reg_write(0x01C, 0x2345)
         tb.expect_addr_hi = 0x2345
     else:
         assert await tb.reg_read(0x01C) == 0x0

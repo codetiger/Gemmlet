@@ -27,11 +27,7 @@ module gml_sram_1rw #(
     input  logic [AW-1:0]    addr_i,
     input  logic [WIDTH-1:0] wdata_i,
     output logic [WIDTH-1:0] rdata_o,
-`ifndef GML_NO_PORT_DEFAULTS
-    input  logic             test_en_i = 1'b0
-`else
     input  logic             test_en_i
-`endif
 );
 
 `ifdef GML_SRAM_SKY130

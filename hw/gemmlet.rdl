@@ -69,7 +69,6 @@ addrmap gemmlet_regs #(
         field { hw = w; desc = "MODE[11] 4-bit B (W4A8) supported."; } B_INT4[3:3];
         field { hw = w; desc = "1 when PERF_* counters are synthesized."; } PERF[4:4];
         field { hw = w; desc = "1 when writes complete on explicit response (WR_ACK)."; } WR_ACK[5:5];
-        field { hw = w; desc = "1 when carry-save accumulator form (ACC_CSA) is selected."; } ACC_CSA[6:6];
         field { hw = w; desc = "1 when single-stage MAC_PIPE = 1 is selected."; } MAC_PIPE1[7:7];
         field { hw = w; desc = "Maximum outstanding writes when WR_ACK = 1."; } WR_OUT_MAX[15:8];
         field { hw = w; desc = "log2(EPI_LANES) when EPILOGUE = 1."; } EPI_LANES_LOG2[19:16];

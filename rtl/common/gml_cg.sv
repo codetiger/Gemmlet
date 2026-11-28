@@ -19,11 +19,7 @@ module gml_cg #(
 ) (
     input  logic clk_i,
     input  logic en_i,
-`ifndef GML_NO_PORT_DEFAULTS
-    input  logic test_en_i = 1'b0,
-`else
     input  logic test_en_i,
-`endif
     output logic gclk_o
 );
   if (EN) begin : g_gate

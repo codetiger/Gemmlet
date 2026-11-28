@@ -62,11 +62,7 @@ module gml_frontend #(
 `ifdef GML_FORMAL_EPI_LEMMA
     output logic                    f_st_seen_o,
 `endif
-`ifndef GML_NO_PORT_DEFAULTS
-    input  logic                    test_en_i = 1'b0
-`else
     input  logic                    test_en_i
-`endif
 );
   // ---------------------------------------------------------------- state
   logic [PCW-1:0] pc_q;

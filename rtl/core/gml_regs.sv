@@ -15,15 +15,14 @@
 //   0x014 IRQ_STATUS  RW1C bit 0 done, bit 1 error, bit 2 bus error
 //   0x018 HW_CONFIG2  RO  [0] column walk (MODE[8]), [1] epilogue (MODE[9]), [2] single rounding
 //                         (MODE[10]), [3] 4-bit B (MODE[11], K_DEPTH == 1), [4] PERF, [5] WR_ACK,
-//                         [6] carry-save (ACC_FORM), [7] MAC_PIPE == 1, [15:8] WR_OUT_MAX,
+//                         [6] reserved (0; was the carry-save accumulator), [7] MAC_PIPE == 1, [15:8] WR_OUT_MAX,
 //                         [19:16] log2 EPI_LANES, [31:20] PANEL_BYTES / W
 //   0x01C ADDR_HI     RW  upper physical address bits [MEM_ADDR_W-1:32] when MEM_ADDR_W > 32 (idle-writable)
 //   0x020-0x030 PERF_CYCLES, PERF_INSTRET, PERF_BEATS, PERF_READS, PERF_WRITES   RO
 //   0x034 HW_CONFIG3  RO  [0] LOAD_C (OP_LOAD_C 0xA), [2:1] log2 K_DEPTH, [3] MAC_PIPE == 3,
-//                         [4] HAS_MEM_ATTR (0x038 writable), [10:5] USER_W (0..32 bits at 0x03C)
-//   0x038 MEM_ATTR    RW  idle-writable AXI4 bus attributes when HAS_MEM_ATTR:
-//                         [2:0] AxPROT, [7:4] AxCACHE, [11:8] AxQOS, [15:12] AxREGION
-//   0x03C MEM_USER    RW  idle-writable AxUSER sideband [USER_W-1:0] when USER_W > 0
+//                         [10:4] read 0 here; gml_top_axi adds HAS_MEM_ATTR [4] and USER_W [10:5]
+//   0x038 MEM_ATTR, 0x03C MEM_USER: implemented by gml_top_axi (rtl/adapters/gml_attr_regs.sv);
+//                         read 0 and ignore writes in the other tops
 //   0x040-0x064 CFG[0..9]   RO  configuration registers as last written by the program
 //   0x100-       PROG       WO  program buffer (PROG_BYTES bytes, byte enables honoured; ignored while BUSY)
 
@@ -37,7 +36,6 @@ module gml_regs #(
     parameter int PROG_BYTES     = 64,
     parameter bit CLK_GATE       = 1'b1,
     parameter int MEM_ADDR_W     = 32,
-    parameter int ACC_FORM       = gml_pkg::ACC_CPA,
     parameter bit WR_ACK         = 1'b0,
     parameter int WR_OUT_MAX     = 15,
     parameter int PANEL_BYTES    = 0,
@@ -45,15 +43,7 @@ module gml_regs #(
     parameter bit PERF           = 1'b1,
     parameter int EPI_LANES      = 0,
     parameter bit LOAD_C         = 1'b1,
-    parameter bit HAS_MEM_ATTR   = 1'b0,
-    parameter int USER_W         = 0,
-    parameter int AXPROT         = 0,
-    parameter int AXCACHE        = 0,
-    parameter int AXQOS          = 0,
-    parameter int AXREGION       = 0,
-    parameter int AXUSER         = 0,
-    localparam int HI_W = (MEM_ADDR_W > 32) ? (MEM_ADDR_W - 32) : 1,
-    localparam int UW   = (USER_W > 0) ? USER_W : 1
+    localparam int HI_W = (MEM_ADDR_W > 32) ? (MEM_ADDR_W - 32) : 1
 ) (
     input  logic                    clk_i,
     input  logic                    rst_ni,
@@ -72,8 +62,6 @@ module gml_regs #(
     output logic                    abort_o,
     output logic [PROG_BYTES*8-1:0] prog_o,
     output logic [HI_W-1:0]         addr_hi_o,
-    output logic [15:0]             mem_attr_o,   // {region[3:0], qos[3:0], cache[3:0], 1'b0, prot[2:0]}
-    output logic [UW-1:0]           mem_user_o,
     input  logic                    busy_i,
     input  logic                    pending_i,
     input  logic                    done_i,
@@ -82,11 +70,7 @@ module gml_regs #(
     input  logic                    bus_err_i,
     input  logic [gml_pkg::NUM_CFG*32-1:0] cfg_i,
     input  logic [5*32-1:0]         perf_i,
-`ifndef GML_NO_PORT_DEFAULTS
-    input  logic                    test_en_i = 1'b0
-`else
     input  logic                    test_en_i
-`endif
 );
   localparam int W           = 2 * T * K_DEPTH;
   localparam bit HAS_HI      = MEM_ADDR_W > 32;
@@ -99,16 +83,15 @@ module gml_regs #(
   localparam int WR_OUT_REP = WR_OUT_MAX > 255 ? 255 : WR_OUT_MAX;
   localparam bit EPI = EPI_LANES > 0;
   localparam logic [31:0] HW_CONFIG2 = {12'(PANEL_BYTES / W), 4'(EPI ? $clog2(EPI_LANES) : 0),
-                                        8'(WR_OUT_REP), MAC_PIPE == 1, ACC_FORM == gml_pkg::ACC_CSA,
+                                        8'(WR_OUT_REP), MAC_PIPE == 1, 1'b0,
                                         WR_ACK, PERF, INT4_SUP, EPI, EPI, 1'b1};
-  localparam logic [31:0] HW_CONFIG3 = {21'd0, 6'(USER_W), HAS_MEM_ATTR, MAC_PIPE == 3,
-                                        2'($clog2(K_DEPTH)), LOAD_C};
+  localparam logic [31:0] HW_CONFIG3 = {28'd0, MAC_PIPE == 3, 2'($clog2(K_DEPTH)), LOAD_C};
 
   logic [PROG_BYTES*8-1:0] prog_q;
   logic       done_q, bus_err_q;
   logic [2:0] irq_en_q, irq_st_q;
   logic       rvalid_q;
-  logic [31:0] rdata_q, addr_hi_rd, mem_attr_rd, mem_user_rd;
+  logic [31:0] rdata_q, addr_hi_rd;
 
   logic        wr, rd;
   logic [11:0] addr_w;
@@ -133,44 +116,6 @@ module gml_regs #(
   end else begin : g_no_addr_hi
     assign addr_hi_o  = '0;
     assign addr_hi_rd = 32'd0;
-  end
-
-  localparam logic [15:0] ATTR_RST = {4'(AXREGION), 4'(AXQOS), 4'(AXCACHE), 1'b0, 3'(AXPROT)};
-  if (HAS_MEM_ATTR) begin : g_mem_attr
-    localparam logic [15:0] ATTR_MSK = 16'hFFF7;
-    logic [15:0] attr_q;
-    always_ff @(posedge clk_i or negedge rst_ni) begin
-      if (!rst_ni) begin
-        attr_q <= ATTR_RST;
-      end else if (wr && !busy_i && !pending_i && addr_w == 12'h038) begin
-        if (reg_be_i[0]) attr_q[7:0]  <= reg_wdata_i[7:0]  & ATTR_MSK[7:0];
-        if (reg_be_i[1]) attr_q[15:8] <= reg_wdata_i[15:8] & ATTR_MSK[15:8];
-      end
-    end
-    assign mem_attr_o  = attr_q;
-    assign mem_attr_rd = {16'd0, attr_q};
-  end else begin : g_no_mem_attr
-    assign mem_attr_o  = ATTR_RST;
-    assign mem_attr_rd = 32'd0;
-  end
-
-  if (USER_W > 0) begin : g_mem_user
-    localparam logic [31:0] AXUSER_BITS = 32'(AXUSER);
-    logic [UW-1:0] user_q;
-    always_ff @(posedge clk_i or negedge rst_ni) begin
-      if (!rst_ni) begin
-        user_q <= AXUSER_BITS[UW-1:0];
-      end else if (wr && !busy_i && !pending_i && addr_w == 12'h03C) begin
-        for (int b = 0; b < UW; b++) begin
-          if (reg_be_i[b / 8]) user_q[b] <= reg_wdata_i[b];
-        end
-      end
-    end
-    assign mem_user_o  = user_q;
-    assign mem_user_rd = 32'(user_q);
-  end else begin : g_no_mem_user
-    assign mem_user_o  = '0;
-    assign mem_user_rd = 32'd0;
   end
 
   logic prog_wr, gclk_prog;
@@ -223,8 +168,6 @@ module gml_regs #(
           12'h02C: rdata_q <= perf_i[3*32 +: 32];
           12'h030: rdata_q <= perf_i[4*32 +: 32];
           12'h034: rdata_q <= HW_CONFIG3;
-          12'h038: rdata_q <= mem_attr_rd;
-          12'h03C: rdata_q <= mem_user_rd;
           default: begin
             if (addr_w >= 12'h040 && 32'(addr_w) < 32'h040 + 4 * gml_pkg::NUM_CFG)
               rdata_q <= cfg_i[32'(addr_w[5:2]) * 32 +: 32];

@@ -13,10 +13,8 @@ module gml_top_axi #(
     parameter int K_DEPTH        = 1,
     parameter int FIFO_DEPTH     = 8,
     parameter int MACQ_DEPTH     = 4,
-    parameter int SCMD_DEPTH     = 2,
     parameter bit SHARED_PORT    = 1'b0,
     parameter int PROG_BYTES     = 64,
-    parameter int ACC_FORM       = gml_pkg::ACC_CPA,
     parameter bit CLK_GATE       = 1'b1,
     parameter bit ROOT_CG        = 1'b0,
     parameter int MAX_OUT        = 16,
@@ -118,8 +116,8 @@ module gml_top_axi #(
   logic                  reg_req, reg_gnt, reg_we, reg_rvalid;
   logic [11:0]           reg_addr;
   logic [3:0]            reg_be;
-  logic [31:0]           reg_wdata, reg_rdata;
-  logic                  rd_req, rd_gnt, rd_rvalid, wr_req, wr_gnt, wr_done, bus_err, flush, axi_pending;
+  logic [31:0]           reg_wdata, reg_rdata, top_rdata;
+  logic                  rd_req, rd_gnt, rd_rvalid, wr_req, wr_gnt, wr_done, bus_err, flush, axi_pending, idle;
   logic [MEM_ADDR_W-1:0] rd_addr, wr_addr;
   logic [VB-1:0]         rd_rdata, wr_wdata;
   logic [W-1:0]          wr_be;
@@ -141,19 +139,26 @@ module gml_top_axi #(
       .reg_be_o(reg_be), .reg_wdata_o(reg_wdata), .reg_rvalid_i(reg_rvalid), .reg_rdata_i(reg_rdata));
 
   gml_top #(.T(T), .BANKS(BANKS), .K_DEPTH(K_DEPTH), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH),
-            .SCMD_DEPTH(SCMD_DEPTH), .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES), .ACC_FORM(ACC_FORM),
+            .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES),
             .CLK_GATE(CLK_GATE), .ROOT_CG(ROOT_CG), .WR_ACK(1'b1), .WR_OUT_MAX(WR_OUT_MAX),
             .PANEL_BYTES(PANEL_BYTES), .MAC_PIPE(MAC_PIPE), .PERF(PERF), .EPI_LANES(EPI_LANES),
-            .LOAD_C(LOAD_C), .MEM_ADDR_W(MEM_ADDR_W), .HAS_MEM_ATTR(1'b1), .USER_W(USER_W),
-            .AXPROT(AXPROT), .AXCACHE(AXCACHE), .AXQOS(AXQOS), .AXREGION(AXREGION), .AXUSER(AXUSER)) u_gml (
+            .LOAD_C(LOAD_C), .MEM_ADDR_W(MEM_ADDR_W)) u_gml (
       .clk_i, .rst_ni, .test_en_i,
       .reg_req_i(reg_req), .reg_gnt_o(reg_gnt), .reg_addr_i(reg_addr), .reg_we_i(reg_we),
-      .reg_be_i(reg_be), .reg_wdata_i(reg_wdata), .reg_rvalid_o(reg_rvalid), .reg_rdata_o(reg_rdata),
+      .reg_be_i(reg_be), .reg_wdata_i(reg_wdata), .reg_rvalid_o(reg_rvalid), .reg_rdata_o(top_rdata),
       .irq_o,
       .rd_req_o(rd_req), .rd_addr_o(rd_addr), .rd_gnt_i(rd_gnt), .rd_rvalid_i(rd_rvalid), .rd_rdata_i(rd_rdata),
       .wr_req_o(wr_req), .wr_addr_o(wr_addr), .wr_be_o(wr_be), .wr_wdata_o(wr_wdata), .wr_gnt_i(wr_gnt),
       .wr_done_i(wr_done), .bus_err_i(bus_err), .flush_o(flush),
-      .mem_attr_o(mem_attr), .mem_user_o(mem_user), .ext_pending_i(axi_pending));
+      .idle_o(idle), .ext_pending_i(axi_pending));
+
+  // MEM_ATTR (0x038), MEM_USER (0x03C) and their HW_CONFIG3 bits, beside gml_top's register port
+  gml_attr_regs #(.USER_W(USER_W), .AXPROT(AXPROT), .AXCACHE(AXCACHE), .AXQOS(AXQOS),
+                  .AXREGION(AXREGION), .AXUSER(AXUSER)) u_attr (
+      .clk_i, .rst_ni,
+      .reg_req_i(reg_req), .reg_addr_i(reg_addr), .reg_we_i(reg_we), .reg_be_i(reg_be), .reg_wdata_i(reg_wdata),
+      .reg_rdata_i(top_rdata), .reg_rdata_o(reg_rdata), .idle_i(idle),
+      .mem_attr_o(mem_attr), .mem_user_o(mem_user));
 
   gml_axi_mem #(.W(W), .AXI_DATA_W(AXI_DATA_W), .MEM_ADDR_W(MEM_ADDR_W), .MAX_OUT(MAX_OUT),
                 .BURST_BEATS(BURST_BEATS), .WR_BURST_BEATS(WR_BURST_BEATS), .ID_W(ID_W),

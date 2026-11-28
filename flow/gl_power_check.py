@@ -372,6 +372,8 @@ module tb;
   wire [127:0] wr_wdata_o;
   wire [0:0] mem_user_o;
 
+  // the ports of the v0.3.0 (9cd0d99) netlists this check replays; gml_top since has idle_o
+  // in place of mem_attr_o / mem_user_o (gml_attr_regs moved them into gml_top_axi)
   gml_top dut (
     .clk_i(clk_i), .rst_ni(rst_ni),
     .reg_req_i(reg_req_i), .reg_gnt_o(reg_gnt_o), .reg_addr_i(reg_addr_i),

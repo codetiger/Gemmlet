@@ -32,7 +32,7 @@ module gmlb_smoke #(
                                   .data_o(rx_d), .frame_err_o(rx_ferr));
   /* verilator lint_off PINCONNECTEMPTY */  // the next heads are for REG_HEADS users
   gml_fifo #(.WIDTH(8), .DEPTH(16)) u_q (
-      .clk_i, .rst_ni(rst_n), .clear_i(1'b0), .push_i(rx_v && cnt != 5'd16), .data_i(rx_d),
+      .clk_i, .rst_ni(rst_n), .clear_i(1'b0), .test_en_i(1'b0), .push_i(rx_v && cnt != 5'd16), .data_i(rx_d),
       .pop_i({1'b0, tx_rdy && cnt != '0}), .head0_o(tx_d), .next0_o(), .next1_o(), .head1_o(), .count_o(cnt));
   /* verilator lint_on PINCONNECTEMPTY */
   gmlb_uart_tx #(.DIV(DIV)) u_tx (.clk_i, .rst_ni(rst_n), .valid_i(cnt != '0), .data_i(tx_d),

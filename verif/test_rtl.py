@@ -105,7 +105,7 @@ CONFIGS = {
         + [dict(case(64, 64, 64), shift=8), dict(case(20, 24, 27), shift=6), dict(case(9, 13, 9), shift=4)],
     ),
     "t8_small_queues": (
-        dict(T=8, FIFO_DEPTH=2, MACQ_DEPTH=2, SCMD_DEPTH=2),
+        dict(T=8, FIFO_DEPTH=2, MACQ_DEPTH=2),
         dict(tile=8, fifo_depth=2, mac_queue_depth=2, stream_queue_depth=2),
         edge_cases(8, (9, 33)) + latency_sweep(8, (1, 2, 4, 9)) + [case(40, 40, 40)]
         # 4-bit B: a half-used QB word keeps its slot in a 2-deep FIFO
@@ -125,13 +125,6 @@ CONFIGS = {
         dict(tile=8, shared_port=True),
         [case(m, n, k, lat=lat, stall=s) for (m, n, k) in ((20, 24, 27), (64, 64, 32), (9, 9, 9))
          for lat in (1, 3) for s in (0.2, 0.6)],
-    ),
-    "t8_acc_csa": (
-        dict(T=8, ACC_FORM=0),
-        dict(tile=8),
-        edge_cases(8, (1, 9, 33)) + signedness(8)
-        + [case(64, 64, 64), case(64, 64, 8), case(1, 64, 64), case(20, 24, 27, lat=3, stall=0.4)]
-        + [dict(case(64, 64, 8), shift=5), dict(case(20, 24, 27, lat=3, stall=0.4), shift=6)],
     ),
     "t8_reference_queues": (
         dict(T=8, FIFO_DEPTH=4, MACQ_DEPTH=3),
@@ -180,8 +173,8 @@ CONFIGS = {
            dict(case(9, 13, 0), wr_lat=1), dict(case(0, 8, 8), wr_lat=1)],
     ),
     "t8_mcu_custom": (
-        dict(T=8, PERF=0, PROG_BYTES=120, MACQ_DEPTH=1, SCMD_DEPTH=4),
-        dict(tile=8, prog_bytes=120, mac_queue_depth=1, stream_queue_depth=4, perf_off=True),
+        dict(T=8, PERF=0, PROG_BYTES=120, MACQ_DEPTH=1),
+        dict(tile=8, prog_bytes=120, mac_queue_depth=1, perf_off=True),
         [case(16, 16, 16), case(20, 24, 27, lat=3, stall=0.3),
          dict(case(20, 24, 27), prog="zero_in_drain"), dict(case(14, 15, 27), prog="explicit_8x8")],
     ),
@@ -389,8 +382,8 @@ CONFIGS = {
         + [dict(c, shift=5, chain=True) for c in w4([case(37, 41, 16), case(3, 21, 24, lat=3, stall=0.4)])],
     ),
     "t8_chain_epi": (
-        # MODE[12] + MODE[9] TFLite epilogue on carry-save, shared port, WR_ACK, and panel buffer
-        dict(T=8, ACC_FORM=0, SHARED_PORT=1, WR_ACK=1, WR_OUT_MAX=2, PANEL_BYTES=512),
+        # MODE[12] + MODE[9] TFLite epilogue with shared port, WR_ACK, and panel buffer
+        dict(T=8, SHARED_PORT=1, WR_ACK=1, WR_OUT_MAX=2, PANEL_BYTES=512),
         dict(tile=8, shared_port=True, wr_ack=True, wr_out_max=2, panel_bytes=512),
         [dict(c, epi=True, chain=True, wr_lat=2) for c in edge_cases(8, (1, 9))[::3]]
         + [dict(case(19, 21, 24, lat=2, stall=0.3), wr_lat=3, epi="clamp", chain=True),
@@ -460,12 +453,6 @@ CONFIGS = {
         edge_cases(8, (1, 9, 33)) + latency_sweep(8, (1, 2, 5)) + signedness(8)
         + [case(64, 64, 64), case(64, 64, 8), case(20, 24, 27, lat=3, stall=0.4)]
         + [dict(case(20, 24, 27), prog="zero_in_drain")],
-    ),
-    "t8_mac1_csa_shared": (
-        dict(T=8, MAC_PIPE=1, ACC_FORM=0, SHARED_PORT=1, PANEL_BYTES=512),
-        dict(tile=8, mac_pipe=1, shared_port=True, panel_bytes=512),
-        [case(m, n, k, lat=lat, stall=s) for (m, n, k) in ((20, 24, 27), (64, 64, 16), (1, 64, 64))
-         for lat, s in ((1, 0.0), (2, 0.5), (6, 0.3))],
     ),
     "t8_no_clock_gating": (
         dict(T=8, CLK_GATE=0),
@@ -678,15 +665,8 @@ CONFIGS = {
            dict(case(20, 24, 35, lat=2, stall=0.3), c_init=True),
            dict(case(20, 24, 35, lat=2), c_init=True, epi=True, walk=True)],
     ),
-    "t8_d2_csa_shared": (
-        dict(T=8, K_DEPTH=2, ACC_FORM=0, SHARED_PORT=1, PANEL_BYTES=1024),
-        dict(tile=8, k_depth=2, shared_port=True, panel_bytes=1024),
-        [case(20, 24, 35, lat=2, stall=0.3), case(1, 128, 64, lat=3),
-         dict(case(24, 20, 35, lat=2, stall=0.3), walk=True, epi=True),
-         dict(case(20, 24, 35, lat=2, stall=0.3), c_init=True, epi="clamp")],
-    ),
     "t8_mac3": (
-        dict(T=8, MAC_PIPE=3, ACC_FORM=0),
+        dict(T=8, MAC_PIPE=3),
         dict(tile=8, mac_pipe=3),
         edge_cases(8, (1, 9, 33))[::2] + signedness(8) + latency_sweep(8, (1, 2, 5))
         + [case(64, 64, 64), case(64, 64, 8), case(20, 24, 27, lat=3, stall=0.4),

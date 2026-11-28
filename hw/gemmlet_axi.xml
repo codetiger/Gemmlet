@@ -170,6 +170,7 @@
       <ipxact:file><ipxact:name>../rtl/adapters/gml_obi_mem.sv</ipxact:name><ipxact:fileType>systemVerilogSource</ipxact:fileType></ipxact:file>
       <ipxact:file><ipxact:name>../rtl/adapters/gml_top_obi.sv</ipxact:name><ipxact:fileType>systemVerilogSource</ipxact:fileType></ipxact:file>
       <ipxact:file><ipxact:name>../rtl/adapters/gml_axi_mem.sv</ipxact:name><ipxact:fileType>systemVerilogSource</ipxact:fileType></ipxact:file>
+      <ipxact:file><ipxact:name>../rtl/adapters/gml_attr_regs.sv</ipxact:name><ipxact:fileType>systemVerilogSource</ipxact:fileType></ipxact:file>
       <ipxact:file><ipxact:name>../rtl/adapters/gml_top_axi.sv</ipxact:name><ipxact:fileType>systemVerilogSource</ipxact:fileType></ipxact:file>
       <ipxact:file><ipxact:name>../rtl/adapters/gml_xif_regs.sv</ipxact:name><ipxact:fileType>systemVerilogSource</ipxact:fileType></ipxact:file>
       <ipxact:file><ipxact:name>../rtl/adapters/gml_top_xif.sv</ipxact:name><ipxact:fileType>systemVerilogSource</ipxact:fileType></ipxact:file>

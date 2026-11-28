@@ -41,8 +41,7 @@ def pct(x):
 
 
 MCMD_BITS = 52   # MAC command queue entry in RTL (rtl/core/gml_pkg.sv, MCMD_W)
-ACC_BITS = 32    # accumulator bits per cell and bank: plain 32-bit adder, the RTL default
-                 # (ACC_FORM = ACC_CPA, spec 10.2); the carry-save form stores 64 (sum + carry)
+ACC_BITS = 32    # accumulator bits per cell and bank: one 32-bit value (spec 10.2)
 
 
 def state_bits(p: Params):

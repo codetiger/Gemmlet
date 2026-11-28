@@ -10,10 +10,9 @@ YOSYS     ?= yosys
 SBY       ?= sby
 
 RTL       := $(shell cat rtl/files.f)
-LINT_CFGS := "" "-GCLK_GATE=0" "-GROOT_CG=1" "-GBANKS=1" "-GK_DEPTH=2" "-GMAC_PIPE=3" "-GLOAD_C=0" "-GMEM_ADDR_W=64" "-GWR_ACK=1" "-GPANEL_BYTES=1024" "-GMAC_PIPE=1" "-GPERF=0" "-GT=4" "-GT=16" "-GT=32" "-GSHARED_PORT=1" "-GFIFO_DEPTH=2 -GMACQ_DEPTH=2" "-GACC_FORM=0" "-GEPI_LANES=4" "-GEPI_LANES=2"
-ACC_FORMS := cpa:1 csa:0
+LINT_CFGS := "" "-GCLK_GATE=0" "-GROOT_CG=1" "-GBANKS=1" "-GK_DEPTH=2" "-GMAC_PIPE=3" "-GLOAD_C=0" "-GMEM_ADDR_W=64" "-GWR_ACK=1" "-GPANEL_BYTES=1024" "-GMAC_PIPE=1" "-GPERF=0" "-GT=4" "-GT=16" "-GT=32" "-GSHARED_PORT=1" "-GFIFO_DEPTH=2 -GMACQ_DEPTH=2" "-GEPI_LANES=4" "-GEPI_LANES=2"
 
-.PHONY: all model-test sw-test e2e-test model-results flow-results lock-check doc-check spdx-check rtl-lint rtl-test rtl-test-par quick quick-formal rtl-coverage formal formal-nightly synth-check fpga ui-data ui-serve dist clean
+.PHONY: all model-test sw-test e2e-test model-results results-check flow-results lock-check doc-check spdx-check rtl-lint rtl-test rtl-test-par quick quick-formal gate equiv rtl-coverage formal formal-nightly synth-check fpga ui-data ui-serve dist clean
 
 all: model-test sw-test e2e-test spdx-check lock-check doc-check rtl-lint rtl-test formal synth-check
 
@@ -44,6 +43,14 @@ model-results:
 # design flow itself is manual: flow/ppa.py, flow/power.py, then flow/results.py collect.
 flow-results:
 	$(PYTHON) flow/results.py > /dev/null
+
+# The generated results are current (the CI "results up to date" job, run locally)
+RESULT_FILES := bench/model/results.md bench/model/dse.md bench/amx/results.md bench/amx/ablation.md \
+                bench/e2e/results.md flow/results.md ui/data/traces_data.js
+results-check: model-results flow-results
+	cd bench/amx && $(PYTHON) compare.py > /dev/null && $(PYTHON) ablation.py > /dev/null
+	$(PYTHON) tools/ui/build_ui_data.py > /dev/null
+	git diff --exit-code $(RESULT_FILES)
 
 # Verifies that floorplan utilization, flow/records/, and 3D UI layouts match flow/LAYOUT_LOCK.json
 lock-check:
@@ -83,11 +90,6 @@ rtl-lint:
 	@echo "verilator lint gml_top_axi -GBURST_BEATS=4 -GID_W=4 -GLINES=8 -GWR_IDS=3"; $(VERILATOR) --lint-only -Wall -f rtl/files.f --top-module gml_top_axi -GBURST_BEATS=4 -GID_W=4 -GLINES=8 -GWR_IDS=3 || exit 1
 	@echo "yosys elaborate gml_top_axi BURST_BEATS=4 ID_W=3 WR_IDS=4"; $(YOSYS) -q -p "read_verilog -sv -DSYNTHESIS $(RTL); \
 	  chparam -set BURST_BEATS 4 -set ID_W 3 -set WR_IDS 4 gml_top_axi; hierarchy -check -top gml_top_axi; proc; check -assert" || exit 1
-	@for f in $(ACC_FORMS); do \
-	  echo "yosys elaborate ACC_FORM=$${f#*:}"; \
-	  $(YOSYS) -q -p "read_verilog -sv -DSYNTHESIS $(RTL); chparam -set ACC_FORM $${f#*:} gml_top; \
-	    hierarchy -check -top gml_top; proc; check -assert" || exit 1; \
-	done
 
 rtl-test:
 	$(PYTHON) -m pytest verif -q
@@ -104,8 +106,19 @@ quick: rtl-lint
 	$(PYTHON) verif/formal/check_cg_pattern.py
 	$(MAKE) -j2 quick-formal rtl-test-par
 
+# The local gate before a commit or push (CI does not run while the repository is private): every
+# CI job except the long formal proofs, which `make formal` / `make formal-nightly` keep.
+gate: model-test sw-test e2e-test spdx-check lock-check doc-check results-check quick synth-check
+
+# Proves the working tree's RTL elaborates to the same logic as the v0.3.0 freeze (9cd0d99) for
+# t8_cpa, t8_epi2, t8_mcu, t8_d2 and t16_cpa (t8_axi changed: tools/netlist_equiv.py), so a cleanup keeps that release's layout records valid
+# (tools/netlist_equiv.py; ~15 min). EQUIV_BASE=<commit> compares against another commit.
+EQUIV_BASE ?= 9cd0d99
+equiv:
+	$(PYTHON) tools/netlist_equiv.py --base $(EQUIV_BASE)
+
 quick-formal:
-	cd verif/formal && $(SBY) -f gml_fifo.sby && $(SBY) -f gml_mac_array.sby cpa2 cpa2_b1 cpa1 cpa1_b1 csa2 && $(SBY) -f gml_requant.sby pre post && $(SBY) -f gml_core.sby epi split_bmc
+	cd verif/formal && $(SBY) -f gml_fifo.sby && $(SBY) -f gml_mac_array.sby cpa2 cpa2_b1 cpa1 cpa1_b1 && $(SBY) -f gml_requant.sby pre post && $(SBY) -f gml_core.sby epi split_bmc
 
 # The regression again with Verilator line + toggle coverage (build/rtl-cov/), merged into
 # build/rtl-cov/summary.md, coverage.info (lcov) and annotated/. A report, not a gate (manual nightly.yml workflow).
@@ -114,27 +127,23 @@ rtl-coverage:
 	GML_COVERAGE=1 $(PYTHON) -m pytest verif -q
 	$(PYTHON) tools/rtl_coverage.py
 
-# formal: clock-gating template (pattern check + gml_cg.sby), FIFO, AXI4-Lite/APB/CV-X-IF/RoCC/OBI adapters, AXI master (cover, burst BMC, unbounded prove/narrow_prove/wburst_prove/wburst_ids_prove/burst_prove, and with an ID per line slot and write: ids_cover, ids BMC, ids_prove including read data at MAX_OUT = 3), lazy accumulator clear for BANKS = 2 and 1 (gml_mac_array.sby), epilogue lane equal to TFLite's output stage in both roundings (gml_requant.sby), core proof (split port). formal-nightly: csa1 lazy clear, core proofs for single-bank (bank1_split, bank1), shared port, WR_ACK and panel buffer, bounded depth-16 epilogue/int4/chain/deadlock, and single-ID AXI burst read data at MAX_OUT = 3 (burst_data).
+# formal: clock-gating template (pattern check + gml_cg.sby), FIFO, AXI4-Lite/APB/CV-X-IF/RoCC/OBI adapters, AXI master (cover, burst BMC, unbounded prove/narrow_prove/wburst_prove/wburst_ids_prove/burst_prove, and with an ID per line slot and write: ids_cover, ids BMC, ids_prove including read data at MAX_OUT = 3), lazy accumulator clear for BANKS = 1/2, K_DEPTH = 1/2, MAC_PIPE = 1/2/3 (gml_mac_array.sby), epilogue lane equal to TFLite's output stage in both roundings (gml_requant.sby), core proof (split port). formal-nightly: unbounded int4 (4-bit B, MODE[11]), core proofs for single-bank (bank1_split, bank1), shared port, WR_ACK and panel buffer, bounded depth-16 epilogue/int4/chain/deadlock, and single-ID AXI burst read data at MAX_OUT = 3 (burst_data).
 formal:
 	$(PYTHON) verif/formal/check_cg_pattern.py
-	cd verif/formal && $(SBY) -f gml_cg.sby && $(SBY) -f gml_fifo.sby && $(SBY) -f gml_axil_regs.sby && $(SBY) -f gml_apb_regs.sby && $(SBY) -f gml_xif_regs.sby && $(SBY) -f gml_rocc_regs.sby && $(SBY) -f gml_obi_mem.sby && $(SBY) -f gml_axi_mem.sby cover burst prove narrow_prove wburst_cover wburst_prove wburst_ids_prove burst_prove ids_cover ids ids_prove && $(SBY) -f gml_mac_array.sby cpa2 cpa2_b1 cpa2_d2 cpa3 cpa1 cpa1_b1 csa2 csa2_b1 csa3 && $(SBY) -f gml_requant.sby pre post && $(SBY) -f gml_core.sby epi_nw epi split
+	cd verif/formal && $(SBY) -f gml_cg.sby && $(SBY) -f gml_fifo.sby && $(SBY) -f gml_axil_regs.sby && $(SBY) -f gml_apb_regs.sby && $(SBY) -f gml_xif_regs.sby && $(SBY) -f gml_rocc_regs.sby && $(SBY) -f gml_obi_mem.sby && $(SBY) -f gml_axi_mem.sby cover burst prove narrow_prove wburst_cover wburst_prove wburst_ids_prove burst_prove ids_cover ids ids_prove && $(SBY) -f gml_mac_array.sby cpa2 cpa2_b1 cpa2_d2 cpa3 cpa1 cpa1_b1 && $(SBY) -f gml_requant.sby pre post && $(SBY) -f gml_core.sby epi_nw epi split
 
 formal-nightly:
-	cd verif/formal && $(SBY) -f gml_mac_array.sby csa1 && $(SBY) -f gml_core.sby bank1_split && $(SBY) -f gml_core.sby bank1 && $(SBY) -f gml_core.sby shared && $(SBY) -f gml_core.sby ack && $(SBY) -f gml_core.sby ack_split && $(SBY) -f gml_core.sby panel && $(SBY) -f gml_core.sby epi_bmc && $(SBY) -f gml_core.sby int4_bmc && $(SBY) -f gml_core.sby chain_bmc && $(SBY) -f gml_core.sby loadc_bmc && $(SBY) -f gml_core.sby deadlock_bmc && $(SBY) -f gml_axi_mem.sby burst_data
+	cd verif/formal && $(SBY) -f gml_core.sby int4 && $(SBY) -f gml_core.sby bank1_split && $(SBY) -f gml_core.sby bank1 && $(SBY) -f gml_core.sby shared && $(SBY) -f gml_core.sby ack && $(SBY) -f gml_core.sby ack_split && $(SBY) -f gml_core.sby panel && $(SBY) -f gml_core.sby epi_bmc && $(SBY) -f gml_core.sby int4_bmc && $(SBY) -f gml_core.sby chain_bmc && $(SBY) -f gml_core.sby loadc_bmc && $(SBY) -f gml_core.sby deadlock_bmc && $(SBY) -f gml_axi_mem.sby burst_data
 
 # Synthesizability check with generic Yosys cells: no latches, no loops, no undriven nets.
 # The clock-gating cell (gml_icg, a latch by design) is kept as its own module and is the only
 # place a latch may appear. Gate counts here are technology-independent and are not area results.
 synth-check:
 	mkdir -p build/synth
-	@for f in $(ACC_FORMS); do \
-	  n=$${f%%:*}; v=$${f#*:}; echo "yosys synth T=8 ACC_FORM=$$n"; \
-	  $(YOSYS) -q -l build/synth/gml_top_t8_$$n.log -p "read_verilog -sv -DSYNTHESIS $(RTL); \
-	    chparam -set ACC_FORM $$v gml_top; hierarchy -check -top gml_top; \
-	    setattr -mod -set keep_hierarchy 1 gml_icg; synth -top gml_top -flatten; \
-	    check -assert -noinit; select -assert-none gml_top/t:\$$dlatch gml_top/t:\$$_DLATCH_*; \
-	    tee -o build/synth/gml_top_t8_$${n}_stat.txt stat" || exit 1; \
-	done
+	@echo "yosys synth T=8"; $(YOSYS) -q -l build/synth/gml_top_t8.log -p "read_verilog -sv -DSYNTHESIS $(RTL); \
+	  hierarchy -check -top gml_top; setattr -mod -set keep_hierarchy 1 gml_icg; synth -top gml_top -flatten; \
+	  check -assert -noinit; select -assert-none gml_top/t:\$$dlatch gml_top/t:\$$_DLATCH_*; \
+	  tee -o build/synth/gml_top_t8_stat.txt stat"
 
 # ECP5 out-of-context build (fpga/ecp5, needs nextpnr-ecp5; not part of all)
 fpga:

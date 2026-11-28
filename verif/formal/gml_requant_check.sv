@@ -18,7 +18,6 @@
 
 module gml_requant_check (
     input logic [31:0] acc,
-    input logic [31:0] car,          // any split of acc into the (sum, carry) pair
     input logic [31:0] bias,
     input logic [7:0]  shift,
     input logic        single,
@@ -36,7 +35,7 @@ module gml_requant_check (
 `ifdef GML_REQUANT_PRE
   logic [31:0] xs;
   logic [4:0]  l, r;
-  gml_requant_pre dut (.acc_i(acc - car), .car_i(car), .bias_i(bias), .shift_i(shift), .single_i(single), .xs_o(xs),
+  gml_requant_pre dut (.acc_i(acc), .bias_i(bias), .shift_i(shift), .single_i(single), .xs_o(xs),
                       .left_o(l), .right_o(r));
 
   logic signed [31:0] sh, left_ref, right_ref, x, a_ref;

@@ -114,7 +114,6 @@
             <field><name>B_INT4</name><bitOffset>3</bitOffset><bitWidth>1</bitWidth></field>
             <field><name>PERF</name><bitOffset>4</bitOffset><bitWidth>1</bitWidth></field>
             <field><name>WR_ACK</name><bitOffset>5</bitOffset><bitWidth>1</bitWidth></field>
-            <field><name>ACC_CSA</name><bitOffset>6</bitOffset><bitWidth>1</bitWidth></field>
             <field><name>MAC_PIPE1</name><bitOffset>7</bitOffset><bitWidth>1</bitWidth></field>
             <field><name>WR_OUT_MAX</name><bitOffset>8</bitOffset><bitWidth>8</bitWidth></field>
             <field><name>EPI_LANES_LOG2</name><bitOffset>16</bitOffset><bitWidth>4</bitWidth></field>

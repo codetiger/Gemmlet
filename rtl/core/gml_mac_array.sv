@@ -11,12 +11,14 @@
 //
 // K_DEPTH (default 1; 2 sums two consecutive k-steps per beat into one accumulator update, 2T*D-byte port).
 // LOAD_C  (default 1; loads int32 C rows into the active bank while idle, reusing quadrant ICGs and lazy-clear flags).
+//
+// Each accumulator cell holds one 32-bit value and adds its products with one carry-propagate adder
+// per cycle (spec 10.2).
 
 module gml_mac_array #(
     parameter int T        = 8,
     parameter int BANKS    = 2,          // 2: double-banked accumulator (default); 1: single-bank MCU build
     parameter int K_DEPTH  = 1,          // k-steps reduced per beat (1 default, 2 = 2*T*T MACs/cycle)
-    parameter int ACC_FORM = gml_pkg::ACC_CPA,
     parameter bit CLK_GATE = 1'b1,
     parameter int MAC_PIPE = 2,          // 1, 2 (default), or 3 stages
     parameter bit LOAD_C   = 1'b1,       // 1: LOAD_C int32 row load port enabled
@@ -47,21 +49,15 @@ module gml_mac_array #(
     input  logic               clear_all_i,
     input  logic               clear_bank_i,
     input  logic               clear_bank_sel_i,
-    // drain read port: one T-value tile row after the carry-propagate add
+    // drain read port: one T-value tile row
     input  logic               rd_en_i,
     input  logic               rd_bank_i,
     input  logic [L2T-1:0]     rd_row_i,
     output logic [T*32-1:0]    rd_val_o,
-    output logic [T*32-1:0]    rd_sum_o,     // the same row as (sum, carry) before the adders,
-    output logic [T*32-1:0]    rd_car_o,     // carry 0 in the CPA form (for the epilogue lanes)
     // pipeline status (drain and LOAD_C must not touch a bank with an accumulate still in flight)
     output logic               prod_valid_o,
     output logic [1:0]         bank_pend_o,
-`ifndef GML_NO_PORT_DEFAULTS
-    input  logic               test_en_i = 1'b0
-`else
     input  logic               test_en_i
-`endif
 );
 `ifdef GML_FORMAL_NO_LOADC
   localparam bit NO_LOADC = 1'b1;
@@ -220,28 +216,16 @@ module gml_mac_array #(
         pcf_q   <= m_cf;
       end
     end
-    localparam int PCG = (T >= 16) ? (H * H / 8) : 1;   // <= 136 FFs per product-register ICG at T >= 16
-    localparam int PSW = (H * H / PCG) * PW;
+    // one clock gate per quadrant plane of the product register, at every T: splitting it at
+    // T >= 16 added clock-tree power for no timing gain (post-v0.3.0 cleanup)
     for (genvar pq = 0; pq < K_DEPTH * 4; pq++) begin : g_preg
-      if (PCG == 1) begin : g_p1
-        logic               gclk;
-        logic [H*H*PW-1:0]  pq_reg;
-        gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i, .en_i(m_beat), .test_en_i, .gclk_o(gclk));
-        always_ff @(posedge gclk) begin
-          if (m_beat || CLK_GATE) pq_reg <= prod_d[pq*H*H*PW +: H*H*PW];
-        end
-        assign prod_q[pq*H*H*PW +: H*H*PW] = pq_reg;
-      end else begin : g_psub_all
-        for (genvar s = 0; s < PCG; s++) begin : g_psub
-          logic            gclk;
-          logic [PSW-1:0]  pq_reg;
-          gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i, .en_i(m_beat), .test_en_i, .gclk_o(gclk));
-          always_ff @(posedge gclk) begin
-            if (m_beat || CLK_GATE) pq_reg <= prod_d[pq*H*H*PW + s*PSW +: PSW];
-          end
-          assign prod_q[pq*H*H*PW + s*PSW +: PSW] = pq_reg;
-        end
+      logic               gclk;
+      logic [H*H*PW-1:0]  pq_reg;
+      gml_cg #(.EN(CLK_GATE)) u_cg (.clk_i, .en_i(m_beat), .test_en_i, .gclk_o(gclk));
+      always_ff @(posedge gclk) begin
+        if (m_beat || CLK_GATE) pq_reg <= prod_d[pq*H*H*PW +: H*H*PW];
       end
+      assign prod_q[pq*H*H*PW +: H*H*PW] = pq_reg;
     end
   end else begin : g_pipe1                 // no product register: accumulate in the beat's cycle
     /* verilator lint_off UNUSEDSIGNAL */
@@ -260,11 +244,7 @@ module gml_mac_array #(
   assign prod_valid_o   = |bank_pend_o;
 
   // ---------------------------------------------------------------- accumulate cells + LOAD_C
-  function automatic logic [63:0] csa(input logic [31:0] a, input logic [31:0] b, input logic [31:0] c);
-    csa = {a ^ b ^ c, ((a & b) | (a & c) | (b & c)) << 1};    // {sum, carry}
-  endfunction
-
-  logic [T*T*32-1:0] sum0, car0, sum1, car1;
+  logic [T*T*32-1:0] sum0, sum1;
   logic              acc0, acc1, ldc_en;
   logic [3:0]        ldc_q, ldc_q0, ldc_q1;
   assign acc0   = pv_q && !pbank_q;
@@ -286,32 +266,18 @@ module gml_mac_array #(
     /* verilator lint_on UNUSEDSIGNAL */
   end
 
-  localparam int CELLS_PER_BCG = (ACC_FORM == gml_pkg::ACC_CSA) ? 4 : 8;
-  localparam int BCG = (T >= 16) ? (H * H / CELLS_PER_BCG) : 1;
-  logic [3:0]       dst, we0, we1, zf0_q, zf1_q, zf0_n, zf1_n;
-  logic [4*BCG-1:0] gclk0, gclk1;
+  // one clock gate per bank and quadrant, at every T (see the product register above)
+  logic [3:0] dst, we0, we1, zf0_q, zf1_q, zf0_n, zf1_n, gclk0, gclk1;
   for (genvar q = 0; q < 4; q++) begin : g_bank_cg
     assign dst[q] = (prf_q || q / 2 == 0) && (pcf_q || q % 2 == 0);
     assign we0[q] = (acc0 && dst[q]) || ldc_q0[q];
-    if (BCG == 1) begin : g_b0_1
-      gml_cg #(.EN(CLK_GATE)) u_cg0 (.clk_i, .en_i(we0[q]), .test_en_i, .gclk_o(gclk0[q]));
-    end else begin : g_b0_sub
-      for (genvar s = 0; s < BCG; s++) begin : g_sub0
-        gml_cg #(.EN(CLK_GATE)) u_cg0 (.clk_i, .en_i(we0[q]), .test_en_i, .gclk_o(gclk0[q*BCG + s]));
-      end
-    end
+    gml_cg #(.EN(CLK_GATE)) u_cg0 (.clk_i, .en_i(we0[q]), .test_en_i, .gclk_o(gclk0[q]));
     if (BANKS == 2) begin : g_b1_cg
       assign we1[q] = (acc1 && dst[q]) || ldc_q1[q];
-      if (BCG == 1) begin : g_b1_1
-        gml_cg #(.EN(CLK_GATE)) u_cg1 (.clk_i, .en_i(we1[q]), .test_en_i, .gclk_o(gclk1[q]));
-      end else begin : g_b1_sub
-        for (genvar s = 0; s < BCG; s++) begin : g_sub1
-          gml_cg #(.EN(CLK_GATE)) u_cg1 (.clk_i, .en_i(we1[q]), .test_en_i, .gclk_o(gclk1[q*BCG + s]));
-        end
-      end
+      gml_cg #(.EN(CLK_GATE)) u_cg1 (.clk_i, .en_i(we1[q]), .test_en_i, .gclk_o(gclk1[q]));
     end else begin : g_no_b1_cg
-      assign we1[q]               = 1'b0;
-      assign gclk1[q*BCG +: BCG]  = '0;
+      assign we1[q]   = 1'b0;
+      assign gclk1[q] = 1'b0;
     end
   end
   always_ff @(posedge clk_i or negedge rst_ni) begin
@@ -378,7 +344,7 @@ module gml_mac_array #(
     assign f_eclr0[q] = clr0 && !(MAC_PIPE == 1 && acc0 && dst[q]);
     assign f_eclr1[q] = clr1 && !(MAC_PIPE == 1 && acc1 && dst[q]);
   end
-  logic [T*T*32-1:0] f_esum0, f_ecar0, f_esum1, f_ecar1;
+  logic [T*T*32-1:0] f_esum0, f_esum1;
 `endif
 
   for (genvar I = 0; I < H; I++) begin : g_i_acc
@@ -393,167 +359,71 @@ module gml_mac_array #(
         assign p3[dd*32 +: 32] = 32'(signed'(prod_q[((dd*4 + 3)*H*H + I*H + J)*PW +: PW]));
       end
 
-      if (ACC_FORM == gml_pkg::ACC_CSA) begin : g_csa
-        for (genvar QR = 0; QR < 2; QR++) begin : g_qr
-          for (genvar QC = 0; QC < 2; QC++) begin : g_qc
-            localparam int Q  = 2 * QR + QC;
-            localparam int SG = Q * BCG + (I * H + J) * BCG / (H * H);
-            localparam int R  = QR * H + I, C = QC * H + J;
-            logic [31:0] s0_q, c0_q, s1_q, c1_q, s_cur, c_cur, ldc_val;
-            logic [63:0] x_out;
-            if (K_DEPTH == 1) begin : g_lv_csa1
-              assign ldc_val = ldc_data_i[J*32 +: 32];
-            end else begin : g_lv_csad
-              assign ldc_val = ldc_data_i[C*32 +: 32];
-            end
-            assign s_cur   = ({32{b1[Q]}} & s1_q) | ({32{b0[Q]}} & s0_q);
-            assign c_cur   = ({32{b1[Q]}} & c1_q) | ({32{b0[Q]}} & c0_q);
-            always_comb begin
-              x_out = {s_cur, c_cur};
-              for (int dd = 0; dd < K_DEPTH; dd++) begin
-                if (Q == 0) begin
-                  x_out = csa(x_out[63:32], x_out[31:0], p0[dd*32 +: 32]);
-                  x_out = csa(x_out[63:32], x_out[31:0], pcf_q ? 32'd0 : p1[dd*32 +: 32]);
-                  x_out = csa(x_out[63:32], x_out[31:0], prf_q ? 32'd0 : p2[dd*32 +: 32]);
-                  x_out = csa(x_out[63:32], x_out[31:0], (prf_q || pcf_q) ? 32'd0 : p3[dd*32 +: 32]);
-                end else if (Q == 1) begin
-                  x_out = csa(x_out[63:32], x_out[31:0], p1[dd*32 +: 32]);
-                  x_out = csa(x_out[63:32], x_out[31:0], prf_q ? 32'd0 : p3[dd*32 +: 32]);
-                end else if (Q == 2) begin
-                  x_out = csa(x_out[63:32], x_out[31:0], p2[dd*32 +: 32]);
-                  x_out = csa(x_out[63:32], x_out[31:0], pcf_q ? 32'd0 : p3[dd*32 +: 32]);
-                end else begin
-                  x_out = csa(x_out[63:32], x_out[31:0], p3[dd*32 +: 32]);
-                end
-              end
-            end
-            always_ff @(posedge gclk0[SG]) begin
-              if (we0[Q] || CLK_GATE) begin
-                s0_q <= ldc_q0[Q] ? (ldc_hit_r ? ldc_val : (zf0_q[Q] ? 32'd0 : s0_q)) : x_out[63:32];
-                c0_q <= ldc_q0[Q] ? (ldc_hit_r ? 32'd0   : (zf0_q[Q] ? 32'd0 : c0_q)) : x_out[31:0];
-              end
-            end
-            if (BANKS == 2) begin : g_csa_b1
-              always_ff @(posedge gclk1[SG]) begin
-                if (we1[Q] || CLK_GATE) begin
-                  s1_q <= ldc_q1[Q] ? (ldc_hit_r ? ldc_val : (zf1_q[Q] ? 32'd0 : s1_q)) : x_out[63:32];
-                  c1_q <= ldc_q1[Q] ? (ldc_hit_r ? 32'd0   : (zf1_q[Q] ? 32'd0 : c1_q)) : x_out[31:0];
-                end
-              end
-            end else begin : g_no_csa_b1
-              assign s1_q = '0;
-              assign c1_q = '0;
-            end
-            assign sum0[(R*T + C)*32 +: 32] = s0_q;
-            assign car0[(R*T + C)*32 +: 32] = c0_q;
-            assign sum1[(R*T + C)*32 +: 32] = s1_q;
-            assign car1[(R*T + C)*32 +: 32] = c1_q;
-`ifdef GML_FORMAL_ARRAY
-            logic [31:0] es0_q, ec0_q, es1_q, ec1_q;
-            always_ff @(posedge clk_i) begin
-              if (ldc_q0[Q] && ldc_hit_r) begin
-                es0_q <= ldc_val;
-                ec0_q <= '0;
-              end else if (f_ewe0[Q]) begin
-                es0_q <= f_eclr0[Q] ? '0 : x_out[63:32];
-                ec0_q <= f_eclr0[Q] ? '0 : x_out[31:0];
-              end
-              if (BANKS == 2) begin
-                if (ldc_q1[Q] && ldc_hit_r) begin
-                  es1_q <= ldc_val;
-                  ec1_q <= '0;
-                end else if (f_ewe1[Q]) begin
-                  es1_q <= f_eclr1[Q] ? '0 : x_out[63:32];
-                  ec1_q <= f_eclr1[Q] ? '0 : x_out[31:0];
-                end
-              end
-            end
-            always_comb begin
-              if (rst_ni && f_init_q) begin
-                assert (zf0_q[Q] ? (es0_q == '0 && ec0_q == '0) : (s0_q == es0_q && c0_q == ec0_q));
-                if (BANKS == 2)
-                  assert (zf1_q[Q] ? (es1_q == '0 && ec1_q == '0) : (s1_q == es1_q && c1_q == ec1_q));
-              end
-            end
-            assign f_esum0[(R*T + C)*32 +: 32] = es0_q;
-            assign f_ecar0[(R*T + C)*32 +: 32] = ec0_q;
-            assign f_esum1[(R*T + C)*32 +: 32] = es1_q;
-            assign f_ecar1[(R*T + C)*32 +: 32] = ec1_q;
-`endif
-          end
+      logic [31:0] sp0, sp1, sp2, sp3, sm1, sm2, sm3, sm3r, sm3c;
+      always_comb begin
+        sp0 = '0; sp1 = '0; sp2 = '0; sp3 = '0;
+        sm1 = '0; sm2 = '0; sm3 = '0; sm3r = '0; sm3c = '0;
+        for (int dd = 0; dd < K_DEPTH; dd++) begin
+          sp0  = sp0  + p0[dd*32 +: 32];
+          sp1  = sp1  + p1[dd*32 +: 32];
+          sp2  = sp2  + p2[dd*32 +: 32];
+          sp3  = sp3  + p3[dd*32 +: 32];
+          sm1  = sm1  + (pcf_q ? 32'd0 : p1[dd*32 +: 32]);
+          sm2  = sm2  + (prf_q ? 32'd0 : p2[dd*32 +: 32]);
+          sm3  = sm3  + ((prf_q || pcf_q) ? 32'd0 : p3[dd*32 +: 32]);
+          sm3r = sm3r + (prf_q ? 32'd0 : p3[dd*32 +: 32]);
+          sm3c = sm3c + (pcf_q ? 32'd0 : p3[dd*32 +: 32]);
         end
-      end else begin : g_cpa
-        logic [31:0] sp0, sp1, sp2, sp3, sm1, sm2, sm3, sm3r, sm3c;
-        always_comb begin
-          sp0 = '0; sp1 = '0; sp2 = '0; sp3 = '0;
-          sm1 = '0; sm2 = '0; sm3 = '0; sm3r = '0; sm3c = '0;
-          for (int dd = 0; dd < K_DEPTH; dd++) begin
-            sp0  = sp0  + p0[dd*32 +: 32];
-            sp1  = sp1  + p1[dd*32 +: 32];
-            sp2  = sp2  + p2[dd*32 +: 32];
-            sp3  = sp3  + p3[dd*32 +: 32];
-            sm1  = sm1  + (pcf_q ? 32'd0 : p1[dd*32 +: 32]);
-            sm2  = sm2  + (prf_q ? 32'd0 : p2[dd*32 +: 32]);
-            sm3  = sm3  + ((prf_q || pcf_q) ? 32'd0 : p3[dd*32 +: 32]);
-            sm3r = sm3r + (prf_q ? 32'd0 : p3[dd*32 +: 32]);
-            sm3c = sm3c + (pcf_q ? 32'd0 : p3[dd*32 +: 32]);
-          end
-        end
+      end
 
-        for (genvar QR = 0; QR < 2; QR++) begin : g_qr
-          for (genvar QC = 0; QC < 2; QC++) begin : g_qc
-            localparam int Q  = 2 * QR + QC;
-            localparam int SG = Q * BCG + (I * H + J) * BCG / (H * H);
-            localparam int R  = QR * H + I, C = QC * H + J;
-            logic [31:0] v0_q, v1_q, base, v_nxt, ldc_val;
-            if (K_DEPTH == 1) begin : g_lv_cpa1
-              assign ldc_val = ldc_data_i[J*32 +: 32];
-            end else begin : g_lv_cpad
-              assign ldc_val = ldc_data_i[C*32 +: 32];
-            end
-            assign base    = ({32{b1[Q]}} & v1_q) | ({32{b0[Q]}} & v0_q);
-            if (Q == 0)      begin : g_p0 assign v_nxt = base + sp0 + sm1 + sm2 + sm3; end
-            else if (Q == 1) begin : g_p1 assign v_nxt = base + sp1 + sm3r;            end
-            else if (Q == 2) begin : g_p2 assign v_nxt = base + sp2 + sm3c;            end
-            else             begin : g_p3 assign v_nxt = base + sp3;                   end
-            always_ff @(posedge gclk0[SG]) begin
-              if (we0[Q] || CLK_GATE)
-                v0_q <= ldc_q0[Q] ? (ldc_hit_r ? ldc_val : (zf0_q[Q] ? 32'd0 : v0_q)) : v_nxt;
-            end
-            if (BANKS == 2) begin : g_cpa_b1
-              always_ff @(posedge gclk1[SG]) begin
-                if (we1[Q] || CLK_GATE)
-                  v1_q <= ldc_q1[Q] ? (ldc_hit_r ? ldc_val : (zf1_q[Q] ? 32'd0 : v1_q)) : v_nxt;
-              end
-            end else begin : g_no_cpa_b1
-              assign v1_q = '0;
-            end
-            assign sum0[(R*T + C)*32 +: 32] = v0_q;
-            assign sum1[(R*T + C)*32 +: 32] = v1_q;
-            assign car0[(R*T + C)*32 +: 32] = 32'd0;
-            assign car1[(R*T + C)*32 +: 32] = 32'd0;
-`ifdef GML_FORMAL_ARRAY
-            logic [31:0] e0_q, e1_q;
-            always_ff @(posedge clk_i) begin
-              if (ldc_q0[Q] && ldc_hit_r) e0_q <= ldc_val;
-              else if (f_ewe0[Q])         e0_q <= f_eclr0[Q] ? '0 : v_nxt;
-              if (BANKS == 2) begin
-                if (ldc_q1[Q] && ldc_hit_r) e1_q <= ldc_val;
-                else if (f_ewe1[Q])         e1_q <= f_eclr1[Q] ? '0 : v_nxt;
-              end
-            end
-            always_comb begin
-              if (rst_ni && f_init_q) begin
-                assert (zf0_q[Q] ? e0_q == '0 : v0_q == e0_q);
-                if (BANKS == 2) assert (zf1_q[Q] ? e1_q == '0 : v1_q == e1_q);
-              end
-            end
-            assign f_esum0[(R*T + C)*32 +: 32] = e0_q;
-            assign f_esum1[(R*T + C)*32 +: 32] = e1_q;
-            assign f_ecar0[(R*T + C)*32 +: 32] = 32'd0;
-            assign f_ecar1[(R*T + C)*32 +: 32] = 32'd0;
-`endif
+      for (genvar QR = 0; QR < 2; QR++) begin : g_qr
+        for (genvar QC = 0; QC < 2; QC++) begin : g_qc
+          localparam int Q  = 2 * QR + QC;
+          localparam int R  = QR * H + I, C = QC * H + J;
+          logic [31:0] v0_q, v1_q, base, v_nxt, ldc_val;
+          if (K_DEPTH == 1) begin : g_lv_cpa1
+            assign ldc_val = ldc_data_i[J*32 +: 32];
+          end else begin : g_lv_cpad
+            assign ldc_val = ldc_data_i[C*32 +: 32];
           end
+          assign base    = ({32{b1[Q]}} & v1_q) | ({32{b0[Q]}} & v0_q);
+          if (Q == 0)      begin : g_p0 assign v_nxt = base + sp0 + sm1 + sm2 + sm3; end
+          else if (Q == 1) begin : g_p1 assign v_nxt = base + sp1 + sm3r;            end
+          else if (Q == 2) begin : g_p2 assign v_nxt = base + sp2 + sm3c;            end
+          else             begin : g_p3 assign v_nxt = base + sp3;                   end
+          always_ff @(posedge gclk0[Q]) begin
+            if (we0[Q] || CLK_GATE)
+              v0_q <= ldc_q0[Q] ? (ldc_hit_r ? ldc_val : (zf0_q[Q] ? 32'd0 : v0_q)) : v_nxt;
+          end
+          if (BANKS == 2) begin : g_cpa_b1
+            always_ff @(posedge gclk1[Q]) begin
+              if (we1[Q] || CLK_GATE)
+                v1_q <= ldc_q1[Q] ? (ldc_hit_r ? ldc_val : (zf1_q[Q] ? 32'd0 : v1_q)) : v_nxt;
+            end
+          end else begin : g_no_cpa_b1
+            assign v1_q = '0;
+          end
+          assign sum0[(R*T + C)*32 +: 32] = v0_q;
+          assign sum1[(R*T + C)*32 +: 32] = v1_q;
+`ifdef GML_FORMAL_ARRAY
+          logic [31:0] e0_q, e1_q;
+          always_ff @(posedge clk_i) begin
+            if (ldc_q0[Q] && ldc_hit_r) e0_q <= ldc_val;
+            else if (f_ewe0[Q])         e0_q <= f_eclr0[Q] ? '0 : v_nxt;
+            if (BANKS == 2) begin
+              if (ldc_q1[Q] && ldc_hit_r) e1_q <= ldc_val;
+              else if (f_ewe1[Q])         e1_q <= f_eclr1[Q] ? '0 : v_nxt;
+            end
+          end
+          always_comb begin
+            if (rst_ni && f_init_q) begin
+              assert (zf0_q[Q] ? e0_q == '0 : v0_q == e0_q);
+              if (BANKS == 2) assert (zf1_q[Q] ? e1_q == '0 : v1_q == e1_q);
+            end
+          end
+          assign f_esum0[(R*T + C)*32 +: 32] = e0_q;
+          assign f_esum1[(R*T + C)*32 +: 32] = e1_q;
+`endif
         end
       end
     end
@@ -563,7 +433,7 @@ module gml_mac_array #(
   localparam int BW = $clog2(T * T * 32);
   logic [BW-1:0]   base;
   logic [3:0]      rzf;
-  logic [T*32-1:0] rs, rc, rmask;
+  logic [T*32-1:0] rs, rmask;
   assign base = BW'(32'(rd_row_i) * T * 32);
   for (genvar l = 0; l < T; l++) begin : g_rmask
     assign rmask[l*32 +: 32] = {32{rd_en_i && !rzf[{rd_row_i[L2T-1], 1'(l / H)}]}};
@@ -571,38 +441,19 @@ module gml_mac_array #(
   if (BANKS == 2) begin : g_rd_b2
     assign rzf = rd_bank_i ? zf1_q : zf0_q;
     assign rs  = (rd_bank_i ? sum1[base +: T * 32] : sum0[base +: T * 32]) & rmask;
-    assign rc  = (rd_bank_i ? car1[base +: T * 32] : car0[base +: T * 32]) & rmask;
   end else begin : g_rd_b1
     assign rzf = zf0_q;
     assign rs  = sum0[base +: T * 32] & rmask;
-    assign rc  = car0[base +: T * 32] & rmask;
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_b1;
-    assign unused_b1 = ^{rd_bank_i, clr1, acc1, we1, zf1_q, zf1_n, gclk1, b1, sum1, car1, ldc_q1};
+    assign unused_b1 = ^{rd_bank_i, clr1, acc1, we1, zf1_q, zf1_n, gclk1, b1, sum1, ldc_q1};
     /* verilator lint_on UNUSEDSIGNAL */
   end
 `ifdef GML_FORMAL_ARRAY
-  logic [T*32-1:0] f_ers, f_erc, f_erd;
-  assign f_ers = rd_en_i ? ((BANKS == 2 && rd_bank_i) ? f_esum1[base +: T * 32] : f_esum0[base +: T * 32]) : '0;
-  assign f_erc = rd_en_i ? ((BANKS == 2 && rd_bank_i) ? f_ecar1[base +: T * 32] : f_ecar0[base +: T * 32]) : '0;
-  for (genvar l = 0; l < T; l++) begin : g_f_rd
-    assign f_erd[l*32 +: 32] = f_ers[l*32 +: 32] + f_erc[l*32 +: 32];
-  end
+  logic [T*32-1:0] f_erd;
+  assign f_erd = rd_en_i ? ((BANKS == 2 && rd_bank_i) ? f_esum1[base +: T * 32] : f_esum0[base +: T * 32]) : '0;
   always_comb if (rst_ni && f_init_q) assert (rd_val_o == f_erd);
 `endif
-  assign rd_sum_o = rs;
-  if (ACC_FORM == gml_pkg::ACC_CSA) begin : g_drain_cpa
-    for (genvar l = 0; l < T; l++) begin : g_lane
-      assign rd_val_o[l*32 +: 32] = rs[l*32 +: 32] + rc[l*32 +: 32];
-    end
-    assign rd_car_o = rc;
-  end else begin : g_drain_direct
-    assign rd_val_o = rs;
-    assign rd_car_o = '0;
-    /* verilator lint_off UNUSEDSIGNAL */
-    logic unused_rc;
-    assign unused_rc = ^rc;
-    /* verilator lint_on UNUSEDSIGNAL */
-  end
+  assign rd_val_o = rs;
 
 endmodule

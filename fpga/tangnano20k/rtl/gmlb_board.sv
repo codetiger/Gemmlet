@@ -87,7 +87,7 @@ module gmlb_board #(
       .rd_rdata_i(rd_rdata),
       .wr_req_o(wr_req), .wr_addr_o(wr_addr), .wr_be_o(wr_be), .wr_wdata_o(wr_wdata),
       .wr_gnt_i(1'b1), .wr_done_i(1'b0), .bus_err_i(1'b0), .flush_o(flush),
-      .mem_attr_o(), .mem_user_o(), .ext_pending_i(1'b0), .test_en_i(1'b0));
+      .idle_o(), .ext_pending_i(1'b0), .test_en_i(1'b0));
 
   // ---------------------------------------------------------------- operand memory
   logic        h_we, h_re;

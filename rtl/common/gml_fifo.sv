@@ -37,11 +37,7 @@ module gml_fifo #(
     output logic [CW-1:0]    f_cnt01_o,
     output logic [CW-1:0]    f_cnt10_o,
 `endif
-`ifndef GML_NO_PORT_DEFAULTS
-    input  logic             test_en_i = 1'b0
-`else
     input  logic             test_en_i
-`endif
 );
   localparam int PW = (DEPTH > 1) ? $clog2(DEPTH) : 1;
 

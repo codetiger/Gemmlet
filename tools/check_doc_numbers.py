@@ -12,6 +12,9 @@ This script fails when a hand-maintained file quotes a value that is no longer i
      and the diagram generator is one of the recorded flop counts.
   2. The accumulator-form and clock-gating paragraphs of the spec (§10.2, §10.8) and
      `docs/benchmarks.md` §5 quote the comparison rows of `flow/results.md` for both platforms.
+  3. Every "N MHz post-route" clock is a recorded post-route Fmax (to the quoted precision).
+  4. Every regression size ("N cases", "N configurations") is the one `verif/test_rtl.py` defines;
+     a line that names `v0.3.0` quotes that release and is skipped.
 
 Historical values (CHANGELOG, a note that names the release it was measured at) are not checked.
 """
@@ -24,6 +27,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "flow" / "results.md"
+COUNT_FILES = ["README.md", "AGENTS.md", "docs/benchmarks.md", "docs/verification.md", "verif/README.md"]
+CLOCK_FILES = ["README.md", "docs/specification.md", "docs/benchmarks.md", "docs/integration.md",
+               "docs/verification.md"]
 FLOP_FILES = ["README.md", "docs/specification.md", "docs/benchmarks.md", "docs/integration.md",
               "docs/verification.md", "rtl/README.md", "tools/gen_diagrams.py",
               "docs/figures/gemmlet_architecture.svg"]
@@ -117,10 +123,40 @@ def main() -> int:
             if not any(o in para for o in options):
                 errors.append(f"{where}: does not quote {' or '.join(sorted(options))} (flow/results.md)")
 
+    # 3. post-route clocks
+    fmaxes = [row["Fmax (post-route)"] for rows in res.values() for row in rows if "Fmax (post-route)" in row]
+    values = {float(f.split()[0].replace(",", "")) for f in fmaxes if f.endswith("MHz")}
+    for rel in CLOCK_FILES:
+        for q in re.findall(r"(\d[\d,]*(?:\.\d)?) MHz post-route", (ROOT / rel).read_text()):
+            v, digits = float(q.replace(",", "")), (len(q.split(".")[1]) if "." in q else 0)
+            if not any(round(f, digits) == v for f in values):
+                errors.append(f"{rel}: {q} MHz post-route is not a recorded post-route Fmax (flow/results.md)")
+
+    # 4. regression size
+    sys.path[:0] = [str(ROOT / "verif"), str(ROOT / "model")]
+    import test_rtl  # noqa: E402
+    n_cfg = len(test_rtl.CONFIGS)
+    n_case = sum(len(c[2]) for c in test_rtl.CONFIGS.values())
+    for rel in COUNT_FILES:
+        for line in (ROOT / rel).read_text().splitlines():
+            if "v0.3.0" in line:
+                continue
+            for q in re.findall(r"(\d[\d,]*)\**\s+(?:regression |cocotb )?cases\b", line):
+                if int(q.replace(",", "")) != n_case:
+                    errors.append(f"{rel}: {q} cases, verif/test_rtl.py defines {n_case:,}")
+
+        # the configuration count where it is paired with the case count
+        text = "\n".join(l for l in (ROOT / rel).read_text().splitlines() if "v0.3.0" not in l)
+        for pat in (r"cases\** in \**(\d+)\**\s+config", r"(\d+) configurations and runs\s+\**[\d,]+ cases",
+                    r"\((\d+) configurations, [\d,]+ cases", r"\*\*(\d+) configurations\*\* \(\+"):
+            for q in re.findall(pat, text):
+                if int(q) != n_cfg:
+                    errors.append(f"{rel}: {q} configurations, verif/test_rtl.py defines {n_cfg}")
+
     for e in errors:
         print(f"doc-check: {e}", file=sys.stderr)
     if not errors:
-        print(f"doc-check: flop counts and comparison figures match flow/results.md")
+        print("doc-check: flop counts, comparison figures, post-route clocks and regression size are current")
     return 1 if errors else 0
 
 

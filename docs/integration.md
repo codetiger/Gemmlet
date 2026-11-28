@@ -102,7 +102,7 @@ address bits `[MEM_ADDR_W-1:32]` to `ADDR_HI` (`0x01C`, idle-writable) via `gml_
 `gml_set_ws_addr` before `START`. `HW_CONFIG2`
 reports the features (`[0]` column-major walk, `MODE[8]`; `[1]` TFLite epilogue, `MODE[9]`;
 `[2]` the epilogue's single rounding, `MODE[10]`; `[3]` 4-bit B, `MODE[11]`)
-and the build options `PERF` (`[4]`), `WR_ACK` (`[5]`), `ACC_FORM` (`[6]`, 1 = carry-save),
+and the build options `PERF` (`[4]`), `WR_ACK` (`[5]`), `[6]` reserved (0),
 `MAC_PIPE = 1` (`[7]`), `WR_OUT_MAX` (`[15:8]`), log2 `EPI_LANES` (`[19:16]`; 0 with `[2:1]` in a build without the epilogue, `EPI_LANES = 0`) and `PANEL_BYTES / W`
 (`[31:20]`). `HW_CONFIG3` (`0x034`) reports `LOAD_C` (`[0]`, `OP_LOAD_C = 0xA` in-core `C += A × B`),
 log2 `K_DEPTH` (`[2:1]`, `D = 1 << [2:1]`, giving `W = 2·T·D`), `MAC_PIPE = 3` (`[3]`),
@@ -110,8 +110,8 @@ log2 `K_DEPTH` (`[2:1]`, `D = 1 << [2:1]`, giving `W = 2·T·D`), `MAC_PIPE = 3`
 (`[10:5]`, width `0..32` of `MEM_USER` `0x03C`). Int8 output (`MODE[2]`, with shift `MODE[7:3]`) is always present and is
 selected per run in the program's `MODE` register. `gml_probe` decodes all three registers into
 `gml_info`. Still record the exact git tag/commit and synthesis parameter set in your SoC ROM or
-device tree, since `CLK_GATE`, queue depths other than the two reported and adapter parameters are
-not readable.
+device tree, since `CLK_GATE` and the adapter parameters are not readable (the stream command
+queues are fixed at depth 2).
 
 ## 4. Memory ports
 
@@ -247,7 +247,7 @@ data; however, it is not coherent with concurrent writes from another master dur
 ## 6. Parameter profiles and adapter parameters
 
 These are starting points, not measured PPA records. The reference PPA is the `t8_cpa` profile with
-`FIFO_DEPTH = 4`, `MACQ_DEPTH = 3`, `CLK_GATE = 1`, `ACC_FORM = ACC_CPA`, `PANEL_BYTES = 0`.
+`FIFO_DEPTH = 4`, `MACQ_DEPTH = 3`, `CLK_GATE = 1`, `PANEL_BYTES = 0`.
 
 | Profile | Target | Suggested parameters | Notes |
 | --- | --- | --- | --- |
@@ -255,14 +255,14 @@ These are starting points, not measured PPA records. The reference PPA is the `t
 | MCU / tightly coupled SRAM | balanced area, full drain overlap | `T=8`, `BANKS=2`, `FIFO_DEPTH=4`, `MACQ_DEPTH=3`, `SHARED_PORT=1` if the SRAM has one port, `PANEL_BYTES=0`, `PERF=0` if counters are not needed | Reference PPA (`t8_cpa`) is close to this; shared port costs drain cycles. |
 | SoC / AXI, latency-tolerant | hide bus latency | `T=8`, `FIFO_DEPTH=8` or `16`, `MACQ_DEPTH=4`, `BURST_BEATS=4` (one 64-byte line), `WR_IDS=4` with `ID_W=3` where the fabric serializes one ID, `PANEL_BYTES=0`, `MAX_OUT=16` | Single-beat `t8_axi` (`EPI_LANES=2`, `FIFO_DEPTH=4`) is recorded in `flow/results.md` (1.023 mm² @ 100.9 MHz on sky130hd, 14,707 µm² @ 914.0 MHz on ASAP7). Measured on Chipyard: 70.8% (`GemmletRocketConfig`, MMIO) / 69.9% (`GemmletRoccConfig`, RoCC) on a 64³ GEMM with burst/multi-ID settings on the system bus (section 4). |
 | Throughput / area (`t8_d2` or `t16_cpa`) | 128–256 MACs/cycle on 256-bit port | `T=8, K_DEPTH=2` (`t8_d2`, 128 MACs/cycle, 256-bit port, keeps `8×8` tile utilization and > 1 GHz ASAP7 Fmax) or `T=16, K_DEPTH=1` (256 MACs/cycle, 0.125 B/MAC) | Prefer `T=8, K_DEPTH=2` on 256-bit buses when irregular/edge shapes or 1 GHz closure matter (`MODE[11]`/`MODE[12]` require `K_DEPTH=1`). |
-| High-frequency (`t8_mac3`) | `> 1.05 GHz` ASAP7 application SoC | `T=8`, `MAC_PIPE=3`, `ACC_FORM=ACC_CPA` | Adds stage-1 operand registers ahead of the `9×9` multipliers, closing `1,075 MHz` (`> 1.10 GHz` reg-to-reg) on ASAP7 at +1 cycle/tile. |
+| High-frequency (`t8_mac3`) | `> 1.05 GHz` ASAP7 application SoC | `T=8`, `MAC_PIPE=3` | Adds stage-1 operand registers ahead of the `9×9` multipliers, closing `1,075 MHz` (`> 1.10 GHz` reg-to-reg) on ASAP7 at +1 cycle/tile. |
 | Panel SRAM (`t8_panel1k`) | GEMV / shared-bus read reduction | `PANEL_BYTES=1024` (`rtl/common/gml_sram_1rw.sv`) | Maps to synchronous `1RW` SRAM macros (`GML_SRAM_SKY130` / `GML_SRAM_ASAP7`) or FPGA BRAM; cuts A/B panel reads by 44–48% when `T × Kp ≤ PANEL_BYTES`. |
 
 For every profile, regenerate the model results and record the PPA with `flow/ppa.py`; do not quote a
 profile's energy or area from a different configuration.
 
 **Adapter top parameters** (in addition to the core parameters `T`, `BANKS`, `K_DEPTH`, `FIFO_DEPTH`,
-`MACQ_DEPTH`, `SHARED_PORT`, `CLK_GATE`, `ROOT_CG`, `PERF`, `MAC_PIPE`, `ACC_FORM`, `EPI_LANES`,
+`MACQ_DEPTH`, `SHARED_PORT`, `CLK_GATE`, `ROOT_CG`, `PERF`, `MAC_PIPE`, `EPI_LANES`,
 `LOAD_C`, `PROG_BYTES`, `PANEL_BYTES`, `WR_ACK`, `WR_OUT_MAX`):
 
 | Top | Adapter-specific parameters | Notes |
@@ -306,5 +306,5 @@ profile's energy or area from a different configuration.
   those, define `GML_NO_PORT_DEFAULTS` (`+define+GML_NO_PORT_DEFAULTS`, or `` `define `` ahead of the
   sources) and connect the ports (tie them to 0 if unused); the RTL is otherwise unchanged. Lint with
   the define flags a port left unconnected (`PINMISSING`). `bench/chipyard/gemmlet/Gemmlet.scala` uses it.
-- T=16 closes at 741 MHz on ASAP7 (775 MHz post-route); T=32 has no PPA record.
+- T=16 closes at 741 MHz on ASAP7 (779 MHz post-route); T=32 has no PPA record.
 - There is no compiler; the host packs operands and writes the program.
