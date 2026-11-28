@@ -7,7 +7,7 @@
   "cocotb": "2.1.0",
   "host": "macOS 27.2.1 arm64",
   "rtl_commit": "9cd0d99",
-  "repo_head": "9d6620f",
+  "repo_head": "3616cab",
   "repo_dirty": false,
   "config_mk_sha256": "40fe84c6fcccc7b0f54cec2c3f3a76f4bbc61bdba81a7b5a948469fad698a1d3",
   "jobs": 6,
