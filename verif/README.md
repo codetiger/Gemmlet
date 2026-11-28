@@ -27,7 +27,7 @@ Each configuration in `test_rtl.py` builds the DUT once (in `build/rtl/<name>/`)
 | `t8_small_queues` | FIFO depth 2, MAC queue 2: maximum internal stalls; 4-bit B cases (a half-used QB word in a 2-deep FIFO) | 85 |
 | `t8_backpressure` | Random `gnt` stalls (10–80%) on both ports | 53 |
 | `t8_shared_backpressure` | Shared port + random `gnt` stalls | 12 |
-| `t8_reference_queues` | Physical-design reference queues (`FIFO_DEPTH = 4`, `MACQ_DEPTH = 3`) | 42 |
+| `t8_reference_queues` | PPA reference queues (`FIFO_DEPTH = 4`, `MACQ_DEPTH = 3`) | 42 |
 | `t8_edge_cases` | Illegal programs (error codes & exact stop cycle), `ZERO_C` during drain, `K = 0`, `PROG` writes while busy, mid-run `ABORT`/error restart, a configuration change during a drain, deadlocking programs (`starve_full`), `LOOP_T` nested in a once-running `LOOP_K`, register/IRQ/W1C contract | 60 |
 | `t8_edge_shared` | Illegal/edge-case programs and mid-run `ABORT`/error restart with `SHARED_PORT = 1` and `WR_ACK = 1` | 11 |
 | `t8_mcu_custom` | `PERF = 0` (counters tie to 0), `PROG_BYTES = 120` (`HW_CONFIG[31:24]`, programs > 64 B) | 4 |

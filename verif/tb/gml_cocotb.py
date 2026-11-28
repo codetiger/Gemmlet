@@ -383,6 +383,7 @@ async def gemm_cases(dut):
         host, GmlTb
     )(dut, params["tile"], params.get("prog_bytes", 64), params.get("k_depth", 1))
     tb.reorder = host in ("axi_ids", "axi_user")
+    tb.aw_lag = json.loads(os.environ.get("GML_RTL_PARAMS", "{}")).get("WR_BURST_BEATS", 1) > 1
     if host == "xif_sync":
         tb.sync_mode = True
     if host == "obi_sram":

@@ -147,8 +147,8 @@ def capture_scenario(
                     "d": cmd[3],
                 })
 
-        bank0_vals = (core.sum[0] + core.carry[0]).view(np.int32).tolist()
-        bank1_vals = (core.sum[1] + core.carry[1]).view(np.int32).tolist()
+        bank0_vals = core.sum[0].view(np.int32).tolist()
+        bank1_vals = core.sum[1].view(np.int32).tolist()
 
         beat_event = next((e for e in cyc_events if e.startswith("mac beat ")), None)
         start_event = next((e for e in cyc_events if e.startswith("mac start ")), None)

@@ -317,9 +317,13 @@ class GmlTbAxi(GmlTbAxil):
     latency of 0-11 cycles, and every cycle a random one of the IDs whose next beat (or B) is due
     goes out, so responses of different IDs return out of order and R beats interleave; RID / BID
     echo the request's ID. Checks the adapter's promise of at most one transaction in flight on
-    an ID (reads and writes together)."""
+    an ID (reads and writes together).
+
+    aw_lag = True (WR_BURST_BEATS > 1): AWREADY comes one cycle after an address is offered while
+    WREADY follows the grant, so a coalesced burst's W beats can complete before its AW."""
 
     reorder = False
+    aw_lag = False
     expect_addr_hi = 0
     expect_mem_attr = None
     expect_mem_user = None
@@ -443,7 +447,11 @@ class GmlTbAxi(GmlTbAxil):
                 raise TimeoutError("core did not finish")
             rd_gnt, wr_gnt = (int(g) for g in gnt.next()) if busy else (1, 1)
             d.m_arready_i.value = rd_gnt
-            d.m_awready_i.value = d.m_wready_i.value = wr_gnt
+            # aw_lag: AWREADY only for an address already offered last cycle, so a burst's W beats
+            # (WREADY follows the grant) can all land before its address, as AXI allows
+            aw_rdy = wr_gnt and (not self.aw_lag or held_aw is not None)
+            d.m_awready_i.value = int(aw_rdy)
+            d.m_wready_i.value = wr_gnt
             arv, awv, wv = val(d.m_arvalid_o), val(d.m_awvalid_o), val(d.m_wvalid_o)
             ar = (val(d.m_araddr_o), val(d.m_arlen_o), val(d.m_arsize_o), val(d.m_arburst_o)) if arv else None
             aw = (val(d.m_awaddr_o), val(d.m_awlen_o), val(d.m_awsize_o), val(d.m_awburst_o)) if awv else None
@@ -463,7 +471,7 @@ class GmlTbAxi(GmlTbAxil):
             if awv and self.expect_mem_user is not None:
                 assert val(d.m_awuser_o) == self.expect_mem_user, f"AW user {val(d.m_awuser_o):#x} != {self.expect_mem_user:#x}"
             held_ar = ar if ar and not rd_gnt else None
-            held_aw = aw if aw and not wr_gnt else None
+            held_aw = aw if aw and not aw_rdy else None
             held_w = w if w and not wr_gnt else None
             if ar and rd_gnt:
                 full_addr, beats = ar[0], ar[1] + 1
@@ -488,7 +496,7 @@ class GmlTbAxi(GmlTbAxil):
                 raddr = raddr_full & 0xFFFF_FFFF
                 assert (raddr % W == 0 or val(core.stream_align_err)) and 0 <= raddr and raddr + W <= len(mem), f"bad rd_addr {raddr:#x} (mem {len(mem):#x})"
                 rec.reads.append((cyc, raddr))
-            if aw and wr_gnt:
+            if aw and aw_rdy:
                 full_waddr = aw[0]
                 assert (full_waddr >> 32) == self.expect_addr_hi, f"bad AW addr_hi {full_waddr:#x}"
                 awid = val(d.m_awid_o)
@@ -497,7 +505,7 @@ class GmlTbAxi(GmlTbAxil):
                 aw_q.append((full_waddr & 0xFFFF_FFFF, aw[1] + 1, awid))
             if w and wr_gnt:
                 w_q.append(w)
-            if (aw and wr_gnt) or (w and wr_gnt):
+            if (aw and aw_rdy) or (w and wr_gnt):
                 drain_aw_w(absc, cyc)
             if val(core.mac_start):
                 rf, cf = val(core.beat_rf), val(core.beat_cf)

@@ -24,8 +24,9 @@ HOST="${GML_REMOTE:-$(GIT_CONFIG_GLOBAL=/dev/null git -C "$ROOT" config --get gm
 case "$ROOT" in "$HOME"/*) REL="${ROOT#"$HOME"/}" ;; *) echo "[remote] checkout must be under \$HOME" >&2; exit 2 ;; esac
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 "$HOST")
 # Remote shells are non-login: put the checkout's .venv (if any) and Homebrew (gmake, verilator)
-# first on PATH.
-PRE="cd ~/$(printf %q "$REL") || exit 1; export PATH=\$PWD/.venv/bin:/opt/homebrew/bin:/opt/homebrew/sbin:\$PATH"
+# first on PATH, and the YosysHQ OSS CAD Suite (yosys, sby, yices; ~/tools/oss-cad-suite) last, so
+# it only adds the tools Homebrew does not provide.
+PRE="cd ~/$(printf %q "$REL") || exit 1; export PATH=\$PWD/.venv/bin:/opt/homebrew/bin:/opt/homebrew/sbin:\$PATH:\$HOME/tools/oss-cad-suite/bin"
 
 name_ok() { [[ "${1:-}" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "[remote] job name must match [A-Za-z0-9._-]+" >&2; exit 2; }; }
 

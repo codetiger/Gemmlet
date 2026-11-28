@@ -45,9 +45,19 @@ and an OR into its register read data.
   (21.0 → 40.3 mW on gemm64) for +0.5% Fmax. The logic is unchanged at every T (`make equiv`). A new asap7 `t16_cpa` layout (not yet a record) measures
   0.632 pJ/MAC on gemm64 (v0.3.0: 0.758) and −16.2% energy per MAC (geometric mean of the six record
   workloads), back to the v0.2 level, at 767.0 MHz post-route (v0.3.0: 778.8 MHz).
-- - **Regression:** 4,197 cases in 72 configurations (`t8_acc_csa`, `t8_mac1_csa_shared` and
+- **Regression:** 4,197 cases in 72 configurations (`t8_acc_csa`, `t8_mac1_csa_shared` and
   `t8_d2_csa_shared` retired; `t8_chain_epi` and `t8_mac3` now build the plain adder).
-- **Fixed:** the T = 16 post-route clock in the spec and integration guide (779 MHz, not the v0.2 figure
+- **Tooling and docs:**
+  - `tools/rtl_lint.py` holds the lint matrix as one table and runs it in parallel (`make rtl-lint`).
+  - `model/gemmlet/rtl_params.py` is the one mapping from RTL build parameters to the model's
+    `Params`; `flow/activity.py` uses it, and `test_config_params_match_rtl` checks every regression
+    configuration against it.
+  - The AXI testbench's `aw_lag` mode (AWREADY one cycle after the address is offered) runs in every
+    write-burst configuration, so a burst's data can complete before its address.
+  - The spec names the *cycle reference* (the `gml_top` defaults) and the *PPA reference* queues; the
+    error codes are a table, the long §10 design-choice paragraphs are split into labelled parts, and
+    §7.1's silicon comparison points to `docs/benchmarks.md`.
+- **Fixed:** `tools/ui/build_ui_data.py` read the model's removed carry array; the T = 16 post-route clock in the spec and integration guide (779 MHz, not the v0.2 figure
   775 MHz); stale error-code comments in `gml_pkg`; the `t8_edge_cases` count in `verif/README.md`.
 
 ## [v0.3.0] — 2026-11-26

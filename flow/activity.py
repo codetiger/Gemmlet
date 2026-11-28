@@ -28,6 +28,8 @@ sys.path.insert(0, str(ROOT / "verif"))
 sys.path.insert(0, str(ROOT / "verif" / "tb"))
 
 from ppa import CONFIGS, TOPS  # noqa: E402
+sys.path.insert(0, str(ROOT / "model"))
+from gemmlet.rtl_params import params_from_rtl  # noqa: E402
 from test_rtl import SOURCES, case, layer  # noqa: E402
 from workloads import shapes as workload_shapes  # noqa: E402
 
@@ -68,25 +70,13 @@ WORKLOADS = _build_workloads()
 
 TB_PERIOD_PS = 10_000                                   # clock in verif/tb/gml_tb.py
 
-MODEL_FIELDS = {"T": "tile", "K_DEPTH": "k_depth", "BANKS": "banks", "SHARED_PORT": "shared_port",
-                "FIFO_DEPTH": "fifo_depth", "MACQ_DEPTH": "mac_queue_depth",
-                "PANEL_BYTES": "panel_bytes",
-                "MAC_PIPE": "mac_pipe", "LOAD_C": "load_c"}
-
-
-# An adapter top's testbench host (verif/tb/gml_cocotb.py GML_HOST) and its model settings: gml_top_axi's
-# memory master needs the core's write acknowledgement (as the t8_axi regression configuration).
+# An adapter top's testbench host (verif/tb/gml_cocotb.py GML_HOST) and its case settings
 HOSTS = {"gml_top_axi": ("axi", dict(wr_ack=True, wr_out_max=16), dict(wr_lat=1))}
 
 
 def model_params(rtl, config=None):
-    out = {MODEL_FIELDS[k]: (bool(v) if k == "SHARED_PORT" else v)
-           for k, v in rtl.items() if k in MODEL_FIELDS}
-    lanes = rtl.get("EPI_LANES", 0)
-    out.update(epilogue=lanes > 0, **({"epi_lanes": lanes} if lanes else {}))
-    if config in TOPS:
-        out.update(HOSTS[TOPS[config]][1])
-    return out
+    """Params fields of a flow profile (gemmlet.rtl_params, the mapping the regression checks)."""
+    return params_from_rtl(rtl, TOPS.get(config, "gml_top"))
 
 
 def applies(config: str, workload: str) -> bool:

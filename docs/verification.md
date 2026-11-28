@@ -17,7 +17,7 @@ read, write and MAC start, and compares the RTL with the cycle-model run:
 2. read/write transactions and MAC-start cycles and shapes;
 3. performance counters, error codes and total cycles.
 
-The configurations cover T = 4/8/16/32, `K_DEPTH = 1` and `2` (`t8_d2`), shared and separate ports, double-bank (`BANKS = 2`) and single-bank (`BANKS = 1`, `t4_mcu`/`t8_mcu`/`t8_mcu_mac1`/`t8_bank1_epi`), minimal and reference queues,
+The configurations cover T = 4/8/16/32, `K_DEPTH = 1` and `2` (`t8_d2`), shared and separate ports, double-bank (`BANKS = 2`) and single-bank (`BANKS = 1`, `t4_mcu`/`t8_mcu`/`t8_mcu_mac1`/`t8_bank1_epi`), minimal and PPA reference queues,
 `MAC_PIPE = 1/2/3` (`t8_mac1`, `t8_mac3`), clock gating on/off, built-in idle root clock gating (`ROOT_CG = 1`), `PERF = 0`, `PROG_BYTES = 128`, the
 panel buffer (`gml_sram_1rw.sv`), `OP_LOAD_C` (`0xA` in-core `C += A × B`, `t8_loadc` and `t8_noloadc`), 4-bit B (`MODE[11]`), chaining output layout (`MODE[12]`, `t8_chain`/`t8_chain_epi`/`t4_chain`), single-beat, read-burst, write-burst (`WR_BURST_BEATS = 4`), narrow-bus (`AXI_DATA_W = 32` and `64`), 48-bit physical address (`MEM_ADDR_W = 48` + `ADDR_HI`), and commercial NoC/IOMMU sideband (`USER_W = 12`, runtime `MEM_ATTR`/`MEM_USER`, `t8_axi_user`) AXI, AMBA APB3/APB4 (`CHECK_PROT`), unified 32/64-bit OBI (`WR_RVALID = 1` and `0`), CV-X-IF (`X_ISSUE_REGISTER_SPLIT = 1` and `0`), RoCC (`XLEN = 64` and `XLEN = 32, CHECK_PRIV = 1`), random `gnt` back-pressure (10–80%), SRAM latency
 0–13, illegal programs, seeded random valid/invalid programs (`t8_fuzz`, `t8_fuzz_panel_shared`, `t4_fuzz`; compared with the model, not with numpy), mid-run `ABORT`/error
@@ -105,9 +105,9 @@ Fmax counts every setup check, clock-gating checks included. Configurations that
   run with gating on (the `MAC_PIPE = 3` stage and, at v0.3.0, the `T >= 16` product-register split), defensive
   `reg_gnt_i`/`default` arms in the APB, RoCC and CV-X-IF adapters against `gml_regs`, which always
   grants in one cycle, the `else` of `gml_drain`'s `produce_row` test inside `stg_load` (the same signal),
-  and `gml_frontend`'s `cfg_live` constant function (evaluated at elaboration). Five are reachable and
-  untested: byte-enable-masked writes to `ADDR_HI`, `MEM_ATTR` and `MEM_USER` (`gml_regs.sv`), and one
-  write-burst branch of `gml_axi_mem.sv`. Coverage-guided program fuzzing (`tools/fuzz_cov.py`, `model/tests/test_fuzz_cov.py`) hits
+  and `gml_frontend`'s `cfg_live` constant function (evaluated at elaboration). Four are reachable and
+  untested: byte-enable-masked writes to `ADDR_HI` (`gml_regs.sv`), `MEM_ATTR` and `MEM_USER`
+  (`gml_attr_regs.sv`). Coverage-guided program fuzzing (`tools/fuzz_cov.py`, `model/tests/test_fuzz_cov.py`) hits
   every opcode, error code, `MODE[8..12]`, `LOAD_C`, `K_DEPTH`, `MAC_PIPE = 1/2/3`, and `BANKS = 1/2`
   combination. Branch and expression coverage are not collected, and coverage is a report, not a gate.
 - **Post-silicon ASIC.** There is no fabricated ASIC test chip (`T = 4` with `92 KiB` BSRAM,

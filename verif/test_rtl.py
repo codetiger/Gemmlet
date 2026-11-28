@@ -711,6 +711,30 @@ TOPS = {"t8_axil": ("gml_top_axil", "axil"), "t8_axil_prot": ("gml_top_axil", "a
         "t8_rocc": ("gml_top_rocc", "rocc"), "t8_rocc_priv32": ("gml_top_rocc", "rocc")}
 
 
+def test_config_params_match_rtl():
+    """Every configuration's model Params agree with its RTL build (gemmlet.rtl_params), so a
+    configuration cannot compare the RTL with a differently built model. The model side may add
+    run-time settings (walk, write response latency, ...) that are not build parameters."""
+    sys.path.insert(0, str(ROOT / "model"))
+    from gemmlet.core import Params
+    from gemmlet.rtl_params import params_from_rtl
+    bad = []
+    for name, (rtl, model, _) in CONFIGS.items():
+        top = TOPS.get(name, ("gml_top", None))[0]
+        built = dict(rtl)
+        if "EPI_LANES" not in built and model.get("epilogue", True):
+            built["EPI_LANES"] = built.get("T", 8) // 2            # as test_rtl builds it
+        want = params_from_rtl(built, top)
+        want.pop("epi_lanes", None) if want.get("epi_lanes") == built.get("T", 8) // 2 else None
+        got = {k: v for k, v in model.items() if k not in ("perf_off", "check_prot")}
+        for k, v in want.items():
+            if k == "epilogue" and v and "epilogue" not in got:
+                continue                                            # Params defaults to True
+            if got.get(k, getattr(Params(), k)) != v:
+                bad.append(f"{name}: {k} model {got.get(k, getattr(Params(), k))!r}, RTL {v!r}")
+    assert not bad, "\n".join(bad)
+
+
 @pytest.mark.parametrize("name", list(CONFIGS))
 def test_rtl(name):
     from cocotb_tools.runner import get_runner

@@ -10,7 +10,6 @@ YOSYS     ?= yosys
 SBY       ?= sby
 
 RTL       := $(shell cat rtl/files.f)
-LINT_CFGS := "" "-GCLK_GATE=0" "-GROOT_CG=1" "-GBANKS=1" "-GK_DEPTH=2" "-GMAC_PIPE=3" "-GLOAD_C=0" "-GMEM_ADDR_W=64" "-GWR_ACK=1" "-GPANEL_BYTES=1024" "-GMAC_PIPE=1" "-GPERF=0" "-GT=4" "-GT=16" "-GT=32" "-GSHARED_PORT=1" "-GFIFO_DEPTH=2 -GMACQ_DEPTH=2" "-GEPI_LANES=4" "-GEPI_LANES=2"
 
 .PHONY: all model-test sw-test e2e-test model-results results-check flow-results lock-check doc-check spdx-check rtl-lint rtl-test rtl-test-par quick quick-formal gate equiv rtl-coverage formal formal-nightly synth-check fpga ui-data ui-serve dist clean
 
@@ -60,36 +59,10 @@ lock-check:
 doc-check:
 	$(PYTHON) tools/check_doc_numbers.py
 
+# Verilator -Wall and Yosys elaboration over the configuration table in tools/rtl_lint.py, in parallel
 rtl-lint:
 	$(PYTHON) tools/check_rtl_subset.py
-	@for p in $(LINT_CFGS); do \
-	  echo "verilator lint $$p"; \
-	  $(VERILATOR) --lint-only -Wall -f rtl/files.f --top-module gml_top $$p || exit 1; \
-	done
-	@echo "yosys elaborate PANEL_BYTES=1024"; $(YOSYS) -q -p "read_verilog -sv -DSYNTHESIS $(RTL); \
-	  chparam -set PANEL_BYTES 1024 gml_top; hierarchy -check -top gml_top; proc; check -assert"
-	@for t in gml_top_axil gml_top_apb gml_top_obi gml_top_axi gml_top_xif gml_top_rocc; do \
-	  echo "verilator lint $$t"; $(VERILATOR) --lint-only -Wall -f rtl/files.f --top-module $$t || exit 1; \
-	  echo "yosys elaborate $$t"; $(YOSYS) -q -p "read_verilog -sv -DSYNTHESIS $(RTL); \
-	    hierarchy -check -top $$t; proc; check -assert" || exit 1; \
-	done
-	@for t in gml_top gml_top_axil gml_top_apb gml_top_obi gml_top_axi gml_top_xif gml_top_rocc; do \
-	  echo "verilator lint $$t +define+GML_NO_PORT_DEFAULTS"; \
-	  $(VERILATOR) --lint-only -Wall +define+GML_NO_PORT_DEFAULTS -f rtl/files.f --top-module $$t || exit 1; \
-	done
-	@echo "verilator lint gml_top_rocc -GXLEN=32 -GCHECK_PRIV=1"; $(VERILATOR) --lint-only -Wall -f rtl/files.f --top-module gml_top_rocc -GXLEN=32 -GCHECK_PRIV=1 || exit 1
-	@echo "verilator lint gml_top_axi -GAXI_DATA_W=32 -GWR_BURST_BEATS=4 -GMEM_ADDR_W=48 -GUSER_W=8"; $(VERILATOR) --lint-only -Wall -f rtl/files.f --top-module gml_top_axi -GAXI_DATA_W=32 -GWR_BURST_BEATS=4 -GMEM_ADDR_W=48 -GUSER_W=8 || exit 1
-	@echo "yosys elaborate gml_top_axi AXI_DATA_W=32 WR_BURST_BEATS=4 MEM_ADDR_W=48"; $(YOSYS) -q -p "read_verilog -sv -DSYNTHESIS $(RTL); \
-	  chparam -set AXI_DATA_W 32 -set WR_BURST_BEATS 4 -set MEM_ADDR_W 48 gml_top_axi; hierarchy -check -top gml_top_axi; proc; check -assert" || exit 1
-	@echo "verilator lint gml_top_xif -GX_ISSUE_REGISTER_SPLIT=0"; $(VERILATOR) --lint-only -Wall -f rtl/files.f --top-module gml_top_xif -GX_ISSUE_REGISTER_SPLIT=0 || exit 1
-	@echo "verilator lint gml_top_obi -GOBI_DATA_W=64 -GWR_RVALID=0"; $(VERILATOR) --lint-only -Wall -f rtl/files.f --top-module gml_top_obi -GOBI_DATA_W=64 -GWR_RVALID=0 || exit 1
-	@echo "verilator lint gml_top_axi -GBURST_BEATS=4"; $(VERILATOR) --lint-only -Wall -f rtl/files.f --top-module gml_top_axi -GBURST_BEATS=4 || exit 1
-	@echo "yosys elaborate gml_top_axi BURST_BEATS=4"; $(YOSYS) -q -p "read_verilog -sv -DSYNTHESIS $(RTL); \
-	  chparam -set BURST_BEATS 4 gml_top_axi; hierarchy -check -top gml_top_axi; proc; check -assert" || exit 1
-	@echo "verilator lint gml_top_axi -GBURST_BEATS=4 -GID_W=3 -GWR_IDS=4"; $(VERILATOR) --lint-only -Wall -f rtl/files.f --top-module gml_top_axi -GBURST_BEATS=4 -GID_W=3 -GWR_IDS=4 || exit 1
-	@echo "verilator lint gml_top_axi -GBURST_BEATS=4 -GID_W=4 -GLINES=8 -GWR_IDS=3"; $(VERILATOR) --lint-only -Wall -f rtl/files.f --top-module gml_top_axi -GBURST_BEATS=4 -GID_W=4 -GLINES=8 -GWR_IDS=3 || exit 1
-	@echo "yosys elaborate gml_top_axi BURST_BEATS=4 ID_W=3 WR_IDS=4"; $(YOSYS) -q -p "read_verilog -sv -DSYNTHESIS $(RTL); \
-	  chparam -set BURST_BEATS 4 -set ID_W 3 -set WR_IDS 4 gml_top_axi; hierarchy -check -top gml_top_axi; proc; check -assert" || exit 1
+	VERILATOR=$(VERILATOR) YOSYS=$(YOSYS) $(PYTHON) tools/rtl_lint.py
 
 rtl-test:
 	$(PYTHON) -m pytest verif -q
