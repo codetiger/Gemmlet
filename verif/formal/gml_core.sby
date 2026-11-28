@@ -15,6 +15,8 @@
 #      sby -f gml_core.sby panel     (A panel buffer of 32 bytes = 4 vectors at T = 4; nightly)
 #      sby -f gml_core.sby epi_bmc   (TFLite epilogue, MODE[9]: the same invariants to depth 16, ~7 min; nightly)
 #      sby -f gml_core.sby epi       (the epilogue unbounded, with the walk; epi_nw without it)
+#      sby -f gml_core.sby shape     (split's setup plus GML_FORMAL_SH_TWIN: the registered shape
+#                                   selects equal the selects from the MAC queue heads)
 # The column walk (MODE[8]) is in every task but ack_split and epi_nw, which set
 # CUT_WALK (MODE[8] reserved): with it PDR did not converge in 90 min (was ~5).
 # The epilogue (MODE[9]) is only in the epi tasks; the others set CUT_EPI
@@ -47,6 +49,7 @@ chain_bmc: bmc
 loadc_bmc: bmc
 deadlock_bmc: bmc
 split_bmc: bmc
+shape: pdr
 
 [options]
 ~bmc: mode prove
@@ -61,6 +64,7 @@ bmc: smtbmc yices
 
 [script]
 # lemma switches (they add ports, so they stay defines); the feature cuts are parameters below
+shape:        verilog_defines -DGML_FORMAL_SH_TWIN
 ack:          verilog_defines -DGML_FORMAL_NO_HEAD_LEMMA
 ack_split:    verilog_defines -DGML_FORMAL_NO_HEAD_LEMMA
 panel:        verilog_defines -DGML_FORMAL_NO_HEAD_LEMMA
@@ -72,6 +76,7 @@ split:        chparam -set KERNEL 0 -set SHARED_PORT 0 -set CUT_EPI 1 -set CUT_I
 bank1_split:  chparam -set KERNEL 0 -set BANKS 1 -set SHARED_PORT 0 -set CUT_EPI 1 -set CUT_INT4 1 -set CUT_CHAIN 1 -set LOAD_C 0 -set CUT_DEADLOCK 1 gml_core_env
 bank1:        chparam -set KERNEL 0 -set BANKS 1 -set SHARED_PORT 1 -set CUT_EPI 1 -set CUT_INT4 1 -set CUT_CHAIN 1 -set LOAD_C 0 -set CUT_DEADLOCK 1 gml_core_env
 split_bmc:    chparam -set KERNEL 0 -set SHARED_PORT 0 -set CUT_EPI 1 -set CUT_INT4 1 -set CUT_CHAIN 1 -set LOAD_C 0 -set CUT_DEADLOCK 1 gml_core_env
+shape:        chparam -set KERNEL 0 -set SHARED_PORT 0 -set CUT_EPI 1 -set CUT_INT4 1 -set CUT_CHAIN 1 -set LOAD_C 0 -set CUT_DEADLOCK 1 gml_core_env
 shared:       chparam -set KERNEL 0 -set SHARED_PORT 1 -set CUT_EPI 1 -set CUT_INT4 1 -set CUT_CHAIN 1 -set LOAD_C 0 -set CUT_DEADLOCK 1 gml_core_env
 ack:          chparam -set KERNEL 0 -set SHARED_PORT 1 -set WR_ACK 1 -set CUT_EPI 1 -set CUT_INT4 1 -set CUT_CHAIN 1 -set LOAD_C 0 -set CUT_DEADLOCK 1 gml_core_env
 ack_split:    chparam -set KERNEL 0 -set SHARED_PORT 0 -set WR_ACK 1 -set CUT_WALK 1 -set CUT_EPI 1 -set CUT_INT4 1 -set CUT_CHAIN 1 -set LOAD_C 0 -set CUT_DEADLOCK 1 gml_core_env

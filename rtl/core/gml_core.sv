@@ -227,11 +227,10 @@ module gml_core #(
     sh_cf_c   = e0_ctl ? e1.cfull : e0.cfull;
   end
 
-`ifdef GML_FORMAL_CORE
-  localparam bit SH_Q = 1'b0;
-`else
-  localparam bit SH_Q = 1'b1;
-`endif
+  // The shape selects are registered: sh_*_q and bt_*_q take next cycle's value from the MAC queue's
+  // next heads (n0, n1), so the operand muxes see a flop instead of the queue head decode. They equal
+  // the combinational selects sh_*_c and bt_*_c (simulation asserts below; gml_core.sby shape proves
+  // it unbounded, and the other core proofs remove them with the datapath).
   logic sh_rf_q, sh_cf_q, sh_rf_d, sh_cf_d;
   assign sh_rf_d = (n0.kind != gml_pkg::MC_MAC) ? n1.rfull : n0.rfull;
   assign sh_cf_d = (n0.kind != gml_pkg::MC_MAC) ? n1.cfull : n0.cfull;
@@ -239,8 +238,8 @@ module gml_core #(
     sh_rf_q <= sh_rf_d;
     sh_cf_q <= sh_cf_d;
   end
-  assign sh_rf = SH_Q ? sh_rf_q : sh_rf_c;
-  assign sh_cf = SH_Q ? sh_cf_q : sh_cf_c;
+  assign sh_rf = sh_rf_q;
+  assign sh_cf = sh_cf_q;
 
   logic bt_rf_q, bt_cf_q, bt_rf_c, bt_cf_c;
   assign bt_rf_c = b1_q ? b1_rf_q : sh_rf;
@@ -261,12 +260,22 @@ module gml_core #(
       else $error("registered beat shape differs from b1_q's select");
 `endif
 `endif
+`ifdef GML_FORMAL_SH_TWIN
+  logic f_sh_chk_q = 1'b0;
+  always_ff @(posedge clk_i) f_sh_chk_q <= rst_ni;
+  always_comb begin
+    if (rst_ni && f_sh_chk_q) begin
+      assert (sh_rf_q == sh_rf_c && sh_cf_q == sh_cf_c);
+      assert (bt_rf_q == bt_rf_c && bt_cf_q == bt_cf_c);
+    end
+  end
+`endif
 
   logic beat, beat_rf, beat_cf, beat_bank;
   logic [VB-1:0] beat_a, beat_b;
   assign beat      = (b1_q || mac_start) && running_q && !clear;
-  assign beat_rf   = SH_Q ? bt_rf_q : bt_rf_c;
-  assign beat_cf   = SH_Q ? bt_cf_q : bt_cf_c;
+  assign beat_rf   = bt_rf_q;
+  assign beat_cf   = bt_cf_q;
   assign beat_bank = b1_q ? b1_bank_q : active_n;
 
   logic [VB/2-1:0] b4_s, b4_s1;
@@ -275,7 +284,7 @@ module gml_core #(
   assign b4_s1 = sh_rf ? {{(VB/4){1'b0}}, b4_s[VB/2-1 : VB/4]} : (qbh_q ? qb1[VB/2-1 : 0] : qb0[VB-1 : VB/2]);
   assign b0_b  = b4 ? unpack4(b4_s, mode[gml_pkg::MODE_B_SIGNED]) : qb0;
 
-  localparam int B1_REP = (SH_Q && (T >= 16 || K_DEPTH > 1)) ? ((T * K_DEPTH) / 2) : 1;
+  localparam int B1_REP = (T >= 16 || K_DEPTH > 1) ? ((T * K_DEPTH) / 2) : 1;
   if (B1_REP == 1) begin : g_b1_mux1
     assign beat_a = b1_q ? opa_q : qa0;
     assign beat_b = b1_q ? opb_q : b0_b;
