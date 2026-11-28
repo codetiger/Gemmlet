@@ -29,12 +29,14 @@ pip install -r requirements.txt
 
 make model-test          # Python model
 make sw-test             # C driver against the model
+make e2e-test            # DS-CNN and ResNet-8 end to end on the model
 make rtl-lint            # Verilator + Yosys, must be warning-free
-make rtl-test            # cocotb regression, 50 configurations
-make formal              # SymbiYosys, typically 3–11 min (CI allows 90 min)
+make rtl-test            # cocotb regression, 75 configurations (4,328 cases; or make rtl-test-par)
+make formal              # SymbiYosys, typically 3–12 min (CI allows 120 min)
 make synth-check         # generic Yosys, both accumulator forms
 make lock-check          # PPA records and locked UI layouts
-make spdx-check          # license headers
+make doc-check           # hand-written docs match flow/results.md
+make spdx-check          # license headers, version sync, and IP packaging
 ```
 
 `make` runs the full set. RTL work needs Verilator ≥ 5, Yosys, SymbiYosys and Yices
@@ -47,8 +49,9 @@ make spdx-check          # license headers
 | `model/` | The golden reference (`gemmlet` Python package and tests). |
 | `bench/model/` | Cycle-model benchmarks (`bench.py` → `results.md`) and DSE (`dse.py` → `dse.md`); CI checks the committed results. |
 | `rtl/` | SystemVerilog in the Yosys-compatible subset. Add new files to `rtl/files.f` in compile order. |
+| `hw/` | Standard EDA/IP packaging (`SystemRDL`, `SVD`, `IP-XACT`, `DeviceTree`; checked by `tools/check_packaging.py`). |
 | `verif/` | cocotb + Verilator cases in `test_rtl.py`; formal properties in `formal/`. |
-| `sw/` | Freestanding C99 (`gml.h`, `gml.c`); tests in `sw/tests/`. No libc, no allocation. |
+| `sw/` | Freestanding C99 (`gml.h`, `gml.c`, `gml_blas.{h,c}`, `gml_cmsis_nn.{h,c}`); tests in `sw/tests/`. No libc, no allocation. |
 | `flow/` | OpenROAD flow (`tcl/`, `ppa.py`, `power.py`) and committed records. Do not hand-edit `flow/results.md`; regenerate it. |
 | `fpga/` | ECP5 synthesis check (`fpga/ecp5/`) and Tang Nano 20K hardware bring-up (`fpga/tangnano20k/`). |
 | `bench/workloads/gemm.csv` | The single workload list. Add shapes there, not in a script. |
@@ -59,9 +62,11 @@ make spdx-check          # license headers
 
 - **SPDX header on every source file**: `SPDX-FileCopyrightText` and
   `SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary`. `make spdx-check` enforces it.
-- **RTL**: Yosys-compatible SystemVerilog; no `import`, `return`, `$bits(type)`, `break` or
-  `continue`. Refer to package items as `gml_pkg::NAME`. Use `gml_cg` for clock-gated registers and keep
-  `verif/formal/check_cg_pattern.py` in sync. Lint with Verilator and elaborate with Yosys.
+- **RTL**: Yosys-compatible SystemVerilog; no `import`, `return`, `$bits(type)`, `break`,
+  `continue`, or unary operator directly before a size cast (`~(32'(x))`, enforced by
+  `tools/check_rtl_subset.py`). Refer to package items as `gml_pkg::NAME`. Use `gml_cg` for
+  clock-gated registers and keep `verif/formal/check_cg_pattern.py` in sync. Lint with Verilator
+  and elaborate with Yosys.
 - **Python**: keep the model dependency-light (numpy); no new runtime dependency without a good reason.
 - **C**: C99, `-Wall -Wextra`, no libc, no dynamic allocation.
 - **Docs**: avoid hard-coded numbers that a script can generate; link to the generated file instead.

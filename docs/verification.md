@@ -82,16 +82,17 @@ user wrapper or larger `BURST_BEATS` values (which are covered by simulation).
   verifying `wfi` wakeup (`MEIP` and `MIP.rocc`) and bit-exact outputs against numpy and TFLite.
 - `make synth-check`: generic Yosys synthesis of both accumulator forms, no unintended latches, loops
   or undriven nets.
-- `make rtl-lint`: Verilator `-Wall` for 17 parameter sets + 6 adapter tops + burst/narrow AXI, all 7
-  tops under `GML_NO_PORT_DEFAULTS` (every optional input port connected inside the hierarchy), and
-  Yosys elaboration.
+- `make rtl-lint`: Verilator `-Wall` for 20 parameter sets + 6 adapter tops + burst/narrow/user AXI,
+  all 7 tops under `GML_NO_PORT_DEFAULTS` (every optional input port connected inside the hierarchy),
+  and Yosys elaboration.
 
 ## 4. Physical design
 
-`flow/results.md` is generated from committed records in `flow/records/` (and `bench/chipyard/gemmini/records/`). Each record names the RTL
+`flow/results.md` is generated from committed records in `flow/records/` (plus the same-flow
+`sky130hd` baselines in `bench/chipyard/gemmini/records/` and `bench/rvv/records/`). Each record names the RTL
 baseline, ORFS commit, platform, utilization, clock, and that it was collected from a post-route run
 with activity-based power. `flow/check_lock.py` verifies the records and the locked 3D layouts. All
-15 Gemmlet records come from the same baseline RTL (`792b073`) and a clean checkout, and the
+15 Gemmlet records currently in `flow/records/` come from the same baseline RTL (`792b073`) and a clean checkout, and the
 bundle (including the sky130hd Gemmini 8×8 baseline) is locked as `v0.2.0`; the gating, epilogue, bus-adapter and accumulator deltas are therefore same-RTL comparisons.
 Fmax counts every setup check, clock-gating checks included. On ASAP7, `t8_axi` is recorded at 952 MHz (972 MHz post-route) and T = 16 at 741 MHz (775 MHz
 post-route); T = 32 has no PPA record.

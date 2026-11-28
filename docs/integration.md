@@ -115,7 +115,7 @@ not readable.
 
 ## 4. Memory ports
 
-Both ports are W = 2T bytes wide (16 bytes at T = 8). They are OBI-style: a request is accepted when
+Both ports are W = 2·T·K_DEPTH bytes wide (16 bytes at T = 8, K_DEPTH = 1). They are OBI-style: a request is accepted when
 `req && gnt`, an ungranted request stays asserted unchanged (except when `CTRL.ABORT` or a fatal
 program error `STATUS.ERROR = 1` terminates the run, which drops an ungranted request on the next
 clock edge), and responses return in order.
@@ -180,8 +180,8 @@ Behind an interconnect, check what limits the transactions in flight before deep
 On the Chipyard Rocket SoC (`docs/benchmarks.md` §6) a 64³ GEMM ran at 24.0% with 4-beat
 read bursts, and deeper FIFOs changed nothing: with one AXI ID, rocket-chip let one transaction at a
 time into L2 (section 5, IDs), and the 8-byte front bus carried half the port's width. With an ID per
-line slot and per write (`WR_IDS = 4`) and the master on the 16-byte system bus it runs at 70.7%
-(DS-CNN's first 1×1 convolution at 77.0%), with 2–4 transactions in flight per direction and 11
+line slot and per write (`WR_IDS = 4`) and the master on the 16-byte system bus it runs at 70.8%
+(DS-CNN's first 1×1 convolution at 76.9%), with 2–4 transactions in flight per direction and 11
 cycles from AR to the first R beat; `FIFO_DEPTH = 16` with 8 line slots then adds 3–6%. For a
 cached-memory SoC: read bursts of a cache line, `WR_IDS > 0` if the fabric serializes one ID, a bus
 at least as wide as the port (2T bytes) and, if A is reused across a tile row, the panel buffer.
@@ -261,9 +261,9 @@ These are starting points, not measured PPA records. The reference PPA is the `t
 For every profile, regenerate the model results and record the PPA with `flow/ppa.py`; do not quote a
 profile's energy or area from a different configuration.
 
-**Adapter top parameters** (in addition to the core parameters `T`, `BANKS`, `FIFO_DEPTH`, `MACQ_DEPTH`,
-`SHARED_PORT`, `CLK_GATE`, `ROOT_CG`, `PERF`, `MAC_PIPE`, `ACC_FORM`, `PROG_BYTES`, `PANEL_BYTES`, `WR_ACK`,
-`WR_OUT_MAX`):
+**Adapter top parameters** (in addition to the core parameters `T`, `BANKS`, `K_DEPTH`, `FIFO_DEPTH`,
+`MACQ_DEPTH`, `SHARED_PORT`, `CLK_GATE`, `ROOT_CG`, `PERF`, `MAC_PIPE`, `ACC_FORM`, `EPI_LANES`,
+`LOAD_C`, `PROG_BYTES`, `PANEL_BYTES`, `WR_ACK`, `WR_OUT_MAX`):
 
 | Top | Adapter-specific parameters | Notes |
 | --- | --- | --- |
@@ -298,7 +298,7 @@ profile's energy or area from a different configuration.
   `test_en_i` wired across `gml_top*`; replace `gml_icg.sv` with your foundry's technology ICG cell
   for ASIC tapeout (§2).
 - Cached memory is supported for correctness; its speed depends on the SoC: on the Chipyard Rocket
-  SoC a 64³ GEMM runs at 70.7% with `WR_IDS = 4` on the system bus and 24.0% with one ID on the front
+  SoC a 64³ GEMM runs at 70.8% with `WR_IDS = 4` on the system bus and 24.0% with one ID on the front
   bus (section 4).
 - The optional input ports `ext_pending_i` and `test_en_i` (`gml_top*`), `flush_i` (`gml_axi_mem`),
   and `m_err_i` (`gml_obi_mem`) have a default value (`= 1'b0`) in their declarations. Some tools
