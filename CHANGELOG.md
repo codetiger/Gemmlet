@@ -193,8 +193,3 @@ coprocessor in parameterized SystemVerilog for RISC-V SoCs.
     **ASAP7 (7 nm, 1 GHz)** and **sky130hd (130 nm, 100 MHz)**, complete specification and SoC
     integration documentation (`docs/`), and a browser-based RTL schematic, cycle dataflow, and
     1:1 WebGL 2.0 3D routed silicon explorer (`ui/`).
-
-[Unreleased]: https://github.com/codetiger/Gemmlet/compare/v0.3.0...HEAD
-[v0.3.0]: https://github.com/codetiger/Gemmlet/compare/v0.2.0...v0.3.0
-[v0.2.0]: https://github.com/codetiger/Gemmlet/compare/v0.1.0...v0.2.0
-[v0.1.0]: https://github.com/codetiger/Gemmlet/releases/tag/v0.1.0

@@ -98,7 +98,7 @@ Fmax counts every setup check, clock-gating checks included. Configurations that
 
 ## 5. What is not covered yet
 
-- **Simulation coverage.** `make rtl-coverage` (nightly CI, artifact `rtl-coverage`) reruns the
+- **Simulation coverage.** `make rtl-coverage` (the manually dispatched `nightly.yml` workflow, artifact `rtl-coverage`) reruns the
   regression with Verilator line and toggle coverage across all 75 configurations: **96.3% of line
   points (`679/705`, 100% of reachable lines)** and **88.2% of toggle points** under `rtl/` are hit
   (2026-11-25). Every reachable line in `gml_top*` and its adapters (`gml_sram_1rw.sv`, `gml_core.sv`,
@@ -130,4 +130,4 @@ The full `make` target runs model, driver, SPDX, lock, lint, regression, formal 
 CI (`.github/workflows/ci.yml`) runs the model/driver tests, the results-up-to-date diff, the SPDX
 check, the RTL job (lint, regression, synthesis check) and, as a separate job, `make formal` on every
 push.
-`nightly.yml` runs the long formal proofs.
+`nightly.yml` runs the long formal proofs on manual dispatch.

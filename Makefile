@@ -108,7 +108,7 @@ quick-formal:
 	cd verif/formal && $(SBY) -f gml_fifo.sby && $(SBY) -f gml_mac_array.sby cpa2 cpa2_b1 cpa1 cpa1_b1 csa2 && $(SBY) -f gml_requant.sby pre post && $(SBY) -f gml_core.sby epi split_bmc
 
 # The regression again with Verilator line + toggle coverage (build/rtl-cov/), merged into
-# build/rtl-cov/summary.md, coverage.info (lcov) and annotated/. A report, not a gate (nightly CI).
+# build/rtl-cov/summary.md, coverage.info (lcov) and annotated/. A report, not a gate (manual nightly.yml workflow).
 rtl-coverage:
 	rm -rf build/rtl-cov
 	GML_COVERAGE=1 $(PYTHON) -m pytest verif -q

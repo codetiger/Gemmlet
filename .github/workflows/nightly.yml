@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
 # SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
 #
-# Longer formal proofs (`make formal-nightly`):
+# Longer formal proofs (`make formal-nightly`), run on manual dispatch only (no schedule, so a
+# private repository does not spend Actions minutes every day):
 #   - gml_mac_array.sby csa1: lazy accumulator clear, carry-save with MAC_PIPE = 1
 #   - gml_core.sby shared:    unbounded core proof on a shared memory port
 #   - gml_core.sby ack:       unbounded core proof with WR_ACK = 1 (shared port)
@@ -20,8 +21,6 @@
 name: Nightly formal
 
 on:
-  schedule:
-    - cron: "0 4 * * *"
   workflow_dispatch:
 
 permissions:
