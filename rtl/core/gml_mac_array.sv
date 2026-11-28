@@ -59,11 +59,7 @@ module gml_mac_array #(
     output logic [1:0]         bank_pend_o,
     input  logic               test_en_i
 );
-`ifdef GML_FORMAL_NO_LOADC
-  localparam bit NO_LOADC = 1'b1;
-`else
   localparam bit NO_LOADC = !LOAD_C;
-`endif
 
   // ---------------------------------------------------------------- bank clear signals
   logic clr0, clr1;

@@ -24,18 +24,6 @@
 // vectors in order: a replay waits until no A read is in flight, and an A read until no
 // replayed vector is.
 
-// GML_FORMAL_NO_EPI (formal only): MODE[9] is reserved, so no parameter read is ever issued and the
-// in-flight bound is the A/B one (a smaller tag FIFO keeps those core proofs tractable).
-`ifdef GML_FORMAL_NO_EPI
-`define GML_EPI_INF 0
-`else
-`define GML_EPI_INF gml_pkg::EPI_WORDS
-`endif
-`ifdef GML_FORMAL_NO_LOADC
-`define GML_LDC_ON 0
-`else
-`define GML_LDC_ON 1
-`endif
 module gml_stream #(
     parameter int T           = 8,
     parameter int K_DEPTH     = 1,
@@ -46,14 +34,17 @@ module gml_stream #(
     parameter bit EPI         = 1'b1,     // the epilogue is built: parameter reads (epi_*) exist
     parameter bit LOAD_C      = 1'b1,     // LOAD_C int32 tile reads (ldc_*) exist
     parameter int PANEL_BYTES = 0,     // A panel buffer; 0 = none (a multiple of 2T*K_DEPTH)
+    parameter bit [4:0] FORMAL_CUT = 5'b0,  // formal only (gml_core): with FCUT_EPI MODE[9] is reserved, so no
+                                            // parameter read is issued and the in-flight bound is the A/B one
+                                            // (a smaller tag FIFO keeps those core proofs tractable)
     localparam int W   = 2 * T * K_DEPTH,
     localparam int VB  = W * 8,
     localparam int L2W = $clog2(W),
     localparam int CRW = $clog2(FIFO_DEPTH + 1),
     // reads in flight: A/B are capped by the FIFO credits (2 x FIFO_DEPTH); epilogue parameter
     // reads come on top (EPI_WORDS), and LOAD_C reads are capped at FIFO_DEPTH in flight.
-    localparam int EPI_INF = EPI ? `GML_EPI_INF : 0,
-    localparam int LDC_INF = (LOAD_C && `GML_LDC_ON != 0) ? FIFO_DEPTH : 0,
+    localparam int EPI_INF = (EPI && !FORMAL_CUT[gml_pkg::FCUT_EPI]) ? gml_pkg::EPI_WORDS : 0,
+    localparam int LDC_INF = LOAD_C ? FIFO_DEPTH : 0,
     localparam int MAXINF  = 2 * FIFO_DEPTH + EPI_INF + LDC_INF,
     localparam int IFW = $clog2(MAXINF + 1),
     localparam bit PB  = PANEL_BYTES > 0,

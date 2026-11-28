@@ -48,6 +48,10 @@ and an OR into its register read data.
 - **Regression:** 4,197 cases in 72 configurations (`t8_acc_csa`, `t8_mac1_csa_shared` and
   `t8_d2_csa_shared` retired; `t8_chain_epi` and `t8_mac3` now build the plain adder).
 - **Tooling and docs:**
+  - The formal feature cuts are one formal-only `gml_core` parameter, `FORMAL_CUT` (`gml_pkg::FCUT_*`,
+    0 in every build), set per task through `gml_core_env`'s `CUT_*` parameters, instead of six
+    `GML_FORMAL_NO_*` defines across five modules; the `LOAD_C` cut is a `LOAD_C = 0` build. Only the
+    lemma switches, which add ports, remain defines.
   - `tools/rtl_lint.py` holds the lint matrix as one table and runs it in parallel (`make rtl-lint`).
   - `model/gemmlet/rtl_params.py` is the one mapping from RTL build parameters to the model's
     `Params`; `flow/activity.py` uses it, and `test_config_params_match_rtl` checks every regression

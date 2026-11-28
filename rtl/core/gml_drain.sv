@@ -28,6 +28,7 @@ module gml_drain #(
     parameter int K_DEPTH   = 1,
     parameter bit CLK_GATE  = 1'b1,      // clock gate on the staging register (gml_cg)
     parameter int EPI_LANES = 0,         // epilogue values requantized per cycle (0 = none, else divides T)
+    parameter bit [4:0] FORMAL_CUT = 5'b0,  // formal only (gml_core): FCUT_CHAIN reserves MODE[12]
     localparam int H   = T / 2,
     localparam int W   = 2 * T * K_DEPTH,    // port width in bytes
     localparam int L2T = $clog2(T),
@@ -80,11 +81,7 @@ module gml_drain #(
 );
   localparam int RCW = L2T + 1;
   localparam int CWW = L2T - 1;
-`ifdef GML_FORMAL_NO_CHAIN
-  localparam bit NO_CHAIN = 1'b1;
-`else
-  localparam bit NO_CHAIN = (K_DEPTH > 1);
-`endif
+  localparam bit NO_CHAIN = FORMAL_CUT[gml_pkg::FCUT_CHAIN] || (K_DEPTH > 1);
   /* verilator lint_off UNUSEDSIGNAL */
   logic unused_rc_hi;
   assign unused_rc_hi = ^{rows_i[7:RCW], cols_i[7:RCW]};

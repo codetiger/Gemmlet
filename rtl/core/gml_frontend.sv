@@ -17,6 +17,7 @@ module gml_frontend #(
     parameter bit CLK_GATE   = 1'b1,    // one clock gate per CFG register (gml_cg)
     parameter bit EPI        = 1'b1,    // the epilogue is built (EPI_LANES > 0); else MODE[9], [10] reserved
     parameter bit LOAD_C     = 1'b1,    // 1: OP_LOAD_C (0xA) enabled; 0: reserved (ERR_OPCODE)
+    parameter bit [4:0] FORMAL_CUT = 5'b0, // formal only: gml_pkg::FCUT_* bits (gml_core); 0 in every build
     localparam int L2T       = $clog2(T),
     localparam int L2D       = $clog2(K_DEPTH),
     localparam int K_MASK    = 8 * K_DEPTH - 1,
@@ -142,40 +143,15 @@ module gml_frontend #(
   assign fe_last   = fe_r_le_t && fe_c_le_t;
 
   // MODE[8]: LOOP_T walks down tile columns (row index inner) instead of along tile rows.
-  // GML_FORMAL_NO_WALK (formal only, gml_core.sby ack_split): MODE[8] is reserved, so the walk never
-  // turns on; the other core proofs cover it.
-`ifdef GML_FORMAL_NO_WALK
-  localparam bit NO_WALK = 1'b1;
-`else
-  localparam bit NO_WALK = 1'b0;
-`endif
-  // MODE[9] (and with it MODE[10]) is reserved in a build without the epilogue (EPI = 0), and
-  // under GML_FORMAL_NO_EPI (formal only: the epilogue never runs; gml_core.sby epi proves the core
-  // with it).
-`ifdef GML_FORMAL_NO_EPI
-  localparam bit NO_EPI = 1'b1;
-`else
-  localparam bit NO_EPI = !EPI;
-`endif
-  // GML_FORMAL_NO_INT4 (formal only): MODE[11] is reserved, so B is never 4-bit; gml_core.sby int4
-  // proves the core with it.
-`ifdef GML_FORMAL_NO_INT4
-  localparam bit NO_INT4 = 1'b1;
-`else
-  localparam bit NO_INT4 = (K_DEPTH > 1);
-`endif
-  // GML_FORMAL_NO_CHAIN (formal only): MODE[12] is reserved in the non-chaining core proofs so
-  // their cone stays unchanged; gml_core.sby chain_bmc checks MODE[12] live alongside MODE[8..11].
-`ifdef GML_FORMAL_NO_CHAIN
-  localparam bit NO_CHAIN = 1'b1;
-`else
-  localparam bit NO_CHAIN = (K_DEPTH > 1);
-`endif
-`ifdef GML_FORMAL_NO_LOADC
-  localparam bit NO_LOADC = 1'b1;
-`else
+  // Reserved MODE bits: MODE[9] and MODE[10] in a build without the epilogue (EPI = 0), MODE[11]
+  // and MODE[12] at K_DEPTH = 2, OP_LOAD_C with LOAD_C = 0, and in a core proof the features its
+  // FORMAL_CUT names (gml_pkg::FCUT_*; gml_core.sby).
+  localparam bit NO_WALK  = FORMAL_CUT[gml_pkg::FCUT_WALK];
+  localparam bit NO_EPI   = FORMAL_CUT[gml_pkg::FCUT_EPI]   || !EPI;
+  localparam bit NO_INT4  = FORMAL_CUT[gml_pkg::FCUT_INT4]  || (K_DEPTH > 1);
+  localparam bit NO_CHAIN = FORMAL_CUT[gml_pkg::FCUT_CHAIN] || (K_DEPTH > 1);
   localparam bit NO_LOADC = !LOAD_C;
-`endif
+  localparam bit V10_ERR  = FORMAL_CUT[gml_pkg::FCUT_DEADLOCK];
   // first reserved MODE bit: with NO_INT4 / NO_CHAIN the excluded mode bits sit in the single-range
   // check (imm[31:RSVD_LSB] != 0; gml_core.sby split converges with it)
   localparam int RSVD_LSB = NO_INT4  ? gml_pkg::MODE_B_INT4 :
@@ -216,32 +192,20 @@ module gml_frontend #(
     case (op)
       gml_pkg::OP_CFG:                                          stall = !queues_idle_i;
       gml_pkg::OP_ZERO_C, gml_pkg::OP_VOUTER, gml_pkg::OP_SWAP_C: stall = macq_full_i;
-`ifndef GML_FORMAL_NO_LOADC
       gml_pkg::OP_LOAD_C:                                       stall = !NO_LOADC && macq_full_i;
-`endif
       gml_pkg::OP_STREAM_A:                                     stall = scmd_a_full_i;
       gml_pkg::OP_STREAM_B:                                     stall = scmd_b_full_i;
       default:                                                 stall = 1'b0;
     endcase
   end
   assign exec = run_i && !fence_q && !stall;
-  // GML_FORMAL_NO_DEADLOCK (formal only; gml_core.sby deadlock_bmc checks the full rules): narrowed
+  // V10_ERR (formal only, FCUT_DEADLOCK; gml_core.sby deadlock_bmc checks the full rules): narrowed
   // error rules, whose structure the unbounded core proofs converge with: gml_core's ERR_OPERAND
   // starvation check sees only a full MAC queue, and SWAP_C with M or N = 0 is not an error.
-`ifdef GML_FORMAL_NO_DEADLOCK
-`ifdef GML_FORMAL_NO_LOADC
   assign stall_o      = run_i && !fence_q &&
-                        (op == gml_pkg::OP_ZERO_C || op == gml_pkg::OP_VOUTER || op == gml_pkg::OP_SWAP_C) &&
-                        macq_full_i;
-`else
-  assign stall_o      = run_i && !fence_q &&
-                        (op == gml_pkg::OP_ZERO_C || op == gml_pkg::OP_VOUTER || op == gml_pkg::OP_SWAP_C ||
-                         (!NO_LOADC && op == gml_pkg::OP_LOAD_C)) &&
-                        macq_full_i;
-`endif
-`else
-  assign stall_o      = run_i && !fence_q && stall;
-`endif
+                        (V10_ERR ? ((op == gml_pkg::OP_ZERO_C || op == gml_pkg::OP_VOUTER || op == gml_pkg::OP_SWAP_C ||
+                                     (!NO_LOADC && op == gml_pkg::OP_LOAD_C)) && macq_full_i)
+                                 : stall);
 
   // ---------------------------------------------------------------- next state
   logic [PCW-1:0] pc_n;
@@ -394,13 +358,10 @@ module gml_frontend #(
         gml_pkg::OP_SWAP_C: begin
           if (arg != 4'h0) begin
             err = 1'b1; err_code = gml_pkg::ERR_OPCODE;
-`ifdef GML_FORMAL_NO_DEADLOCK
-          end else if (m != 32'd0 && n != 32'd0 && !chain_c &&
-                       cfg_q[gml_pkg::CFG_C_LD] < (cfg_q[gml_pkg::CFG_MODE][gml_pkg::MODE_OUT_INT8] ? n : (n << 2))) begin
-`else
-          end else if (m == 32'd0 || n == 32'd0 ||       // no tile to drain
-                       (!chain_c && cfg_q[gml_pkg::CFG_C_LD] < (cfg_q[gml_pkg::CFG_MODE][gml_pkg::MODE_OUT_INT8] ? n : (n << 2)))) begin
-`endif
+          end else if (V10_ERR ? (m != 32'd0 && n != 32'd0 && !chain_c &&
+                                  cfg_q[gml_pkg::CFG_C_LD] < (cfg_q[gml_pkg::CFG_MODE][gml_pkg::MODE_OUT_INT8] ? n : (n << 2)))
+                               : (m == 32'd0 || n == 32'd0 ||       // no tile to drain
+                                  (!chain_c && cfg_q[gml_pkg::CFG_C_LD] < (cfg_q[gml_pkg::CFG_MODE][gml_pkg::MODE_OUT_INT8] ? n : (n << 2))))) begin
             err = 1'b1; err_code = gml_pkg::ERR_CFG_VAL;
           end else begin
             macq_push_o        = !err;
@@ -414,15 +375,11 @@ module gml_frontend #(
             macq_data_o.cols   = fe_c_ge_t ? 8'(T) : 8'(n_lo);
           end
         end
-`ifndef GML_FORMAL_NO_LOADC
         gml_pkg::OP_LOAD_C: begin
           if (NO_LOADC || arg != 4'h0) begin
             err = 1'b1; err_code = gml_pkg::ERR_OPCODE;
-`ifdef GML_FORMAL_NO_DEADLOCK
-          end else if (chain_c || (m != 32'd0 && n != 32'd0 && cfg_q[gml_pkg::CFG_C_LD] < (n << 2))) begin
-`else
-          end else if (m == 32'd0 || n == 32'd0 || chain_c || cfg_q[gml_pkg::CFG_C_LD] < (n << 2)) begin
-`endif
+          end else if (V10_ERR ? (chain_c || (m != 32'd0 && n != 32'd0 && cfg_q[gml_pkg::CFG_C_LD] < (n << 2)))
+                               : (m == 32'd0 || n == 32'd0 || chain_c || cfg_q[gml_pkg::CFG_C_LD] < (n << 2))) begin
             err = 1'b1; err_code = gml_pkg::ERR_CFG_VAL;
           end else begin
             macq_push_o        = !err;
@@ -433,7 +390,6 @@ module gml_frontend #(
             macq_data_o.cols   = fe_c_ge_t ? 8'(T) : 8'(n_lo);
           end
         end
-`endif
         gml_pkg::OP_LOOP_K, gml_pkg::OP_LOOP_T: begin
           if (loop_is_t)
             loop_count = (m == 0 || n == 0) ? 32'd0 : 32'd1;   // LOOP_T ends on the last tile

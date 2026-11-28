@@ -27,6 +27,7 @@ module gml_core #(
     parameter int EPI_LANES   = 0,     // TFLite epilogue values requantized per cycle (MODE[9], gml_drain);
                                        // 0: no epilogue (MODE[9], MODE[10] reserved)
     parameter bit LOAD_C      = 1'b1,  // 1: OP_LOAD_C (0xA, C += A*B) enabled; 0: reserved
+    parameter bit [4:0] FORMAL_CUT = 5'b0,  // formal only: gml_pkg::FCUT_* bits; 0 in every build
     localparam int H   = T / 2,
     localparam int L2T = $clog2(T),
     localparam int RCW = L2T + 1,
@@ -97,7 +98,8 @@ module gml_core #(
   logic [$clog2(2 * FIFO_DEPTH + gml_pkg::EPI_WORDS + 1)-1:0] f_ta, f_tb, f_te;
   logic [$clog2(FIFO_DEPTH + 1)-1:0] f_cred_a, f_cred_b;
 `endif
-  gml_frontend #(.T(T), .K_DEPTH(K_DEPTH), .PROG_BYTES(PROG_BYTES), .CLK_GATE(CLK_GATE), .EPI(EPI), .LOAD_C(LOAD_C)) u_fe (
+  gml_frontend #(.T(T), .K_DEPTH(K_DEPTH), .PROG_BYTES(PROG_BYTES), .CLK_GATE(CLK_GATE), .EPI(EPI), .LOAD_C(LOAD_C),
+                 .FORMAL_CUT(FORMAL_CUT)) u_fe (
       .clk_i, .rst_ni, .test_en_i, .start_i(clear), .cfg_clear_i(start), .run_i(running_q), .prog_i,
       .queues_idle_i(queues_idle),
       .macq_full_i(macq_full), .scmd_a_full_i(scmd_a_full), .scmd_b_full_i(scmd_b_full),
@@ -170,21 +172,10 @@ module gml_core #(
   /* verilator lint_on PINCONNECTEMPTY */
 
   // ---------------------------------------------------------------- MAC unit control
-`ifdef GML_FORMAL_NO_INT4
-  localparam bit NO_INT4 = 1'b1;
-`else
-  localparam bit NO_INT4 = (K_DEPTH > 1);
-`endif
-`ifdef GML_FORMAL_NO_CHAIN
-  localparam bit NO_CHAIN = 1'b1;
-`else
-  localparam bit NO_CHAIN = (K_DEPTH > 1);
-`endif
-`ifdef GML_FORMAL_NO_LOADC
-  localparam bit NO_LOADC = 1'b1;
-`else
+  localparam bit NO_INT4  = FORMAL_CUT[gml_pkg::FCUT_INT4]  || (K_DEPTH > 1);
+  localparam bit NO_CHAIN = FORMAL_CUT[gml_pkg::FCUT_CHAIN] || (K_DEPTH > 1);
   localparam bit NO_LOADC = !LOAD_C;
-`endif
+  localparam bit V10_ERR  = FORMAL_CUT[gml_pkg::FCUT_DEADLOCK];
   logic b4, qbh_q;
   assign b4 = !NO_INT4 && mode[gml_pkg::MODE_B_INT4];
   function automatic logic [VB-1:0] unpack4(input logic [VB/2-1:0] x, input logic sgn);
@@ -558,7 +549,8 @@ module gml_core #(
 
   // ---------------------------------------------------------------- drain
   logic wr_pending, wr_fire, drain_align_err;
-  gml_drain #(.T(T), .K_DEPTH(K_DEPTH), .CLK_GATE(CLK_GATE), .EPI_LANES(EPI_LANES)) u_drain (
+  gml_drain #(.T(T), .K_DEPTH(K_DEPTH), .CLK_GATE(CLK_GATE), .EPI_LANES(EPI_LANES),
+              .FORMAL_CUT(FORMAL_CUT)) u_drain (
       .clk_i, .rst_ni, .clear_i(clear), .test_en_i,
       .start_i(is_swap), .start_bank_i(active_q), .c_addr_i(e0.c_addr),
       .rows_i(e0.rows), .cols_i(e0.cols), .c_ld_i(c_ld),
@@ -619,7 +611,7 @@ module gml_core #(
   logic st_busy_a, st_busy_b, st_quiet;
   gml_stream #(.T(T), .K_DEPTH(K_DEPTH), .FIFO_DEPTH(FIFO_DEPTH), .SCMD_DEPTH(SCMD_DEPTH),
               .SHARED_PORT(SHARED_PORT), .CLK_GATE(CLK_GATE), .EPI(EPI), .LOAD_C(LOAD_C),
-              .PANEL_BYTES(PANEL_BYTES)) u_stream (
+              .PANEL_BYTES(PANEL_BYTES), .FORMAL_CUT(FORMAL_CUT)) u_stream (
       .clk_i, .rst_ni, .clear_i(clear), .test_en_i, .run_i(running_q), .swap_i(wc),
       .epi_req_i(fetch_left_q != '0), .epi_addr_i(fetch_addr_q), .epi_fire_o(epi_fire), .epi_rvalid_o(epi_rvalid),
       .ldc_req_i(ldc_req), .ldc_addr_i(ldc_addr), .ldc_fire_o(ldc_fire), .ldc_rvalid_o(ldc_rvalid),
@@ -666,13 +658,10 @@ module gml_core #(
         err_now = 1'b1; err_now_code = gml_pkg::ERR_ALIGN;
       end else if (fence && mac_done && !drop_busy && (!stream_idle || qa_cnt != '0 || qb_cnt != '0)) begin
         err_now = 1'b1; err_now_code = gml_pkg::ERR_OPERAND;
-`ifdef GML_FORMAL_NO_DEADLOCK
-      end else if ((fence || fe_stall) && stream_idle && !b1_q && !mac_start && !ldc_busy_next && !drain_act_next
-                   && (wr_out_n == '0) && mc_has && (mc_kind == gml_pkg::MC_MAC) && !mac_ops_ok) begin
-`else
-      end else if (stuck && !b1_q && !mac_start && !drain_act_next && (wr_out_n == '0)
-                   && (mc_has ? ((fence || fe_stall) && mc_kind == gml_pkg::MC_MAC && !mac_ops_ok) : fe_stall)) begin
-`endif
+      end else if (V10_ERR ? ((fence || fe_stall) && stream_idle && !b1_q && !mac_start && !ldc_busy_next && !drain_act_next
+                              && (wr_out_n == '0) && mc_has && (mc_kind == gml_pkg::MC_MAC) && !mac_ops_ok)
+                           : (stuck && !b1_q && !mac_start && !drain_act_next && (wr_out_n == '0)
+                              && (mc_has ? ((fence || fe_stall) && mc_kind == gml_pkg::MC_MAC && !mac_ops_ok) : fe_stall))) begin
         err_now = 1'b1; err_now_code = gml_pkg::ERR_OPERAND;
       end
     end

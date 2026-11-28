@@ -27,6 +27,13 @@ module gml_core_env #(
     parameter bit  KERNEL      = 1'b0,
     parameter bit  WR_ACK      = 1'b0,       // 1: writes complete at a free wr_done_i (any latency)
     parameter int  PANEL_BYTES = 0,          // A panel buffer (spec 10.9): its control is in the cone
+    parameter bit  LOAD_C      = 1'b1,       // 0: OP_LOAD_C reserved (the tasks other than loadc_bmc)
+    // features the task reserves (gml_core FORMAL_CUT, gml_pkg::FCUT_*)
+    parameter bit  CUT_WALK     = 1'b0,      // MODE[8]
+    parameter bit  CUT_EPI      = 1'b0,      // MODE[9], MODE[10]
+    parameter bit  CUT_INT4     = 1'b0,      // MODE[11]
+    parameter bit  CUT_CHAIN    = 1'b0,      // MODE[12]
+    parameter bit  CUT_DEADLOCK = 1'b0,      // the v1.1 deadlock error rules (v1.0 rules instead)
     localparam int W  = 2 * T,
     localparam int VB = W * 8
 ) (
@@ -66,7 +73,10 @@ module gml_core_env #(
   gml_core #(.T(T), .BANKS(BANKS), .FIFO_DEPTH(FIFO_DEPTH), .MACQ_DEPTH(MACQ_DEPTH), .SCMD_DEPTH(SCMD_DEPTH),
             .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES),
             .CLK_GATE(1'b0), .WR_ACK(WR_ACK), .WR_OUT_MAX(3),
-            .PANEL_BYTES(PANEL_BYTES), .EPI_LANES(T / 2)) dut (
+            .PANEL_BYTES(PANEL_BYTES), .EPI_LANES(T / 2), .LOAD_C(LOAD_C),
+            .FORMAL_CUT((5'(CUT_WALK) << gml_pkg::FCUT_WALK) | (5'(CUT_EPI) << gml_pkg::FCUT_EPI) |
+                        (5'(CUT_INT4) << gml_pkg::FCUT_INT4) | (5'(CUT_CHAIN) << gml_pkg::FCUT_CHAIN) |
+                        (5'(CUT_DEADLOCK) << gml_pkg::FCUT_DEADLOCK))) dut (
       .clk_i, .rst_ni, .test_en_i(1'b0), .start_i, .abort_i, .prog_i(prog),
       .clear_o(), .busy_o(busy), .pending_o(),
       .done_o(done), .error_o(error), .err_code_o(err_code), .cfg_o(cfg),

@@ -45,6 +45,16 @@ package gml_pkg;
   localparam int MODE_CHAIN_C   = 12;  // 1: write int8 C in next layer's A-panel order (needs MODE_OUT_INT8)
   localparam int MODE_RSVD_LSB  = 13;  // MODE[31:13] reserved (ERR_CFG_VAL)
 
+  // ---- formal-only feature cuts (gml_core FORMAL_CUT, 0 in every build) ----
+  // A set bit reserves a feature in a core proof whose PDR does not converge with it live; other
+  // tasks of verif/formal/gml_core.sby prove the core with it (spec 11.1).
+  localparam int FCUT_WALK     = 0;   // MODE[8] reserved
+  localparam int FCUT_EPI      = 1;   // MODE[9], MODE[10] reserved; read tags without parameter slots
+  localparam int FCUT_INT4     = 2;   // MODE[11] reserved
+  localparam int FCUT_CHAIN    = 3;   // MODE[12] reserved
+  localparam int FCUT_DEADLOCK = 4;   // v1.0 error rules: ERR_OPERAND only on a full MAC queue, and
+                                      // SWAP_C with M or N = 0 is not an error
+
   // ---- error codes (STATUS.err_code; the full list of causes is in spec 6.4) ----
   localparam logic [3:0] ERR_NONE      = 4'd0;
   localparam logic [3:0] ERR_OPCODE    = 4'd1;  // undefined opcode or non-zero reserved argument bits
