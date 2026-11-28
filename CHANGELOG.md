@@ -20,8 +20,7 @@ depthwise conv, ratified RISC-V `Zicbom` cache hooks + `CBLAS` / `CMSIS-NN` / `T
 standard EDA/IP packaging (`SystemRDL 2.0`, `CMSIS-SVD`, IEEE 1685 `IP-XACT`, `DeviceTree`, `FuseSoC`,
 `Bender`), unbounded epilogue formal verification, same-flow TU Wien `Vicuna` RVV 1.0 (`Zve32x`)
 physical-design comparison, Tang Nano 20K `92 KiB` BSRAM (`31.5 MHz` rPLL) full DS-CNN & ResNet-8
-hardware runs. The single-commit native ORFS `d0e5b3c13` post-route records for this release are
-being produced (see below) and are not yet part of `flow/records/`.
+hardware runs, and 28 single-commit native ORFS `d0e5b3c13` post-route records (`9cd0d99`).
 
 ### Added
 
@@ -78,8 +77,17 @@ being produced (see below) and are not yet part of `flow/records/`.
   - **Tang Nano 20K `92 KiB` BSRAM & `31.5 MHz` rPLL bring-up (`fpga/tangnano20k/`):** full MLPerf Tiny
     DS-CNN (`201,200` core cycles) and ResNet-8 (`894,331` core cycles) bit-exact on hardware with
     `EPI_LANES = 2` and `LOAD_C = 1`.
-  - **Pending: single-commit native ORFS `d0e5b3c13` post-route records (`flow/records/`),** 14 on
-    `sky130hd` and 14 on `asap7`, and the `v0.3.0` layout lock (`flow/LAYOUT_LOCK.json`).
+  - **28 single-commit native ORFS `d0e5b3c13` post-route records (`flow/records/`, RTL `9cd0d99`),**
+    14 on `sky130hd` and 14 on `asap7` (zero DRC errors, positive setup and hold slack on every run),
+    adding `t8_d2`, `t8_mac1`, `t8_mac3`, `t8_mcu`, `t8_mcu_mac1`, `t4_mcu` and `t8_panel1k` to the
+    v0.2 profiles. The lean `t8_cpa` keeps v0.2's clocks with more slack (`108.0 MHz` on sky130hd,
+    `1,030.3 MHz` on ASAP7) at the same area (`0.688 mm²`, `10,298 µm²`, `+0.9%` on ASAP7) and
+    `+0.7%` / `+2.0%` geometric-mean energy per MAC; the profiles with `LOAD_C = 1` (`t8_epi2`,
+    `t8_epi4`, `t8_axi`) pay `10–17%` more cell area and `11–18%` more geometric-mean energy per MAC than in v0.2.
+    sky130hd `t8_mac1` (13 ns), `t8_axi` (11 ns, 30%) and `t8_d2` (33%) and ASAP7 `t8_axi` (1,100 ps)
+    run at the clock or utilization they close. The routed sky130hd `t8_cpa` netlist replays
+    bit-exact at gate level; zero-delay gate activity is within `−0.4%` / `−4.9%` of the RTL-activity
+    power, an SDF-derived glitch estimate `+21.7%` / `+11.1%` (`gemm64` / `fcae_fc640_128`).
 
 ### Fixed
 
