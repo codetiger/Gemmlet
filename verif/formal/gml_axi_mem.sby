@@ -65,7 +65,7 @@ ids_prove: abc pdr
 ids_cover: smtbmc yices
 
 [script]
-read_verilog -sv -formal -DGML_FORMAL_CORE -DGML_FORMAL_FIFO_INV gml_icg.sv gml_cg.sv gml_fifo.sv gml_axi_mem.sv gml_axi_mem_env.sv
+read_verilog -sv -formal -DGML_FORMAL_CORE -DGML_FORMAL_FIFO_INV gml_icg.sv gml_cg.sv gml_fifo.sv gml_axi_rd.sv gml_axi_wr.sv gml_axi_narrow.sv gml_axi_mem.sv gml_axi_mem_env.sv
 narrow_prove: chparam -set AXI_DATA_W 16 gml_axi_mem_env
 wburst_prove: chparam -set WR_BURST_BEATS 2 gml_axi_mem_env
 wburst_ids_prove: chparam -set BURST_BEATS 2 -set WR_BURST_BEATS 2 -set LINES 2 -set WR_IDS 2 -set CHECK_RDATA 0 gml_axi_mem_env
@@ -88,5 +88,8 @@ setundef -anyseq
 ../../rtl/common/gml_icg.sv
 ../../rtl/common/gml_cg.sv
 ../../rtl/common/gml_fifo.sv
+../../rtl/adapters/gml_axi_rd.sv
+../../rtl/adapters/gml_axi_wr.sv
+../../rtl/adapters/gml_axi_narrow.sv
 ../../rtl/adapters/gml_axi_mem.sv
 gml_axi_mem_env.sv

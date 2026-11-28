@@ -48,6 +48,8 @@ and an OR into its register read data.
 - **Regression:** 4,197 cases in 72 configurations (`t8_acc_csa`, `t8_mac1_csa_shared` and
   `t8_d2_csa_shared` retired; `t8_chain_epi` and `t8_mac3` now build the plain adder).
 - **Tooling and docs:**
+  - `gml_axi_mem.sv` is split into its read channel (`gml_axi_rd.sv`), write channel (`gml_axi_wr.sv`)
+    and narrow-bus stage (`gml_axi_narrow.sv`) (`gml_axi_mem` 886 → 265 lines). Logic unchanged.
   - `gml_core.sv` is split: the `OP_LOAD_C` row writer is `rtl/core/gml_ldc.sv` and the epilogue
     parameter fetch `rtl/core/gml_epi_fetch.sv` (`gml_core` 810 → 719 lines). Logic unchanged.
   - `tools/netlist_equiv.py` keeps every public wire name, so a net that a new module boundary
@@ -68,7 +70,7 @@ and an OR into its register read data.
   - The spec names the *cycle reference* (the `gml_top` defaults) and the *PPA reference* queues; the
     error codes are a table, the long §10 design-choice paragraphs are split into labelled parts, and
     §7.1's silicon comparison points to `docs/benchmarks.md`.
-- **Fixed:** `tools/ui/build_ui_data.py` read the model's removed carry array; the T = 16 post-route clock in the spec and integration guide (779 MHz, not the v0.2 figure
+- **Fixed:** `fpga/tangnano20k/board.py`'s AXI build listed its adapter files by hand and lacked `gml_attr_regs`; `tools/ui/build_ui_data.py` read the model's removed carry array; the T = 16 post-route clock in the spec and integration guide (779 MHz, not the v0.2 figure
   775 MHz); stale error-code comments in `gml_pkg`; the `t8_edge_cases` count in `verif/README.md`.
 
 ## [v0.3.0] — 2026-11-26

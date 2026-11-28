@@ -23,6 +23,9 @@ rtl/adapters/gml_apb_regs.sv
 rtl/adapters/gml_top_apb.sv
 rtl/adapters/gml_obi_mem.sv
 rtl/adapters/gml_top_obi.sv
+rtl/adapters/gml_axi_rd.sv
+rtl/adapters/gml_axi_wr.sv
+rtl/adapters/gml_axi_narrow.sv
 rtl/adapters/gml_axi_mem.sv
 rtl/adapters/gml_attr_regs.sv
 rtl/adapters/gml_top_axi.sv

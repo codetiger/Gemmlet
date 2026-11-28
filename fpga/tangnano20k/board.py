@@ -29,7 +29,8 @@ COMMON = ["rtl/core/gml_pkg.sv", "rtl/common/gml_icg.sv", "rtl/common/gml_cg.sv"
 CORE = [f for f in (ROOT / "rtl" / "files.f").read_text().split() if not f.startswith("rtl/adapters/")]
 BOARD_SRC = ["fpga/tangnano20k/rtl/gmlb_uart.sv", "fpga/tangnano20k/rtl/gmlb_bridge.sv",
              "fpga/tangnano20k/rtl/gmlb_board.sv"]
-AXI_CORE = CORE + [f"rtl/adapters/{m}.sv" for m in ("gml_axil_regs", "gml_top_axil", "gml_axi_mem", "gml_top_axi")]
+AXI_CORE = CORE + [f"rtl/adapters/{m}.sv" for m in ("gml_axil_regs", "gml_top_axil", "gml_attr_regs", "gml_axi_rd",
+                                                     "gml_axi_wr", "gml_axi_narrow", "gml_axi_mem", "gml_top_axi")]
 AXI_SRC = ["fpga/tangnano20k/rtl/gmlb_uart.sv", "fpga/tangnano20k/rtl/gmlb_bridge.sv",
            "fpga/tangnano20k/rtl/gmlb_sdram.sv", "fpga/tangnano20k/rtl/gmlb_axi_sdram.sv",
            "fpga/tangnano20k/rtl/gmlb_axi_board.sv"]
