@@ -89,15 +89,19 @@ PERIOD_OVERRIDE = {
     # D14 netlist (transposed chaining, LOAD_C = 0 in the lean builds): v0.2's clocks first; a config
     # that misses goes back to the period the D13 netlist closed at (decisions D13, D14)
     ("asap7", "t16_cpa"):     1350,
-    ("asap7", "t8_axi"):      1050,
+    ("asap7", "t8_axi"):      1100,   # D14: 1,050 missed by 27.8 ps (repair-limited, -59 ps at GRT)
     ("asap7", "t8_mac3"):     930,
     # MAC_PIPE = 1: MODE -> 9x9 multiply -> accumulate in one cycle (D13 netlist: asap7 closed
     # 1,400 ps; sky130hd t8_mac1 13 ns, t8_mcu_mac1 12.5 ns; 10 ns misses by 1.8-2.8 ns)
     ("asap7", "t8_mcu_mac1"): 1350,
-    ("sky130hd", "t8_mac1"):     12,
+    ("sky130hd", "t8_mac1"):     13,   # D14: 12 ns missed by 0.59 ns
     ("sky130hd", "t8_mcu_mac1"): 12,
+    ("sky130hd", "t8_axi"):      11,   # D14: 55%/10 ns failed detailed route (DRT-0206); D13 11 ns at 30%
 }
-UTIL_OVERRIDE = {}
+UTIL_OVERRIDE = {
+    ("sky130hd", "t8_axi"): 30,
+    ("sky130hd", "t8_d2"):  33,   # D14: 55% stalled in detailed route (~1,260 violations); D13 closed at 33%
+}
 # Extra ORFS variables for one reference run, on top of the platform's `extra`. t8_axi, t8_epi4 and
 # t8_d2, the widest/most congested T = 8 builds, lose 0.36-0.53 ns of setup slack in detailed route
 # (sky130hd, after global route), more than the platform's 0.5 ns repair margin covers, so their
