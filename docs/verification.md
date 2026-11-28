@@ -100,15 +100,14 @@ Fmax counts every setup check, clock-gating checks included. Configurations that
 ## 5. What is not covered yet
 
 - **Simulation coverage.** `make rtl-coverage` (the manually dispatched `nightly.yml` workflow, artifact `rtl-coverage`) reruns the
-  regression with Verilator line and toggle coverage across all 72 configurations: **96.3% of line
-  points (`659/684`)** and **88.6% of toggle points** under `rtl/` are hit (2026-11-28). Of the 25
-  missed line points, 20 cannot be reached: `CLK_GATE` arms of gated register writes in builds that only
-  run with gating on (the `MAC_PIPE = 3` stage and, at v0.3.0, the `T >= 16` product-register split), defensive
-  `reg_gnt_i`/`default` arms in the APB, RoCC and CV-X-IF adapters against `gml_regs`, which always
-  grants in one cycle, the `else` of `gml_drain`'s `produce_row` test inside `stg_load` (the same signal),
-  and `gml_frontend`'s `cfg_live` constant function (evaluated at elaboration). Four are reachable and
-  untested: byte-enable-masked writes to `ADDR_HI` (`gml_regs.sv`), `MEM_ATTR` and `MEM_USER`
-  (`gml_attr_regs.sv`). Coverage-guided program fuzzing (`tools/fuzz_cov.py`, `model/tests/test_fuzz_cov.py`) hits
+  regression with Verilator line and toggle coverage across all 72 configurations: **97.1% of line
+  points (`663/683`)** and **88.1% of toggle points** under `rtl/` are hit (2026-11-28). Of the 20
+  missed line points, 19 cannot be reached: the `CLK_GATE` arm of the `MAC_PIPE = 3` stage's gated
+  register write (that build only runs with gating on), defensive `reg_gnt_i`/`reg_rvalid_i`/`default`
+  arms in the APB, RoCC and CV-X-IF adapters against `gml_regs`, which always grants in one cycle,
+  the `else` of `gml_drain`'s `produce_row` test inside `stg_load` (the same signal), and
+  `gml_frontend`'s `cfg_live` constant function (evaluated at elaboration). One is reachable and
+  untested: a `MEM_ATTR` write with byte lane 1 enabled (`gml_attr_regs.sv`). Coverage-guided program fuzzing (`tools/fuzz_cov.py`, `model/tests/test_fuzz_cov.py`) hits
   every opcode, error code, `MODE[8..12]`, `LOAD_C`, `K_DEPTH`, `MAC_PIPE = 1/2/3`, and `BANKS = 1/2`
   combination. Branch and expression coverage are not collected, and coverage is a report, not a gate.
 - **Post-silicon ASIC.** There is no fabricated ASIC test chip (`T = 4` with `92 KiB` BSRAM,

@@ -49,7 +49,7 @@ and an OR into its register read data.
   `t8_d2_csa_shared` retired; `t8_chain_epi` and `t8_mac3` now build the plain adder).
 - **Tooling and docs:**
   - `gml_axi_mem.sv` is split into its read channel (`gml_axi_rd.sv`), write channel (`gml_axi_wr.sv`)
-    and narrow-bus stage (`gml_axi_narrow.sv`) (`gml_axi_mem` 886 → 265 lines). Logic unchanged.
+    and narrow-bus stage (`gml_axi_narrow.sv`) (`gml_axi_mem` 886 → 263 lines). Logic unchanged.
   - `gml_core.sv` is split: the `OP_LOAD_C` row writer is `rtl/core/gml_ldc.sv` and the epilogue
     parameter fetch `rtl/core/gml_epi_fetch.sv` (`gml_core` 810 → 719 lines). Logic unchanged.
   - `tools/netlist_equiv.py` keeps every public wire name, so a net that a new module boundary
