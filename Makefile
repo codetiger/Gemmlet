@@ -33,6 +33,7 @@ spdx-check:
 	$(PYTHON) tools/check_spdx.py
 	$(PYTHON) tools/check_version.py
 	$(PYTHON) tools/check_packaging.py
+	$(PYTHON) tools/check_isa.py
 
 model-results:
 	$(PYTHON) bench/model/bench.py > /dev/null && $(PYTHON) bench/model/dse.py > /dev/null

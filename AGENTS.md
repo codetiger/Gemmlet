@@ -48,7 +48,7 @@ make                  # model-test, sw-test, e2e-test, spdx-check, lock-check, d
 make model-test       # model pytest suite
 make sw-test          # C driver against the model
 make e2e-test         # DS-CNN and ResNet-8 end to end on the model, bit-exact against TFLite (bench/e2e, ~20 s)
-make spdx-check       # every checked-in source/config file has an SPDX header, synced version & IP packaging
+make spdx-check       # every checked-in source/config file has an SPDX header, synced version & IP packaging, ISA constants in gml_pkg.sv / gml.c / gml.h equal isa.py (tools/check_isa.py)
 make model-results    # regenerate bench/model/results.md, bench/model/dse.md and bench/e2e/results.md
 make rtl-lint         # the Yosys subset check, then tools/rtl_lint.py: verilator -Wall in 19 configurations + 6 adapter tops + burst/narrow/user AXI + all 7 tops under `GML_NO_PORT_DEFAULTS` + Yosys elaboration, in parallel (all must be warning-free; one table, `-k` to select)
 make rtl-test         # cocotb regression, 4,197 cases in 72 configurations (~320 s); builds go to build/rtl/<config>/
