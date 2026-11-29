@@ -28,7 +28,8 @@ and an OR into its register read data.
   - The internal modules (`rtl/core`, `rtl/common`) no longer default `test_en_i`; the tops and adapter
     building blocks keep their port defaults.
   - The model accumulates with 32-bit wrapping adds instead of 3:2 carry-save reduction (same values,
-    1.3× faster).
+    1.3× faster), and computes all of a beat's quadrant products in one numpy operation (about 2× faster
+    again; every generated result is byte-identical).
   - The `GML_FORMAL_CORE` copy of the epilogue parameter fetch is gone (every formal task builds the
     epilogue, so it was identical).
 - **Added:** `make equiv` (`tools/netlist_equiv.py`), `make gate` (the CI jobs except the long proofs,

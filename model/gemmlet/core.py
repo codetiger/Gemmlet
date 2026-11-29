@@ -304,6 +304,7 @@ class GemmletCore:
         self.T, self.W = self.p.tile, int(self.p.port_bytes)
         self.h = self.T // 2
         self.D = self.p.k_depth
+        self._plans = {}                   # do_beat operand indices per shape (r, c, d)
         self.trace = trace
         self.cfg = [0] * isa.NUM_CFG
         self.cycle = 0
@@ -600,6 +601,37 @@ class GemmletCore:
     def _ext(self, raw: np.ndarray, signed: bool) -> np.ndarray:
         return (raw.view(np.int8) if signed else raw).astype(np.int64)  # 9-bit extended operand
 
+    def _beat_plan(self, r: int, c: int, d: int):
+        """Operand byte indices of beat 0 for one shape, and which products each accumulator
+        quadrant adds. Row q of `ia` / `ib` is the T/2 A / B bytes of (depth plane dd, quadrant
+        qi, qj); a later beat adds beat * d * r (A) or beat * d * c (B). Cached per shape."""
+        key = (r, c, d)
+        plan = self._plans.get(key)
+        if plan is None:
+            T, h = self.T, self.h
+            d1 = d // self.D                       # the D = 1 depth of this shape
+            ia, ib, dest = [], [], defaultdict(list)
+            for dd in range(self.D):               # k-depth D: D consecutive D = 1 beats, one update
+                for qi in (0, 1):
+                    for qj in (0, 1):
+                        rb = qi if r == T else 0
+                        cb = qj if c == T else 0
+                        off = (qi if r == h else 0) * (2 if c == h else 1) + (qj if c == h else 0)
+                        kk = dd * d1 + off
+                        dest[(rb, cb)].append(len(ia))
+                        ia.append(kk * r + h * rb + np.arange(h))
+                        ib.append(kk * c + h * cb + np.arange(h))
+            # member[2 * rb + cb, q] = 1 when product q adds into accumulator quadrant (rb, cb)
+            member = np.zeros((4, len(ia)), np.int64)
+            for (rb, cb), rows in dest.items():
+                assert len(rows) <= HW_CELL_ARITY[(rb, cb)] * self.D, f"cell arity exceeded in quadrant {(rb, cb)}"
+                # the arity is the same at every beat of the shape, so record it once per run
+                self.stats.max_cell_arity[(rb, cb)] = max(self.stats.max_cell_arity[(rb, cb)], len(rows))
+                member[2 * rb + cb, rows] = 1
+            plan = (np.array(ia), np.array(ib), member)
+            self._plans[key] = plan
+        return plan
+
     def do_beat(self):
         cur = self.cur
         r, c, d, h, T = cur["r"], cur["c"], cur["d"], self.h, self.T
@@ -607,30 +639,18 @@ class GemmletCore:
         a = self._ext(cur["a"], bool(mode & isa.MODE_A_SIGNED))
         b_raw = unpack4(cur["b"], bool(mode & isa.MODE_B_SIGNED)) if self.b_int4 else cur["b"]
         b = self._ext(b_raw, bool(mode & isa.MODE_B_SIGNED))
-        base = cur["beat"] * d
-        d1 = d // self.D                       # the D = 1 depth of this shape
-        dest = defaultdict(list)
-        for dd in range(self.D):               # k-depth D: D consecutive D = 1 beats, one update
-            for qi in (0, 1):
-                for qj in (0, 1):
-                    rb = qi if r == T else 0
-                    cb = qj if c == T else 0
-                    off = (qi if r == h else 0) * (2 if c == h else 1) + (qj if c == h else 0)
-                    kk = base + dd * d1 + off
-                    ah = a[kk * r + h * rb: kk * r + h * rb + h]       # quadrant's T/2 A bytes
-                    bh = b[kk * c + h * cb: kk * c + h * cb + h]       # quadrant's T/2 B bytes
-                    prod = np.outer(ah, bh)
-                    assert np.all(np.abs(prod) < (1 << 17)), "product exceeds 17-bit signed"
-                    dest[(rb, cb)].append((prod & 0xFFFFFFFF).astype(np.uint32))
+        ia, ib, member = self._beat_plan(r, c, d)
+        # every (depth plane, quadrant) product of this beat at once: row q holds the quadrant's
+        # T/2 A bytes and T/2 B bytes, and prod[q] is their 9x9-bit outer product
+        prod = a[ia + cur["beat"] * d * r][:, :, None] * b[ib + cur["beat"] * d * c][:, None, :]
+        assert np.all(np.abs(prod) < (1 << 17)), "product exceeds 17-bit signed"
+        # each cell's products (at most its quadrant's arity), summed per quadrant and laid out
+        # as the T x T tile; a quadrant no product targets adds 0
+        add = (member @ prod.reshape(len(ia), h * h)).reshape(2, 2, h, h).transpose(0, 2, 1, 3)
         bank = self.active
-        for (rb, cb), prods in dest.items():
-            assert len(prods) <= HW_CELL_ARITY[(rb, cb)] * self.D, f"cell arity exceeded in quadrant {(rb, cb)}"
-            self.stats.max_cell_arity[(rb, cb)] = max(self.stats.max_cell_arity[(rb, cb)], len(prods))
-            sl = (bank, slice(h * rb, h * rb + h), slice(h * cb, h * cb + h))
-            acc = self.sum[sl]
-            for prod in prods:
-                acc = acc + prod                        # 32-bit wrapping adds, as the RTL
-            self.sum[sl] = acc
+        # 32-bit wrapping adds into the accumulators, as the RTL (the sum mod 2^32 does not depend
+        # on the order of the adds)
+        self.sum[bank] = self.sum[bank] + (add.reshape(T, T) & 0xFFFFFFFF).astype(np.uint32)
         self.last_write[bank] = self.cycle + self.p.mac_pipe
         self.stats.beats += 1
         self.ev("mac", "beat", bank=bank, beat=cur["beat"])
