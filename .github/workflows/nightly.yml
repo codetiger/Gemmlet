@@ -7,10 +7,13 @@
 #   - gml_core.sby ack:       unbounded core proof with WR_ACK = 1 (shared port)
 #   - gml_core.sby ack_split: unbounded core proof with WR_ACK = 1 (split port)
 #   - gml_core.sby panel:     unbounded core proof with PANEL_BYTES = 32
+#   - gml_core.sby int4 / chain / deadlock: unbounded core proofs with 4-bit B (MODE[11]), MODE[12]
+#     chaining, or the full deadlock rules live
 #   - gml_core.sby epi_bmc:   core invariants with the TFLite epilogue (MODE[9]), BMC depth 16
 #   - gml_core.sby int4_bmc:  core invariants with 4-bit B (MODE[11]), BMC depth 16
 #   - gml_core.sby deadlock_bmc: core invariants with the full deadlock rules (ERR_OPERAND), BMC depth 16
-#   - gml_axi_mem.sby burst_data: unbounded AXI4 master burst proof with read data, MAX_OUT = 1
+#   - gml_core.sby chain_bmc / loadc_bmc: chaining with the epilogue and 4-bit B, and OP_LOAD_C, BMC depth 16
+#   - gml_axi_mem.sby burst_data: unbounded AXI4 master burst proof with read data, MAX_OUT = 3
 # The other AXI4 master proofs (gml_axi_mem.sby prove / burst_prove / burst) take seconds and run on
 # every push in `make formal` (ci.yml).
 # Each proof runs in its own matrix job with `fail-fast: false` so every proof's verdict is visible.
@@ -34,7 +37,9 @@ jobs:
       fail-fast: false
       matrix:
         task:
-          - "gml_mac_array.sby csa1"
+          - "gml_core.sby int4"
+          - "gml_core.sby chain"
+          - "gml_core.sby deadlock"
           - "gml_core.sby bank1_split"
           - "gml_core.sby bank1"
           - "gml_core.sby shared"

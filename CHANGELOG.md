@@ -37,7 +37,7 @@ and an OR into its register read data.
     epilogue, so it was identical).
 - **Added:** `make equiv` (`tools/netlist_equiv.py`), `make gate` (the CI jobs except the long proofs,
   run locally), `make results-check`, post-route clock and regression-size checks in
-  `tools/check_doc_numbers.py`, the unbounded `gml_core.sby int4` proof in `make formal-nightly` (4-bit B; it existed but no target ran it), and tests for `gml_gemm_run_w4`, `gml_layer_run_w4`, the K-tiled
+  `tools/check_doc_numbers.py`, the unbounded `gml_core.sby int4` proof in `make formal-nightly` (4-bit B; it existed but no target ran it), unbounded `chain` (`MODE[12]`) and `deadlock` (the full deadlock rules) proofs (`OP_LOAD_C` stays bounded: it did not converge in 90 minutes), and tests for `gml_gemm_run_w4`, `gml_layer_run_w4`, the K-tiled
   workspace sizes and the `K_DEPTH` packed sizes.
 - **AXI sidebands out of the core (R6):** `gml_top` loses `HAS_MEM_ATTR`, `USER_W`, `AXPROT`,
   `AXCACHE`, `AXQOS`, `AXREGION`, `AXUSER` and the `mem_attr_o` / `mem_user_o` ports, and gains
@@ -82,7 +82,7 @@ and an OR into its register read data.
   - The spec names the *cycle reference* (the `gml_top` defaults) and the *PPA reference* queues; the
     error codes are a table, the long §10 design-choice paragraphs are split into labelled parts, and
     §7.1's silicon comparison points to `docs/benchmarks.md`.
-- **Fixed:** `fpga/tangnano20k/board.py`'s AXI build listed its adapter files by hand and lacked `gml_attr_regs`; `tools/ui/build_ui_data.py` read the model's removed carry array; the T = 16 post-route clock in the spec and integration guide (779 MHz, not the v0.2 figure
+- **Fixed:** `.github/workflows/nightly.yml` still ran the retired carry-save `gml_mac_array.sby csa1` task and lacked `int4`; `fpga/tangnano20k/board.py`'s AXI build listed its adapter files by hand and lacked `gml_attr_regs`; `tools/ui/build_ui_data.py` read the model's removed carry array; the T = 16 post-route clock in the spec and integration guide (779 MHz, not the v0.2 figure
   775 MHz); stale error-code comments in `gml_pkg`; the `t8_edge_cases` count in `verif/README.md`.
 
 ## [v0.3.0] — 2026-11-26

@@ -24,9 +24,12 @@
 # not converge in 60 min (was ~9). 4-bit B (MODE[11]) is only in the int4 tasks (split's setup
 # without CUT_INT4): int4 proves it unbounded (5 and 23 min on 2026-11-28; make formal-nightly).
 #      sby -f gml_core.sby int4      (4-bit B, unbounded)   sby -f gml_core.sby int4_bmc (depth 16)
-# The v1.1 deadlock rules (ERR_OPERAND when no progress is possible, SWAP_C with M or N = 0) are
-# only in deadlock_bmc (depth 16); the others set CUT_DEADLOCK (the v1.0
-# rules): with them split had not converged after 20 min.
+# MODE[12] chaining and the v1.1 deadlock rules (ERR_OPERAND when no progress is possible, SWAP_C
+# with M or N = 0) each have an unbounded task with split's setup and only that feature live: chain
+# (9.4 min) and deadlock (5.8 min) on 2026-11-29 (make formal-nightly). OP_LOAD_C the same way did
+# not converge in 90 min (two runs, 2026-11-29), so it has only loadc_bmc. The other tasks reserve
+# these features (CUT_CHAIN, LOAD_C 0, CUT_DEADLOCK: the v1.0 rules). chain_bmc, loadc_bmc and
+# deadlock_bmc check them to depth 16; chain_bmc also has the epilogue and 4-bit B live.
 # The MAC queue's registered heads (gml_fifo REG_HEADS) have a lemma tying them to the queue memory
 # (proved in gml_fifo.sby). PDR is sensitive to it both ways: split and shared (~13 min)
 # converge with the lemma; ack (~12 min), ack_split (~4.6 min) and panel (~6.8 min) read the RTL
@@ -50,6 +53,8 @@ loadc_bmc: bmc
 deadlock_bmc: bmc
 split_bmc: bmc
 shape: pdr
+chain: pdr
+deadlock: pdr
 
 [options]
 ~bmc: mode prove
@@ -88,6 +93,8 @@ int4:         chparam -set KERNEL 0 -set SHARED_PORT 0 -set CUT_EPI 1 -set CUT_C
 int4_bmc:     chparam -set KERNEL 0 -set SHARED_PORT 0 -set CUT_EPI 1 -set CUT_CHAIN 1 -set LOAD_C 0 -set CUT_DEADLOCK 1 gml_core_env
 chain_bmc:    chparam -set KERNEL 0 -set SHARED_PORT 0 -set LOAD_C 0 -set CUT_DEADLOCK 1 gml_core_env
 loadc_bmc:    chparam -set KERNEL 0 -set SHARED_PORT 0 -set CUT_EPI 1 -set CUT_INT4 1 -set CUT_CHAIN 1 -set CUT_DEADLOCK 1 gml_core_env
+chain:        chparam -set KERNEL 0 -set SHARED_PORT 0 -set CUT_EPI 1 -set CUT_INT4 1 -set LOAD_C 0 -set CUT_DEADLOCK 1 gml_core_env
+deadlock:     chparam -set KERNEL 0 -set SHARED_PORT 0 -set CUT_EPI 1 -set CUT_INT4 1 -set CUT_CHAIN 1 -set LOAD_C 0 gml_core_env
 deadlock_bmc: chparam -set KERNEL 0 -set SHARED_PORT 0 -set CUT_EPI 1 -set CUT_INT4 1 -set CUT_CHAIN 1 -set LOAD_C 0 gml_core_env
 prep -top gml_core_env
 flatten

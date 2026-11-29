@@ -5,7 +5,7 @@ make rtl-lint        # Verilator -Wall (19 parameter sets + 6 adapter tops + bur
 make rtl-test        # cocotb + Verilator regression against the cycle model (4,197 cases in 72 configs + golden-vector $readmemh test + unit testbenches in verif/unit/, ~185 s)
 make rtl-coverage    # the same with Verilator line + toggle coverage, merged per file (build/rtl-cov/summary.md, ~10 min)
 make formal          # SymbiYosys: clock-gating, FIFO, AXI4-Lite/APB/CV-X-IF/RoCC/OBI proofs, AXI4 master (cover, burst BMC, unbounded prove/narrow_prove/wburst_prove/burst_prove, and ids_cover/ids/ids_prove including read data at MAX_OUT = 3), lazy clear for BANKS = 2 and 1, K_DEPTH = 2 and MAC_PIPE = 1/2/3, epilogue lane vs TFLite (gml_requant), T=4 core unbounded epi_nw/epi (k-induction) and split (PDR)
-make formal-nightly  # SymbiYosys: T=4 core (int4 unbounded, bank1_split, bank1, shared, ack, ack_split, panel, epi_bmc, int4_bmc, chain_bmc, loadc_bmc, deadlock_bmc) + single-ID AXI4 burst read data at MAX_OUT = 3 (burst_data)
+make formal-nightly  # SymbiYosys: T=4 core (int4, chain, deadlock unbounded, bank1_split, bank1, shared, ack, ack_split, panel, epi_bmc, int4_bmc, chain_bmc, loadc_bmc, deadlock_bmc) + single-ID AXI4 burst read data at MAX_OUT = 3 (burst_data)
 make synth-check     # generic Yosys synthesis: no unintended latches, loops or undriven nets
 python3 -m pytest verif -q -k t16    # selects t16 and t16_panel; use -k "t16 and not panel" for one
 ```
@@ -114,7 +114,7 @@ Before solving, the script keeps only the input cone of the assertions and assum
 ## What is not covered yet
 
 - **Branch/expression coverage.** `make rtl-coverage` collects Verilator line (`97.2%`; every reachable line hit) and toggle (`88.1%`) coverage in the manually dispatched `nightly.yml` workflow (`docs/verification.md` §5), alongside coverage-guided instruction/CSR fuzzing (`tools/fuzz_cov.py`, `model/tests/test_fuzz_cov.py`), as a report rather than a gate; branch and expression coverage are not collected.
-- **Data correctness in formal.** `gml_core.sby` proves structural invariants (including unbounded `k`-induction for `epi_nw` and `epi` with `MODE[9]` live, unbounded PDR for `split`/`int4`/`shared`/`bank1*`/`ack*`/`panel`, and depth-16 BMC for `int4_bmc`/`chain_bmc`/`loadc_bmc`/`deadlock_bmc`), not the GEMM arithmetic result; data correctness comes from the cycle-exact differential regression. The exception is the epilogue lane (`gml_requant.sby`).
+- **Data correctness in formal.** `gml_core.sby` proves structural invariants (including unbounded `k`-induction for `epi_nw` and `epi` with `MODE[9]` live, unbounded PDR for `split`/`int4`/`chain`/`deadlock`/`shared`/`bank1*`/`ack*`/`panel`, and depth-16 BMC for `int4_bmc`/`chain_bmc`/`loadc_bmc`/`deadlock_bmc`; `OP_LOAD_C` is bounded only), not the GEMM arithmetic result; data correctness comes from the cycle-exact differential regression. The exception is the epilogue lane (`gml_requant.sby`).
 - **T > 4 formal.** The unbounded core proof is at T = 4; T = 8/16/32 are covered by simulation only.
 - **Post-silicon ASIC.** `gml_top_xif` is co-simulated against both OpenHW `CV32E40X` (`RV32IM`) and `CVA6` (`RV64GC`) RTL (`bench/xif/`), `gml_top_axi`/`gml_top_rocc` on Chipyard Rocket (`bench/chipyard/gemmlet/`), and `T = 4` (`92 KiB` BSRAM, `EPI_LANES = 2`, `LOAD_C = 1`, `31.5 MHz` rPLL) on Tang Nano 20K FPGA silicon (`fpga/README.md`), but there is no fabricated ASIC test chip.
 
