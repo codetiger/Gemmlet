@@ -21,7 +21,7 @@ module gml_top_obi #(
     parameter int MAC_PIPE    = 2,
     parameter bit PERF        = 1'b1,
     parameter int EPI_LANES   = 0,
-    parameter bit LOAD_C      = 1'b1,
+    parameter bit LOAD_C      = 1'b0,
     parameter int MEM_ADDR_W  = 32,
     parameter int OBI_DATA_W  = 32,      // OBI master data width (32, 64, ..., 2T*K_DEPTH*8)
     parameter bit WR_RVALID   = 1'b1,    // 1: OBI writes return m_rvalid_i; 0: reads only

@@ -20,7 +20,7 @@ module gml_top_axil #(
     parameter int MAC_PIPE    = 2,
     parameter bit PERF        = 1'b1,
     parameter int EPI_LANES   = 0,      // TFLite epilogue lanes, 0 = none (gml_top)
-    parameter bit LOAD_C      = 1'b1,
+    parameter bit LOAD_C      = 1'b0,
     parameter int MEM_ADDR_W  = 32,
     parameter int ADDR_W      = 12,
     parameter bit CHECK_PROT  = 1'b0,

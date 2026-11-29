@@ -104,7 +104,7 @@ reports the features (`[0]` column-major walk, `MODE[8]`; `[1]` TFLite epilogue,
 `[2]` the epilogue's single rounding, `MODE[10]`; `[3]` 4-bit B, `MODE[11]`)
 and the build options `PERF` (`[4]`), `WR_ACK` (`[5]`), `[6]` reserved (0),
 `MAC_PIPE = 1` (`[7]`), `WR_OUT_MAX` (`[15:8]`), log2 `EPI_LANES` (`[19:16]`; 0 with `[2:1]` in a build without the epilogue, `EPI_LANES = 0`) and `PANEL_BYTES / W`
-(`[31:20]`). `HW_CONFIG3` (`0x034`) reports `LOAD_C` (`[0]`, `OP_LOAD_C = 0xA` in-core `C += A × B`),
+(`[31:20]`). `HW_CONFIG3` (`0x034`) reports `LOAD_C` (`[0]`, `OP_LOAD_C = 0xA` in-core `C += A × B`; the tops build without it unless `LOAD_C = 1`),
 log2 `K_DEPTH` (`[2:1]`, `D = 1 << [2:1]`, giving `W = 2·T·D`), `MAC_PIPE = 3` (`[3]`),
 `HAS_MEM_ATTR` (`[4]`, `1` when `MEM_ATTR` `0x038` is writable on `gml_top_axi`), and `USER_W`
 (`[10:5]`, width `0..32` of `MEM_USER` `0x03C`). Int8 output (`MODE[2]`, with shift `MODE[7:3]`) is always present and is

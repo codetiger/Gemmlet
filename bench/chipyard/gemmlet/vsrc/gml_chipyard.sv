@@ -100,7 +100,7 @@ module gml_chipyard #(
   localparam int BEATS = 4;
   logic m_aruser_unused, m_awuser_unused;
   gml_top_axi #(.T(T), .BURST_BEATS(BEATS), .ADDR_W(12), .ID_W(MID_W), .LINES(LINES), .WR_IDS(WR_IDS),
-               .FIFO_DEPTH(FIFO_DEPTH), .MAX_OUT(MAX_OUT), .EPI_LANES(EPI_LANES)) u_gml (
+               .FIFO_DEPTH(FIFO_DEPTH), .MAX_OUT(MAX_OUT), .EPI_LANES(EPI_LANES), .LOAD_C(1'b1)) u_gml (
       .clk_i(clock), .rst_ni(!reset), .test_en_i(1'b0),
       .s_awaddr_i(s_awaddr[11:0]), .s_awprot_i(s_awprot), .s_awvalid_i(s_awvalid), .s_awready_o(s_awready),
       .s_wdata_i(s_wdata), .s_wstrb_i(s_wstrb), .s_wvalid_i(s_wvalid), .s_wready_o(s_wready),

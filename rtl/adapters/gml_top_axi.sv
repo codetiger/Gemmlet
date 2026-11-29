@@ -23,7 +23,7 @@ module gml_top_axi #(
     parameter int MAC_PIPE       = 2,
     parameter bit PERF           = 1'b1,
     parameter int EPI_LANES      = 0,
-    parameter bit LOAD_C         = 1'b1,
+    parameter bit LOAD_C         = 1'b0,
     parameter int MEM_ADDR_W     = 32,
     parameter int AXI_DATA_W     = 2 * T * K_DEPTH * 8,
     parameter int BURST_BEATS    = 1,

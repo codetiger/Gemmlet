@@ -44,8 +44,10 @@ DOCKER_WORK = "/work"                   # ROOT is mounted here inside the contai
 Q = dict(FIFO_DEPTH=4, MACQ_DEPTH=3)
 # LOAD_C (OP_LOAD_C, in-core C += A x B and bounded-SRAM K-tiling) costs ~6k cells (a load mux on every
 # accumulator bit); the lean core, its ablations and the MCU profiles leave it out, the inference and
-# AXI SoC profiles (which K-tile layers in a bounded SRAM) keep it.
+# AXI SoC profiles (which K-tile layers in a bounded SRAM) keep it. gml_top defaults to LOAD_C = 0;
+# every profile names it, so a default change cannot move a record.
 NL = dict(LOAD_C=0)
+LC = dict(LOAD_C=1)
 CONFIGS = {
     "t8_cpa":      dict(T=8, **NL, **Q),
     "t8_cpa_nocg": dict(T=8, CLK_GATE=0, **NL, **Q),
@@ -65,14 +67,14 @@ CONFIGS = {
     "t8_mcu":      dict(T=8, BANKS=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1, LOAD_C=0),
     "t8_mcu_mac1": dict(T=8, BANKS=1, MAC_PIPE=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1, LOAD_C=0),
     "t4_mcu":      dict(T=4, BANKS=1, FIFO_DEPTH=2, MACQ_DEPTH=2, SHARED_PORT=1, PERF=0, ROOT_CG=1, LOAD_C=0),
-    "t8_epi2":     dict(T=8, EPI_LANES=2, **Q),    # inference profile (T/4 lanes)
-    "t8_epi4":     dict(T=8, EPI_LANES=4, **Q),    # maximum-speed epilogue (T/2)
+    "t8_epi2":     dict(T=8, EPI_LANES=2, **LC, **Q),    # inference profile (T/4 lanes)
+    "t8_epi4":     dict(T=8, EPI_LANES=4, **LC, **Q),    # maximum-speed epilogue (T/2)
     "t16_cpa":     dict(T=16, **NL, **Q),
     "t32_cpa":     dict(T=32, **NL, **Q),
     # gml_top with its AXI4-Lite register slave and AXI4 master (rtl/adapters/gml_top_axi.sv): the
     # bus-to-bus boundary of the Gemmini comparison (bench/chipyard/gemmini), whose engine includes
     # its DMA and bus interface
-    "t8_axi":      dict(T=8, EPI_LANES=2, **Q),   # vs Gemmini (it scales outputs): with the epilogue
+    "t8_axi":      dict(T=8, EPI_LANES=2, **LC, **Q),   # vs Gemmini (it scales outputs): with the epilogue
 }
 
 # Top module of a configuration other than gml_top. An adapter top has other ports than gml_top's,

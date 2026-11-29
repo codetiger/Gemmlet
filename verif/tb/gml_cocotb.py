@@ -160,7 +160,7 @@ def hw_config3(rtl: dict, host: str) -> int:
     (gml_attr_regs) [4] HAS_MEM_ATTR, [10:5] USER_W."""
     d = rtl.get("K_DEPTH", 1)
     axi = host in ("axi", "axi_burst", "axi_ids", "axi_narrow", "axi_addr64", "axi_user")
-    return (int(rtl.get("LOAD_C", 1)) | ((d.bit_length() - 1) << 1)
+    return (int(rtl.get("LOAD_C", 0)) | ((d.bit_length() - 1) << 1)
             | (int(rtl.get("MAC_PIPE", 2) == 3) << 3) | (int(axi) << 4)
             | ((rtl.get("USER_W", 0) if axi else 0) << 5))
 

@@ -957,7 +957,7 @@ def test_loadc_ktiled_and_kdepth_end_to_end(lib, k_depth):
     c_init = np.ascontiguousarray(rng.integers(-50_000, 50_000, (m, n)).astype(np.int32))
     info = Info(tile, 2 * tile * k_depth, 8, 4, 0, 64, 1, 1, 4, 1, 0, 0, 2, 0, 1,
                 int(k_depth == 1), 0, 2, int(k_depth == 1), 1, k_depth, 0, 0)
-    params = Params(tile=tile, k_depth=k_depth)
+    params = Params(tile=tile, k_depth=k_depth, load_c=True)
 
     # 1. Single-pass C += A * B (gml_gemm_run_acc)
     ws = np.zeros(lib.gml_gemm_workspace_bytes_info(m, n, k, ctypes.byref(info)) + 128, np.uint8)
@@ -1126,7 +1126,7 @@ def test_depthwise_cblas_and_cmsis_nn_end_to_end(lib):
     c0 = np.ascontiguousarray(rng.integers(-1000, 1000, (m, n)).astype(np.int32))
     info8 = Info(8, 16, 8, 4, 0, 64, 1, 1, 4, 1, 0, 0, 2, 0, 1, 1, 0, 2, 1, 1, 1, 0, 0)
     ws_b = np.zeros(8192, np.uint8)
-    with _LiveDevice(lib, ws_b, Params(tile=8)) as dev:
+    with _LiveDevice(lib, ws_b, Params(tile=8, load_c=True)) as dev:
         bctx = BlasCtx(dev.regs, ctypes.pointer(info8), ptr(ws_b), 0, len(ws_b), 0)
         lib.gml_blas_set_context(ctypes.byref(bctx))
         c_hw = c0.copy()

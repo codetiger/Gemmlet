@@ -351,10 +351,10 @@ CONFIGS = {
          for lat, st in ((1, 0.0), (3, 0.4))] + [dict(case(20, 24, 27, lat=3, stall=0.4), epi=True, round1=True)],
     ),
     "t8_noepi": (
-        # a build without the epilogue (EPI_LANES = 0): plain GEMMs as in t8_default, and MODE[9] /
-        # MODE[10] stop with ERR_CFG_VAL at the model's cycle
-        dict(T=8, EPI_LANES=0),
-        dict(tile=8, epilogue=False),
+        # gml_top's default build (EPI_LANES = 0, LOAD_C = 0): plain GEMMs as in t8_default, and
+        # MODE[9] / MODE[10] stop with ERR_CFG_VAL at the model's cycle
+        dict(T=8, EPI_LANES=0, LOAD_C=0),
+        dict(tile=8, epilogue=False, load_c=False),
         [case(64, 64, 64), case(20, 24, 27, lat=3, stall=0.4), dict(case(37, 41, 16), shift=5),
          dict(case(65, 65, 65), epi=True), dict(case(20, 24, 27), epi=True, round1=True),
          dict(case(20, 24, 27), prog="cfg_val_mode"), case(20, 24, 27)],
@@ -711,6 +711,21 @@ TOPS = {"t8_axil": ("gml_top_axil", "axil"), "t8_axil_prot": ("gml_top_axil", "a
         "t8_rocc": ("gml_top_rocc", "rocc"), "t8_rocc_priv32": ("gml_top_rocc", "rocc")}
 
 
+def build_params(name: str) -> tuple[dict, dict]:
+    """The RTL parameters and model Params a configuration runs with. A configuration that does not
+    name a feature gets the full-featured build, not gml_top's lean default: EPI_LANES = T/2 (the
+    model's default lanes) and LOAD_C = 1. t8_noepi runs gml_top's defaults (neither), and
+    t8_noloadc LOAD_C = 0 with the epilogue."""
+    rtl, model, _ = CONFIGS[name]
+    rtl, model = dict(rtl), dict(model)
+    if "EPI_LANES" not in rtl and model.get("epilogue", True):
+        rtl["EPI_LANES"] = rtl.get("T", 8) // 2
+    if "LOAD_C" not in rtl:
+        rtl["LOAD_C"] = 1
+        model.setdefault("load_c", True)
+    return rtl, model
+
+
 def test_config_params_match_rtl():
     """Every configuration's model Params agree with its RTL build (gemmlet.rtl_params), so a
     configuration cannot compare the RTL with a differently built model. The model side may add
@@ -719,11 +734,9 @@ def test_config_params_match_rtl():
     from gemmlet.core import Params
     from gemmlet.rtl_params import params_from_rtl
     bad = []
-    for name, (rtl, model, _) in CONFIGS.items():
+    for name in CONFIGS:
         top = TOPS.get(name, ("gml_top", None))[0]
-        built = dict(rtl)
-        if "EPI_LANES" not in built and model.get("epilogue", True):
-            built["EPI_LANES"] = built.get("T", 8) // 2            # as test_rtl builds it
+        built, model = build_params(name)                           # as test_rtl builds it
         want = params_from_rtl(built, top)
         want.pop("epi_lanes", None) if want.get("epi_lanes") == built.get("T", 8) // 2 else None
         got = {k: v for k, v in model.items() if k not in ("perf_off", "check_prot")}
@@ -739,11 +752,8 @@ def test_config_params_match_rtl():
 def test_rtl(name):
     from cocotb_tools.runner import get_runner
 
-    rtl_params, model_params, cases = CONFIGS[name]
-    if "EPI_LANES" not in rtl_params and model_params.get("epilogue", True):
-        # gml_top builds no epilogue by default; a configuration that does not name EPI_LANES runs
-        # it at the model's default (T/2), and t8_noepi checks the default build
-        rtl_params = dict(rtl_params, EPI_LANES=rtl_params.get("T", 8) // 2)
+    rtl_params, model_params = build_params(name)
+    cases = CONFIGS[name][2]
     top, host = TOPS.get(name, ("gml_top", "native"))
     # GML_COVERAGE=1: line + toggle coverage builds in build/rtl-cov/ (make rtl-coverage merges them)
     coverage = os.environ.get("GML_COVERAGE") == "1"

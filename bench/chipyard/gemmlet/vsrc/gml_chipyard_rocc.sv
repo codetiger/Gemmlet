@@ -85,7 +85,7 @@ module gml_chipyard_rocc #(
   logic [W-1:0]  wr_be;
 
   gml_top_rocc #(.T(T), .FIFO_DEPTH(FIFO_DEPTH), .WR_ACK(1'b1), .WR_OUT_MAX(MAX_OUT),
-                .EPI_LANES(EPI_LANES), .XLEN(XLEN)) u_gml (
+                .EPI_LANES(EPI_LANES), .LOAD_C(1'b1), .XLEN(XLEN)) u_gml (
       .clk_i(clock), .rst_ni(!reset), .test_en_i(1'b0),
       .rocc_cmd_valid_i(rocc_cmd_valid), .rocc_cmd_ready_o(rocc_cmd_ready),
       .rocc_cmd_inst_funct_i(rocc_cmd_inst_funct), .rocc_cmd_inst_rs2_i(rocc_cmd_inst_rs2),

@@ -23,7 +23,7 @@ def test_load_c_int32_accumulate(tile, banks, shared, walk_cols, m, n, k):
     b = rand(rng, (k, n), np.int8)
     c0 = rng.integers(-50_000, 50_000, size=(m, n), dtype=np.int32)
     p = Params(tile=tile, banks=banks, shared_port=shared, walk_cols=walk_cols,
-               gnt_stall=0.25 if shared else 0.0, gnt_seed=17)
+               gnt_stall=0.25 if shared else 0.0, gnt_seed=17, load_c=True)
     c, s = run_gemm(a, b, p, c_init=c0)
     assert s.error == 0
     assert s.ldc_reads > 0
@@ -45,12 +45,12 @@ def test_load_c_k_splitting_with_tflite_epilogue(rounding, walk_cols):
         shift=rng.integers(-10, -4, size=n, dtype=np.int32),
         zp=-12, act_min=-120, act_max=110, rounding=rounding,
     )
-    p_full = Params(out_bytes=1, walk_cols=walk_cols)
+    p_full = Params(out_bytes=1, walk_cols=walk_cols, load_c=True)
     c_ref, s_ref = run_gemm(a, b, p_full, epi=epi)
     assert s_ref.error == 0
 
     # Chunked execution: chunk 0 (ZERO_C, int32), chunk 1 (LOAD_C, int32), chunk 2 (LOAD_C, MODE[9] int8)
-    p_i32 = Params(out_bytes=4, walk_cols=walk_cols)
+    p_i32 = Params(out_bytes=4, walk_cols=walk_cols, load_c=True)
     acc, s0 = run_gemm(a[:, :20], b[:20, :], p_i32)
     assert s0.error == 0
     acc, s1 = run_gemm(a[:, 20:40], b[20:40, :], p_i32, c_init=acc)
@@ -74,9 +74,10 @@ def test_load_c_misaligned_c_base_or_cld_is_err_align():
     rng = np.random.default_rng(6)
     a, b = rand(rng, (8, 8), np.int8), rand(rng, (8, 8), np.int8)
     c0 = np.ones((8, 8), dtype=np.int32)
-    mem, _, L = build_gemm(a, b, Params(), c_init=c0)
+    p = Params(load_c=True)
+    mem, _, L = build_gemm(a, b, p, c_init=c0)
     bad_prog = isa.gemm_config(L["a_base"], L["b_base"], L["c_base"] + 4, L["c_ld"], 8, 8, 8, L["mode"]) + isa.gemm_acc_kernel()
-    assert GemmletCore(mem.copy(), bad_prog).run().error == isa.ERR_ALIGN
+    assert GemmletCore(mem.copy(), bad_prog, p).run().error == isa.ERR_ALIGN
 
 
 @pytest.mark.parametrize("tile", [4, 8])
@@ -86,7 +87,7 @@ def test_k_depth_2_with_epilogue_and_load_c(tile, m, n, k):
     a = rand(rng, (m, k), np.int8)
     b = rand(rng, (k, n), np.int8)
     c0 = rng.integers(-10_000, 10_000, size=(m, n), dtype=np.int32)
-    p_i32 = Params(tile=tile, k_depth=2, panel_bytes=4 * tile * 16)
+    p_i32 = Params(tile=tile, k_depth=2, panel_bytes=4 * tile * 16, load_c=True)
     c, s = run_gemm(a, b, p_i32, c_init=c0)
     assert s.error == 0
     assert np.array_equal(c, reference(a, b, c_init=c0))
@@ -97,7 +98,7 @@ def test_k_depth_2_with_epilogue_and_load_c(tile, m, n, k):
         shift=rng.integers(-9, -4, size=n, dtype=np.int32),
         zp=5, act_min=-128, act_max=127, rounding="double",
     )
-    p_epi = Params(tile=tile, k_depth=2, out_bytes=1, walk_cols=True)
+    p_epi = Params(tile=tile, k_depth=2, out_bytes=1, walk_cols=True, load_c=True)
     ce, se = run_gemm(a, b, p_epi, epi=epi, c_init=c0)
     assert se.error == 0
     ref_epi = requant.requantize(reference(a, b, c_init=c0).astype(np.int64),

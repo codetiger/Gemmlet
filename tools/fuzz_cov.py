@@ -29,13 +29,13 @@ from gemmlet.programs import edge_program, fuzz_program  # noqa: E402
 
 
 PROFILES: list[tuple[str, Params]] = [
-    ("default", Params(tile=8, prog_bytes=128)),
-    ("d2", Params(tile=8, k_depth=2, prog_bytes=128)),
-    ("mac3", Params(tile=8, mac_pipe=3, prog_bytes=128)),
+    ("default", Params(tile=8, load_c=True, prog_bytes=128)),
+    ("d2", Params(tile=8, k_depth=2, load_c=True, prog_bytes=128)),
+    ("mac3", Params(tile=8, mac_pipe=3, load_c=True, prog_bytes=128)),
     ("mcu_b1", Params(tile=8, banks=1, mac_pipe=1, fifo_depth=2, mac_queue_depth=2,
-                      shared_port=True, epilogue=False, prog_bytes=128)),
+                      shared_port=True, epilogue=False, load_c=True, prog_bytes=128)),
     ("panel_ack", Params(tile=8, panel_bytes=512, shared_port=True, wr_ack=True,
-                         wr_out_max=2, wr_resp_latency=2, walk_cols=True, prog_bytes=128)),
+                         wr_out_max=2, wr_resp_latency=2, walk_cols=True, load_c=True, prog_bytes=128)),
     ("noloadc", Params(tile=8, load_c=False, prog_bytes=128)),
 ]
 

@@ -55,7 +55,7 @@ Each configuration in `test_rtl.py` builds the DUT once (in `build/rtl/<name>/`)
 | `t8_chain` | `MODE[12]` chaining output layout (shift-only int8, transposed accumulation, column-packed words): edge shapes, latency sweep, `64×64×8`, `2304×16×8`, both walks, W4A8, `K = 0`, back-pressure | 119 |
 | `t8_chain_epi` | `MODE[12]` + `MODE[9]` TFLite epilogue (both roundings) with shared port, `WR_ACK = 1`, and panel buffer | 28 |
 | `t4_chain` | `MODE[12]` at `T = 4` (shift-only and epilogue, full and half-height 4-column word packing) | 80 |
-| `t8_noepi` | The default build, no epilogue (`EPI_LANES = 0`): plain GEMMs unchanged, `MODE[9]` / `MODE[10]` stop with `ERR_CFG_VAL`. Configurations that do not name `EPI_LANES` build it at T/2 (`test_rtl.py`) | 7 |
+| `t8_noepi` | `gml_top`'s default build, no epilogue (`EPI_LANES = 0`) and no `OP_LOAD_C` (`LOAD_C = 0`): plain GEMMs unchanged, `MODE[9]` / `MODE[10]` stop with `ERR_CFG_VAL`. Configurations that do not name `EPI_LANES` or `LOAD_C` build the epilogue at T/2 and `LOAD_C = 1` (`test_rtl.py` `build_params`) | 7 |
 | `t8_epi_shared` | Epilogue on a shared port with `WR_ACK = 1` and back-pressure (the lanes hold while a row waits), both roundings | 10 |
 | `t4_epi` | Epilogue at T = 4 (2 lanes), both roundings | 147 |
 | `t8_dscnn` | Real DS-CNN layers (MLPerf Tiny, `bench/e2e`): all six engine layers of one input (im2col'd 10×4 conv, four 1×1 convs, the classifier), TFLite weights, activations and quantization; C equal to the TFLite interpreter's tensor; plus latency 3–9, back-pressure and the row walk | 10 |

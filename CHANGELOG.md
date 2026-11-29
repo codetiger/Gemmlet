@@ -25,6 +25,9 @@ and an OR into its register read data.
     longer appear in a golden vector's `meta.json` `params`.
   - `gml_probe`'s fallback for cores without `HW_CONFIG2`.
 - **Changed:**
+  - `LOAD_C` is opt-in: `gml_top`, the six adapter tops and the model's `Params.load_c` default to 0
+    (`OP_LOAD_C` raises `ERR_OPCODE`). Set `LOAD_C = 1` for in-core `C += A × B` and K-tiling. The layout
+    profiles, the Chipyard wrappers and the Tang Nano boards name it, so no record or build changes.
   - The internal modules (`rtl/core`, `rtl/common`) no longer default `test_en_i`; the tops and adapter
     building blocks keep their port defaults.
   - The model accumulates with 32-bit wrapping adds instead of 3:2 carry-save reduction (same values,

@@ -25,14 +25,14 @@ ADAPTER_TOPS = ["gml_top_axil", "gml_top_apb", "gml_top_obi", "gml_top_axi", "gm
 # (top, parameters, defines)
 VERILATOR = (
     [("gml_top", p, ()) for p in (
-        {}, {"CLK_GATE": 0}, {"ROOT_CG": 1}, {"BANKS": 1}, {"K_DEPTH": 2}, {"MAC_PIPE": 3}, {"LOAD_C": 0},
+        {}, {"CLK_GATE": 0}, {"ROOT_CG": 1}, {"BANKS": 1}, {"K_DEPTH": 2}, {"MAC_PIPE": 3}, {"LOAD_C": 1},
         {"MEM_ADDR_W": 64}, {"WR_ACK": 1}, {"PANEL_BYTES": 1024}, {"MAC_PIPE": 1}, {"PERF": 0},
         {"T": 4}, {"T": 16}, {"T": 32}, {"SHARED_PORT": 1}, {"FIFO_DEPTH": 2, "MACQ_DEPTH": 2},
-        {"EPI_LANES": 4}, {"EPI_LANES": 2})]
+        {"EPI_LANES": 4}, {"EPI_LANES": 2, "LOAD_C": 1})]
     + [(t, {}, ()) for t in ADAPTER_TOPS]
     + [(t, {}, ("GML_NO_PORT_DEFAULTS",)) for t in ["gml_top"] + ADAPTER_TOPS]
     + [("gml_top_rocc", {"XLEN": 32, "CHECK_PRIV": 1}, ()),
-       ("gml_top_axi", {"AXI_DATA_W": 32, "WR_BURST_BEATS": 4, "MEM_ADDR_W": 48, "USER_W": 8}, ()),
+       ("gml_top_axi", {"AXI_DATA_W": 32, "WR_BURST_BEATS": 4, "MEM_ADDR_W": 48, "USER_W": 8, "LOAD_C": 1}, ()),
        ("gml_top_xif", {"X_ISSUE_REGISTER_SPLIT": 0}, ()),
        ("gml_top_obi", {"OBI_DATA_W": 64, "WR_RVALID": 0}, ()),
        ("gml_top_axi", {"BURST_BEATS": 4}, ()),
@@ -41,7 +41,7 @@ VERILATOR = (
 )
 # (top, parameters)
 YOSYS = (
-    [("gml_top", {"PANEL_BYTES": 1024})]
+    [("gml_top", {"PANEL_BYTES": 1024, "LOAD_C": 1})]
     + [(t, {}) for t in ADAPTER_TOPS]
     + [("gml_top_axi", {"AXI_DATA_W": 32, "WR_BURST_BEATS": 4, "MEM_ADDR_W": 48}),
        ("gml_top_axi", {"BURST_BEATS": 4}),

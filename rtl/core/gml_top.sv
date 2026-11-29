@@ -20,7 +20,7 @@ module gml_top #(
     parameter int MAC_PIPE       = 2,
     parameter bit PERF           = 1'b1,
     parameter int EPI_LANES      = 0,
-    parameter bit LOAD_C         = 1'b1,
+    parameter bit LOAD_C         = 1'b0,
     parameter int MEM_ADDR_W     = 32,
     localparam int W    = 2 * T * K_DEPTH,
     localparam int VB   = W * 8,

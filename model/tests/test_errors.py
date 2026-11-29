@@ -16,7 +16,7 @@ KERNEL = isa.gemm_kernel()
 def run(name, m=20, n=24, k=27, **cfg_over):
     rng = np.random.default_rng(7)
     a, b = rand(rng, (m, k), np.int8), rand(rng, (k, n), np.int8)
-    p = Params()
+    p = Params(load_c=True)                  # the LOAD_C programs check its CFG rules
     mem, prog, L = build_gemm(a, b, p)
     L.update(cfg_over)
     cfg = isa.gemm_config(L["a_base"], L["b_base"], L["c_base"], L["c_ld"], L["k"], L["m"], L["n"], L["mode"])

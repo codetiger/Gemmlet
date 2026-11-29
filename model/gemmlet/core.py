@@ -141,8 +141,9 @@ class Params:
     # (packing.pack_b4) and sets MODE_B_INT4. B must hold int4 ([-8, 7], int8) or uint4 ([0, 15]).
     b_int4: bool = False
     # In-core C += A x B (LOAD_C, opcode 0xA): loads each tile's int32 C from (C_BASE, C_LD)
-    # into the active accumulator bank before VOUTER_MAC; when False (RTL LOAD_C = 0), 0xA raises ERR_OPCODE.
-    load_c: bool = True
+    # into the active accumulator bank before VOUTER_MAC; when False (RTL LOAD_C = 0, gml_top's
+    # default), 0xA raises ERR_OPCODE.
+    load_c: bool = False
     # MODE[12] implementation (bench/model/dse.md section 10): "transpose" (the RTL) accumulates C^T
     # (operands swapped at the array), so the row read port drains one C column per cycle and cpw
     # rows pack into a word; "snapshot" reads a 2T-value column group of the bank per cycle (the

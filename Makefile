@@ -112,10 +112,11 @@ formal-nightly:
 # Synthesizability check with generic Yosys cells: no latches, no loops, no undriven nets.
 # The clock-gating cell (gml_icg, a latch by design) is kept as its own module and is the only
 # place a latch may appear. Gate counts here are technology-independent and are not area results.
+# It builds LOAD_C = 1 (default 0), so the OP_LOAD_C load path is checked too.
 synth-check:
 	mkdir -p build/synth
 	@echo "yosys synth T=8"; $(YOSYS) -q -l build/synth/gml_top_t8.log -p "read_verilog -sv -DSYNTHESIS $(RTL); \
-	  hierarchy -check -top gml_top; setattr -mod -set keep_hierarchy 1 gml_icg; synth -top gml_top -flatten; \
+	  chparam -set LOAD_C 1 gml_top; hierarchy -check -top gml_top; setattr -mod -set keep_hierarchy 1 gml_icg; synth -top gml_top -flatten; \
 	  check -assert -noinit; select -assert-none gml_top/t:\$$dlatch gml_top/t:\$$_DLATCH_*; \
 	  tee -o build/synth/gml_top_t8_stat.txt stat"
 

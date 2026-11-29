@@ -55,7 +55,7 @@ The balance law says a core with **P** multipliers and a port that supplies **W*
 | **AUTO** | `VOUTER_MAC` shape selector (`arg = 0x8`) that picks `(r, c, d)` from the current tile's remaining rows and columns |
 | **SRAM latency `L`** | Cycles from `rd_req && rd_gnt` to `rd_rvalid` (`L = 0` for same-cycle); corresponds to cycle-model `mem_latency = L + 1` |
 | **Cycle reference** | The configuration of the model's cycle contract and the `gml_top` defaults: `T = 8`, `FIFO_DEPTH = 8`, `MACQ_DEPTH = 4`, `MAC_PIPE = 2`. Cycle and utilization figures use it unless stated |
-| **PPA reference** (queues) | The layout profiles' queues in `flow/ppa.py`: `FIFO_DEPTH = 4`, `MACQ_DEPTH = 3` (lean builds also `LOAD_C = 0`). Flip-flop, area and energy figures use it |
+| **PPA reference** (queues) | The layout profiles' queues in `flow/ppa.py`: `FIFO_DEPTH = 4`, `MACQ_DEPTH = 3` (lean builds also `LOAD_C = 0`, the `gml_top` default; the inference and AXI profiles set `LOAD_C = 1`). Flip-flop, area and energy figures use it |
 
 ---
 
