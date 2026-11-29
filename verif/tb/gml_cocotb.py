@@ -196,6 +196,8 @@ async def check_host_contract(tb, dut, params, host, perf_off: bool, check_prot:
         # byte enables: a write updates only its enabled bytes (MEM_ATTR bit 3 always reads 0)
         await tb.reg_write(0x038, 0xFFFF, be=0b0010)
         assert await tb.reg_read(0x038) == (new_attr & 0x00FF) | 0xFF00
+        await tb.reg_write(0x038, 0x0000, be=0b0001)
+        assert await tb.reg_read(0x038) == 0xFF00
         await tb.reg_write(0x038, new_attr, be=0b0011)
         await tb.reg_write(0x03C, 0x0FF, be=0b0001)
         assert await tb.reg_read(0x03C) == 0xAFF
