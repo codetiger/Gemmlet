@@ -62,7 +62,7 @@ and an OR into its register read data.
   (21.0 → 40.3 mW on gemm64) for +0.5% Fmax. The logic is unchanged at every T (`make equiv`). A new asap7 `t16_cpa` layout (not yet a record) measures
   0.632 pJ/MAC on gemm64 (v0.3.0: 0.758) and −16.2% energy per MAC (geometric mean of the six record
   workloads), back to the v0.2 level, at 767.0 MHz post-route (v0.3.0: 778.8 MHz).
-- **Regression:** 4,197 cases in 72 configurations (`t8_acc_csa`, `t8_mac1_csa_shared` and
+- **Regression:** 4,266 cases in 73 configurations (`t8_acc_csa`, `t8_mac1_csa_shared` and
   `t8_d2_csa_shared` retired; `t8_chain_epi` and `t8_mac3` now build the plain adder).
 - **Tooling and docs:**
   - `gml_axi_mem.sv` is split into its read channel (`gml_axi_rd.sv`), write channel (`gml_axi_wr.sv`)

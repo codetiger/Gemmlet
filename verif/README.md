@@ -2,7 +2,7 @@
 
 ```
 make rtl-lint        # Verilator -Wall (19 parameter sets + 6 adapter tops + burst/narrow/user AXI + all 7 tops under GML_NO_PORT_DEFAULTS) + Yosys elaboration
-make rtl-test        # cocotb + Verilator regression against the cycle model (4,197 cases in 72 configs + golden-vector $readmemh test + unit testbenches in verif/unit/, ~185 s)
+make rtl-test        # cocotb + Verilator regression against the cycle model (4,266 cases in 73 configs + golden-vector $readmemh test + unit testbenches in verif/unit/, ~185 s)
 make rtl-coverage    # the same with Verilator line + toggle coverage, merged per file (build/rtl-cov/summary.md, ~10 min)
 make formal          # SymbiYosys: clock-gating, FIFO, AXI4-Lite/APB/CV-X-IF/RoCC/OBI proofs, AXI4 master (cover, burst BMC, unbounded prove/narrow_prove/wburst_prove/burst_prove, and ids_cover/ids/ids_prove including read data at MAX_OUT = 3), lazy clear for BANKS = 2 and 1, K_DEPTH = 2 and MAC_PIPE = 1/2/3, epilogue lane vs TFLite (gml_requant), T=4 core unbounded epi_nw/epi (k-induction) and split (PDR)
 make formal-nightly  # SymbiYosys: T=4 core (int4, chain, deadlock unbounded, bank1_split, bank1, shared, ack, ack_split, panel, epi_bmc, int4_bmc, chain_bmc, loadc_bmc, deadlock_bmc) + single-ID AXI4 burst read data at MAX_OUT = 3 (burst_data)
@@ -88,12 +88,13 @@ Each configuration in `test_rtl.py` builds the DUT once (in `build/rtl/<name>/`)
 | `t8_axi_user` | `gml_top_axi` with `USER_W = 12`, `BURST_BEATS = 4`, `WR_BURST_BEATS = 2`, `WR_IDS = 4`: runtime `MEM_ATTR` (`0x038`, `AxPROT`/`AxCACHE`/`AxQOS`/`AxREGION`) and `MEM_USER` (`0x03C`, `AxUSER`) CSR overrides + `OP_LOAD_C` | 2 |
 | `t8_loadc` | `OP_LOAD_C` (`0xA`, in-core `C += A × B`): edge shapes, signedness, latency sweep, back-pressure, column walk, shift int8, TFLite epilogue (both roundings), W4A8, `K = 0` | 68 |
 | `t8_noloadc` | `LOAD_C = 0` (`HW_CONFIG3[0] = 0`): plain GEMMs work, `OP_LOAD_C` raises `ERR_OPCODE` | 4 |
+| `t8_noarity` | Study build `ARITY = 0` (no variable-arity edge tiles: full-width panels, AUTO always `T × T × 1`): edge shapes, signedness, latency sweep, back-pressure, shift int8, epilogue, 4-bit B, `OP_LOAD_C`, column walk, cycle-exact against `Params.arity = False` | 69 |
 | `t8_d2` | `K_DEPTH = 2` (`128` MACs/cycle on 256-bit `W = 32 B` port at `T = 8`, `Kp` multiple of 16): edge shapes, signedness, latency sweep, back-pressure, shift int8, TFLite epilogue, `OP_LOAD_C` | 122 |
 | `t8_mac3` | 3-stage MAC (`MAC_PIPE = 3`): edge shapes, signedness, latency sweep, back-pressure, epilogue, W4A8, `MODE[12]` chaining, `OP_LOAD_C` | 67 |
 | `t32` | `T = 32` (1024 MACs/cycle, 512-bit ports) | 81 |
 | `t16` | `T = 16` (256 MACs/cycle, 256-bit ports), split bank/preg ICGs & replicated `b1_q`, with 4-bit B and `MODE[12]` cases | 123 |
 | `t4` | `T = 4` (16 MACs/cycle, 64-bit ports) | 150 |
-| **Total** | **72 configurations** (+ `test_vectors_readmemh` + `verif/unit/`) | **4,197** |
+| **Total** | **73 configurations** (+ `test_vectors_readmemh` + `verif/unit/`) | **4,197** |
 
 Stalled cases are cycle-exact too: the testbench draws its grants from the model's `GrantSource` with the case's seed (`docs/golden-vectors.md`). It also checks OBI request stability: every ungranted request reappears unchanged the next cycle (except on `ABORT` or fatal error stop).
 

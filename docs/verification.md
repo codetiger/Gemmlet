@@ -8,8 +8,8 @@ detailed commands and the per-configuration case list are in [`verif/README.md`]
 
 ## 1. Differential regression (RTL vs cycle model)
 
-`make rtl-test` builds `gml_top` (and the adapters) with Verilator for 72 configurations and runs
-**4,197 cases** (plus a standalone Verilator `$readmemh` golden-vector test and the unit testbench of the epilogue's partial products, `verif/unit/`). Each case drives a
+`make rtl-test` builds `gml_top` (and the adapters) with Verilator for 73 configurations and runs
+**4,266 cases** (plus a standalone Verilator `$readmemh` golden-vector test and the unit testbench of the epilogue's partial products, `verif/unit/`). Each case drives a
 real program through the register port, serves memory from a Python SRAM/bus model, records every
 read, write and MAC start, and compares the RTL with the cycle-model run:
 
@@ -100,7 +100,7 @@ Fmax counts every setup check, clock-gating checks included. Configurations that
 ## 5. What is not covered yet
 
 - **Simulation coverage.** `make rtl-coverage` (the manually dispatched `nightly.yml` workflow, artifact `rtl-coverage`) reruns the
-  regression with Verilator line and toggle coverage across all 72 configurations: **97.2% of line
+  regression with Verilator line and toggle coverage across all 73 configurations: **97.2% of line
   points (`664/683`)** and **88.1% of toggle points** under `rtl/` are hit (2026-11-28). The 19
   missed line points cannot be reached: the `CLK_GATE` arm of the `MAC_PIPE = 3` stage's gated
   register write (that build only runs with gating on), defensive `reg_gnt_i`/`reg_rvalid_i`/`default`
