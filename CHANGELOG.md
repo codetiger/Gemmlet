@@ -72,6 +72,10 @@ and an OR into its register read data.
     `GML_FORMAL_NO_*` defines across five modules; the `LOAD_C` cut is a `LOAD_C = 0` build. Only the
     lemma switches, which add ports, remain defines.
   - `tools/rtl_lint.py` holds the lint matrix as one table and runs it in parallel (`make rtl-lint`).
+  - `flow/batch.py status` judges a pulled run (logs, reports and power, no `results/`) by its reports
+    instead of calling it missing. `release_layout.py --relock` and `check_lock.py` allow a new lock at
+    the same version while it is unpublished. asap7 builds repair to 90 ps setup / 5 ps hold (the
+    platform's, not per configuration), and a `t16_mac3` profile targets T = 16 at 1 GHz.
   - The 3D layout bundles (`ui/data/chip_*.js`, `detail_*.js`, 16 MB per release) are no longer tracked:
     they are generated from the routed layouts, `make dist` ships the ones present, and
     `flow/check_lock.py` checks them against `LAYOUT_LOCK.json` when present.

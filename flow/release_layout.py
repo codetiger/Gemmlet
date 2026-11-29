@@ -6,10 +6,12 @@
     python3 flow/release_layout.py --version v0.1.0 --init          # initial lock creation
     python3 flow/release_layout.py --version v0.1.1 --records-only  # update lock from committed records/layouts
     python3 flow/release_layout.py --version v0.2.0                 # full native ORFS re-extraction
+    python3 flow/release_layout.py --version v0.3.0 --relock        # re-freeze an unpublished version
 
 Enforces:
   1. `release_version` must strictly advance above the existing `flow/LAYOUT_LOCK.json` version
-     (unless `--init` when creating the lock for the first time).
+     (unless `--init` when creating the lock for the first time, or `--relock` to lock the same
+     version again while it is unpublished: no git tag of that name exists).
   2. `rtl/` must have no uncommitted changes (unless `--force`).
   3. Extracts 100%-exact 1:1 DBU layouts (`chip_asap7.js`, `chip_sky130hd.js`) from `6_final.def`
      (or re-stamps existing locked layouts with `--records-only`), rewrites deterministic
@@ -45,6 +47,8 @@ def main() -> int:
     ap.add_argument("--config", default="t8_cpa", help="reference config rendered in 3D UI (default: t8_cpa)")
     ap.add_argument("--init", action="store_true", help="allow creating or re-initializing the initial version")
     ap.add_argument("--records-only", action="store_true", help="update lock from committed flow/records/ and ui/data/chip_*.js")
+    ap.add_argument("--relock", action="store_true",
+                    help="lock the current version again (only while it has no git tag, i.e. is unpublished)")
     ap.add_argument("--force", action="store_true", help="allow dirty rtl/ working tree")
     args = ap.parse_args()
 
@@ -53,7 +57,10 @@ def main() -> int:
     if lock_path.exists() and not args.init:
         old_lock = json.loads(lock_path.read_text())
         old_ver = check_lock.parse_semver(old_lock["release_version"])
-        if new_ver <= old_ver:
+        if args.relock and new_ver == old_ver:
+            if not check_lock.unpublished(args.version):
+                sys.exit(f"[release-layout] Refusing --relock: {args.version} is tagged (published)")
+        elif new_ver <= old_ver:
             sys.exit(
                 f"[release-layout] Refusing: new version {args.version} must be strictly greater "
                 f"than locked version {old_lock['release_version']}"

@@ -37,12 +37,12 @@ import results as flow_results  # noqa: E402
 
 BATCH: dict[str, tuple[str, ...]] = {
     "sky130hd": (
-        "t8_cpa", "t8_shared", "t8_csa", "t8_cpa_nocg", "t8_mac1", "t8_mac3",
+        "t8_cpa", "t8_shared", "t8_cpa_nocg", "t8_mac1", "t8_mac3",
         "t8_mcu", "t8_mcu_mac1", "t4_mcu", "t8_d2", "t8_panel1k", "t8_epi2", "t8_epi4", "t8_axi",
     ),
     "asap7": (
-        "t8_cpa", "t8_shared", "t8_csa", "t8_cpa_nocg", "t8_mac3",
-        "t8_mcu", "t8_mcu_mac1", "t4_mcu", "t8_d2", "t8_panel1k", "t8_epi2", "t8_epi4", "t8_axi", "t16_cpa",
+        "t8_cpa", "t8_shared", "t8_cpa_nocg", "t8_mac3",
+        "t8_mcu", "t8_mcu_mac1", "t4_mcu", "t8_d2", "t8_panel1k", "t8_epi2", "t8_epi4", "t8_axi", "t16_cpa", "t16_mac3",
     ),
 }
 
@@ -66,9 +66,11 @@ def layout_status(platform: str, config: str) -> tuple[bool, str]:
     synth_log = run_dir / "logs" / base / "1_2_yosys.log"
     final_dir = run_dir / "results" / base
     final_files = [final_dir / f"6_final.{ext}" for ext in ("odb", "def", "v", "sdc", "spef")]
-    if not (mk_path.exists() and rpt_path.exists() and rt_path.exists() and synth_log.exists()
-            and all(f.exists() for f in final_files)):
+    # a filtered pull (private/pull_runs.sh) keeps logs, reports, config.mk and power results but
+    # not results/: that is all `results.py collect` needs, so judge such a run by its reports
+    if not (mk_path.exists() and rpt_path.exists() and rt_path.exists() and synth_log.exists()):
         return False, "missing"
+    pulled = "" if all(f.exists() for f in final_files) else " (pulled)"
     exp_mk = ppa.config_mk(
         platform,
         config,
@@ -91,7 +93,7 @@ def layout_status(platform: str, config: str) -> tuple[bool, str]:
     unit_ps = 1000.0 if ppa.PLATFORMS[platform]["unit"] == "ns" else 1.0
     setup_ps = setup * unit_ps
     hold_ps = hold * unit_ps
-    msg = f"S={setup_ps:+.1f}ps H={hold_ps:+.1f}ps DRC={drc}"
+    msg = f"S={setup_ps:+.1f}ps H={hold_ps:+.1f}ps DRC={drc}{pulled}"
     return setup_ps >= 0 and hold_ps >= 0 and drc == 0, msg
 
 

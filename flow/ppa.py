@@ -70,6 +70,8 @@ CONFIGS = {
     "t8_epi2":     dict(T=8, EPI_LANES=2, **LC, **Q),    # inference profile (T/4 lanes)
     "t8_epi4":     dict(T=8, EPI_LANES=4, **LC, **Q),    # maximum-speed epilogue (T/2)
     "t16_cpa":     dict(T=16, **NL, **Q),
+    # T = 16 at 1 GHz: three MAC stages, as t8_mac3 closed > 1.07 GHz at T = 8 (tracker I4.3)
+    "t16_mac3":    dict(T=16, MAC_PIPE=3, **NL, **Q),
     "t32_cpa":     dict(T=32, **NL, **Q),
     # gml_top with its AXI4-Lite register slave and AXI4 master (rtl/adapters/gml_top_axi.sv): the
     # bus-to-bus boundary of the Gemmini comparison (bench/chipyard/gemmini), whose engine includes
@@ -104,8 +106,7 @@ UTIL_OVERRIDE = {
 # Extra ORFS variables for one reference run, on top of the platform's `extra`. t8_axi, t8_epi4 and
 # t8_d2, the widest/most congested T = 8 builds, lose 0.36-0.53 ns of setup slack in detailed route
 # (sky130hd, after global route), more than the platform's 0.5 ns repair margin covers, so their
-# repair aims higher; on asap7, dense v0.3 T = 8 builds lose 30-35 ps in detailed route, and t8_mac3
-# targets 950 ps (1,053 MHz) with 35 ps setup margin.
+# repair aims higher. asap7's margin is the platform's (PLATFORMS), except t8_mac3.
 EXTRA_OVERRIDE = {
     ("sky130hd", "t8_axi"):      {"SETUP_SLACK_MARGIN": 1.4},
     ("sky130hd", "t8_epi4"):     {"SETUP_SLACK_MARGIN": 1.4, "HOLD_SLACK_MARGIN": 0.4},  # rd_rdata_i -> acc (OP_LOAD_C) H -3.5 ps at 28%, as t8_csa
@@ -117,20 +118,8 @@ EXTRA_OVERRIDE = {
     # so the final IR-drop analysis reports VDD shorted to gnd inside the macro and stops the flow.
     # The analysis is skipped for this build only; power-grid integrity to the macro is unverified.
     ("sky130hd", "t8_panel1k"):  {"PWR_NETS_VOLTAGES": "", "GND_NETS_VOLTAGES": ""},
-    ("asap7", "t8_cpa"):         {"SETUP_SLACK_MARGIN": 45},
-    ("asap7", "t8_shared"):      {"SETUP_SLACK_MARGIN": 45, "HOLD_SLACK_MARGIN": 5},
-    ("asap7", "t8_cpa_nocg"):    {"SETUP_SLACK_MARGIN": 45, "HOLD_SLACK_MARGIN": 5},
-    ("asap7", "t8_mcu"):         {"SETUP_SLACK_MARGIN": 45, "HOLD_SLACK_MARGIN": 5},
-    ("asap7", "t8_mcu_mac1"):    {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},  # detailed route costs ~51 ps on b1 -> acc; 45 left S -6 ps at 1,350 and 1,400 ps
-    ("asap7", "t8_d2"):          {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},  # margin 45: S -12.8 ps at 1,000 ps
-    ("asap7", "t8_epi2"):        {"SETUP_SLACK_MARGIN": 45, "HOLD_SLACK_MARGIN": 5},
-    ("asap7", "t8_epi4"):        {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},  # margin 45: S -16.4 ps at 1,050 ps
-    ("asap7", "t8_mac3"):        {"SETUP_SLACK_MARGIN": 35},  # 930 ps (1,075 MHz)
-    # v0.3 netlists lose 30-90 ps of setup in asap7 detailed route (t8_csa, t8_mcu_mac1); the
-    # platform's 15 ps margin left t8_panel1k at S -27.5 ps (reg_wdata_i -> g_prog, GRT +11 ps).
-    ("asap7", "t8_panel1k"):     {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},
-    ("asap7", "t8_axi"):         {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},
-    ("asap7", "t16_cpa"):        {"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5},
+    # t8_mac3 targets 930 ps (1,075 MHz) and closed with 35 ps; the platform's 90 ps would over-repair
+    ("asap7", "t8_mac3"):        {"SETUP_SLACK_MARGIN": 35},
 }
 
 # name: clock period (platform time unit), floorplan utilization (%), deterministic reference
@@ -152,7 +141,11 @@ PLATFORMS = {
             "SKIP_ANTENNA_REPAIR_POST_DRT": 1,
         },
     ),
-    "asap7":    dict(period=1000, unit="ps", util=70, jobs=4, max_jobs=3, extra={"SETUP_SLACK_MARGIN": 15}),
+    # asap7: v0.3 netlists lose 30-90 ps of setup in detailed route (t8_mcu_mac1 ~51 ps on b1 -> acc,
+    # t8_d2 / t8_epi4 / t8_panel1k missed with 15-45 ps), so every build repairs to 90 ps setup and
+    # 5 ps hold (the v0.3.0 batch's per-config margins, made the platform's; tracker T5.9)
+    "asap7":    dict(period=1000, unit="ps", util=70, jobs=4, max_jobs=3,
+                     extra={"SETUP_SLACK_MARGIN": 90, "HOLD_SLACK_MARGIN": 5}),
 }
 
 # Layout signature (flow/tcl/logo.tcl): the text in 5x7-pixel letters of physical-only cells, placed

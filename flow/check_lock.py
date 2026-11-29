@@ -16,7 +16,8 @@ Enforces two invariants:
   2. When `--check-git-base <ref>` is supplied (e.g. in CI), `<ref>:flow/LAYOUT_LOCK.json` must be
      readable, and any change to the locked silicon artifacts or utilization settings relative to
      `<ref>` MUST be accompanied by a strictly higher semantic `release_version` in
-     `flow/LAYOUT_LOCK.json`.
+     `flow/LAYOUT_LOCK.json`, unless that version is unpublished (no git tag of its name), which
+     allows a re-freeze at the same version.
 """
 from __future__ import annotations
 
@@ -39,6 +40,13 @@ def parse_semver(ver: str) -> tuple[int, int, int]:
     if not m:
         raise ValueError(f"Invalid release_version '{ver}'; expected 'vMAJOR.MINOR.PATCH'")
     return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+
+def unpublished(version: str) -> bool:
+    """True while no git tag named `version` exists: the lock of an unpublished release may be
+    replaced at the same version (a re-freeze before the first release)."""
+    res = subprocess.run(["git", "-C", str(ROOT), "tag", "--list", version], capture_output=True, text=True)
+    return res.returncode == 0 and not res.stdout.strip()
 
 
 def sha256_file(path: Path) -> str:
@@ -230,7 +238,8 @@ def verify_lock(check_git_base: str | None = None) -> list[str]:
         else:
             base_lock = json.loads(res.stdout)
             base_ver = parse_semver(base_lock["release_version"])
-            if lock != base_lock and cur_ver <= base_ver:
+            relock = cur_ver == base_ver and unpublished(lock["release_version"])
+            if lock != base_lock and cur_ver <= base_ver and not relock:
                 errors.append(
                     f"Locked layout/PPA artifacts changed relative to {check_git_base}, "
                     f"but release_version '{lock['release_version']}' was not incremented above "
