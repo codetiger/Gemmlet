@@ -271,7 +271,7 @@ int main(void) {
     // 6a. First verify polling GEMM over gml_top_xif + gml_obi_mem, then test wfi IRQ wakeup
     int rc = gml_gemm_run(0, &info, ws, (uint32_t)(uintptr_t)ws,
                           g_gemm_a, G_K, g_gemm_b, G_N,
-                          c_out, G_N, G_M, G_N, G_K, 1, 1);
+                          c_out, G_N, G_M, G_N, G_K, 1, 1, 0u, 0u);
     puts_raw("gml-xif: poll GEMM rc=");
     put_u32((uint32_t)rc);
     putc_raw('\n');
@@ -279,7 +279,7 @@ int main(void) {
     MMIO_SLEEP_SEEN = 0u;
     rc = gml_gemm_run(0, &info, ws, (uint32_t)(uintptr_t)ws,
                       g_gemm_a, G_K, g_gemm_b, G_N,
-                      c_out, G_N, G_M, G_N, G_K, 1, 1);
+                      c_out, G_N, G_M, G_N, G_K, 1, 1, 0u, 0u);
     gml_perf perf;
     gml_read_perf(0, &perf);
     if (rc != GML_OK || MMIO_SLEEP_SEEN == 0u || g_gml_irqs == 0u) {
@@ -304,7 +304,7 @@ int main(void) {
     gml_requant rq0 = {l0_bias, l0_mul, l0_shift, L0_ZP, L0_MIN, L0_MAX, GML_ROUND_DOUBLE};
     gml_gemm_plan plan;
     rc = gml_layer_prepare(&plan, ws, (uint32_t)(uintptr_t)ws, &info,
-                           l0_a, L0_K, l0_b, L0_N, L0_M, L0_N, L0_K, &rq0);
+                           l0_a, L0_K, l0_b, L0_N, L0_M, L0_N, L0_K, &rq0, 0u);
     if (rc == GML_OK) rc = gml_run(0, &info, plan.prog, plan.prog_len, 0);
     if (rc == GML_OK) gml_layer_finish(&plan, ws, l0_out, L0_N, L0_M, L0_N);
     if (rc != GML_OK) {
@@ -320,7 +320,7 @@ int main(void) {
 
     gml_requant rq1 = {l1_bias, l1_mul, l1_shift, L1_ZP, L1_MIN, L1_MAX, GML_ROUND_SINGLE};
     rc = gml_layer_prepare(&plan, ws, (uint32_t)(uintptr_t)ws, &info,
-                           l1_a, L1_K, l1_b, L1_N, L1_M, L1_N, L1_K, &rq1);
+                           l1_a, L1_K, l1_b, L1_N, L1_M, L1_N, L1_K, &rq1, 0u);
     if (rc == GML_OK) rc = gml_run(0, &info, plan.prog, plan.prog_len, 0);
     if (rc == GML_OK) gml_layer_finish(&plan, ws, l1_out, L1_N, L1_M, L1_N);
     if (rc != GML_OK) {

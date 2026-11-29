@@ -52,7 +52,7 @@ static void scalar_gemm_rowmajor(GML_CBLAS_TRANSPOSE transa, GML_CBLAS_TRANSPOSE
 }
 
 static uint32_t pick_k_tile(uint32_t m, uint32_t n, uint32_t k, const gml_info *info, size_t ws_bytes) {
-    size_t full = gml_gemm_workspace_bytes_info(m, n, k, info);
+    size_t full = gml_gemm_workspace_bytes(m, n, k, info, 0u);
     if (full > 0u && full <= ws_bytes)
         return k;
     if (!info->load_c)
@@ -60,8 +60,8 @@ static uint32_t pick_k_tile(uint32_t m, uint32_t n, uint32_t k, const gml_info *
     uint32_t kd = info->k_depth ? info->k_depth : 1u;
     uint32_t step = 8u * kd;
     uint32_t lo = step;
-    if (gml_gemm_workspace_bytes_info(m, n, lo, info) == 0u
-        || gml_gemm_workspace_bytes_info(m, n, lo, info) > ws_bytes)
+    if (gml_gemm_workspace_bytes(m, n, lo, info, 0u) == 0u
+        || gml_gemm_workspace_bytes(m, n, lo, info, 0u) > ws_bytes)
         return 0u;
     uint32_t hi = k & ~(step - 1u);
     if (hi < lo)
@@ -69,7 +69,7 @@ static uint32_t pick_k_tile(uint32_t m, uint32_t n, uint32_t k, const gml_info *
     uint32_t best = lo;
     while (lo <= hi) {
         uint32_t mid = lo + (((hi - lo) / step) / 2u) * step;
-        size_t need = gml_gemm_workspace_bytes_info(m, n, mid, info);
+        size_t need = gml_gemm_workspace_bytes(m, n, mid, info, 0u);
         if (need > 0u && need <= ws_bytes) {
             best = mid;
             if (mid > 0xFFFFFFFFu - step)
@@ -126,17 +126,17 @@ int gml_blas_gemm_i8(const gml_blas_ctx *ctx, GML_CBLAS_LAYOUT layout,
                                            c, ldc, m, n, k, kt, a_signed, b_signed, ctx->max_polls);
             }
             if (alpha == 1 && beta == 1 && !oc && kt == k && ctx->info->load_c) {
-                return gml_gemm_run_acc_timeout(ctx->base, ctx->info, ctx->ws, ctx->ws_addr,
-                                                (const uint8_t *)a, lda, (const uint8_t *)b, ldb,
-                                                c, ldc, m, n, k, a_signed, b_signed, ctx->max_polls);
+                return gml_gemm_run(ctx->base, ctx->info, ctx->ws, ctx->ws_addr,
+                                    (const uint8_t *)a, lda, (const uint8_t *)b, ldb,
+                                    c, ldc, m, n, k, a_signed, b_signed, GML_OPT_ACC, ctx->max_polls);
             }
             // General (alpha, beta, oc): compute P = A * B on Gemmlet into workspace C, then combine
             // C[i, j] = alpha * P[i, j] + beta * C[i, j] + oc on the host in O(M * N).
             if (kt == k) {
                 gml_gemm_plan plan;
                 int rc = gml_gemm_prepare(&plan, ctx->ws, ctx->ws_addr, ctx->info,
-                                          (const uint8_t *)a, lda, (const uint8_t *)b, ldb,
-                                          m, n, k, a_signed, b_signed);
+                                          (const uint8_t *)a, lda, (const uint8_t *)b, ldb, NULL, 0u,
+                                          m, n, k, a_signed, b_signed, 0u);
                 if (rc == GML_OK) {
                     rc = gml_run(ctx->base, ctx->info, plan.prog, plan.prog_len, ctx->max_polls);
                     if (rc != GML_OK)

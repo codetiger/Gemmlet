@@ -15,6 +15,12 @@ Cleanup after the `v0.3.0` freeze. `make equiv` proves the RTL logically equal t
 and an OR into its register read data.
 
 - **Removed (breaking, before any public release):**
+  - The C driver has one function per operation (79 → 52). Every function that needs the core's geometry
+    takes `const gml_info *`; the GEMM and layer calls take `GML_OPT_ACC`, `GML_OPT_B_INT4` and
+    `GML_OPT_CHAIN` options instead of `_acc`, `_w4`, `_chain` and `_chain_w4` variants; every run
+    call takes `max_polls`; `gml_layer_finish` also unpacks the chained layout. Gone: the `_d` / `_w`
+    twins, the `*_workspace_bytes_info` twins, the `_timeout` twins, `gml_gemm_acc_program` and
+    `gml_layer_finish_chain` (27 functions). The program bytes the driver emits are unchanged.
   - The carry-save accumulator: `ACC_FORM` and `gml_pkg::ACC_CSA`/`ACC_CPA`, the carry inputs of the drain
     and `gml_requant_pre`, and the `gml_info.acc_csa` field. `HW_CONFIG2[6]` is reserved and reads 0. The
     plain adder was already the default and is smaller and lower energy at the same clock (spec §10.2).

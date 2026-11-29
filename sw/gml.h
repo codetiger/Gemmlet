@@ -4,12 +4,14 @@
 // Bare-metal driver for Gemmlet matrix core (docs/specification.md 5.3, 6.1, 6.2, 6.4).
 // Freestanding C99: needs only <stdint.h> and <stddef.h>, no allocation, no libc.
 //
-// A GEMM C[m][n] (int32) = A[m][k] x B[k][n] (int8 or uint8) takes four steps:
+// A GEMM C[m][n] (int32) = A[m][k] x B[k][n] (int8 or uint8) takes four steps, or one call to
+// gml_gemm_run(). Every function that needs the core's geometry takes the gml_info from step 1, and
+// the GEMM and layer calls take GML_OPT_* options (0 for a plain GEMM or layer):
 //   1. gml_probe()            read ID, HW_CONFIG, HW_CONFIG2 and HW_CONFIG3 (tile T, k-depth D,
 //                            port width W = 2*T*D, program buffer size, build options, features)
 //   2. gml_pack_a/b()         pack A and B into the core's panel layout in its SRAM (spec 5.3)
 //   3. gml_gemm_program()     build the 50-byte program: 8 CFG + the 10-byte kernel (spec 6.2),
-//                            or gml_gemm_acc_program() for in-core C += A x B (OP_LOAD_C = 0xA)
+//                            or with GML_OPT_ACC the in-core C += A x B program (OP_LOAD_C = 0xA)
 //   4. gml_run()              load the program, START, wait for DONE (polling or IRQ wait_fn)
 // Set GML_MODE_OUT_INT8 | GML_MODE_OUT_SHIFT(s) to write C as saturating int8 and use
 // gml_c_ld_int8(). For an int8 layer with TFLite requantization (MODE[9]) use the int8
@@ -122,7 +124,7 @@ enum gml_err {
 #define GML_MODE_B_INT4       0x800u  // B is 4-bit (gml_pack_b4): int4 with GML_MODE_B_SIGNED, else uint4
 #define GML_MODE_CHAIN_C      0x1000u // write int8 C in next layer's A-panel order (needs GML_MODE_OUT_INT8)
 
-// Size of the program gml_gemm_program / gml_gemm_acc_program builds: 8 x CFG (5 bytes) + 10-byte
+// Size of the program gml_gemm_program builds (either kernel): 8 x CFG (5 bytes) + 10-byte
 // kernel, and with GML_MODE_EPI 10 x CFG + kernel.
 #define GML_GEMM_PROGRAM_BYTES 50u
 #define GML_GEMM_EPI_PROGRAM_BYTES 60u
@@ -155,6 +157,12 @@ typedef struct {
     uint32_t mem_attr;      // HW_CONFIG3[4]: 1 if GML_REG_MEM_ATTR (0x038) is implemented
     uint32_t user_w;        // HW_CONFIG3[10:5]: AXI AxUSER width in [0, 32] (GML_REG_MEM_USER at 0x03C)
 } gml_info;
+
+// Options of the GEMM and layer calls (0 = a plain GEMM or layer). An option the core lacks
+// (gml_info) gives GML_ERR_UNSUPPORTED; an option a call does not take gives GML_ERR_ARG (or a size of 0).
+#define GML_OPT_ACC     0x1u  // GEMM: C += A x B, C preloaded through OP_LOAD_C (gml_info.load_c)
+#define GML_OPT_B_INT4  0x2u  // B holds 4-bit values, two per byte (W4A8, MODE[11]; gml_info.b_int4)
+#define GML_OPT_CHAIN   0x4u  // layer: int8 C in the next layer's A-panel order (MODE[12]; gml_info.chain_c)
 
 typedef struct {
     uint32_t m, n, k;
@@ -211,19 +219,17 @@ int gml_run(volatile uint32_t *base, const gml_info *info, const uint8_t *prog, 
 void gml_read_perf(volatile uint32_t *base, gml_perf *perf);
 
 // ---- host-side helpers (no device access) ----
-uint32_t gml_kp(uint32_t k);                                  // K padded to a multiple of 8 (D = 1)
-uint32_t gml_kp_d(uint32_t k, uint32_t k_depth);              // K padded to a multiple of 8 * k_depth
-uint32_t gml_c_ld(uint32_t n, uint32_t port_bytes);           // C row stride: 4n up to whole port words
-uint32_t gml_c_ld_int8(uint32_t n, uint32_t port_bytes);      // int8 C row stride: n up to whole port words
-size_t gml_packed_a_bytes(uint32_t m, uint32_t k, uint32_t tile);
-size_t gml_packed_b_bytes(uint32_t k, uint32_t n, uint32_t tile);
-size_t gml_packed_a_bytes_d(uint32_t m, uint32_t k, uint32_t tile, uint32_t k_depth);
-size_t gml_packed_b_bytes_d(uint32_t k, uint32_t n, uint32_t tile, uint32_t k_depth);
-size_t gml_chained_c_bytes(uint32_t m, uint32_t n, uint32_t tile);
-void gml_unpack_chain_c(int8_t *dst, size_t ldc, const uint8_t *src, uint32_t m, uint32_t n, uint32_t tile);
-void gml_pack_a(uint8_t *dst, const uint8_t *a, uint32_t m, uint32_t k, size_t lda, uint32_t tile);
-void gml_pack_a_d(uint8_t *dst, const uint8_t *a, uint32_t m, uint32_t k, size_t lda,
-                  uint32_t tile, uint32_t k_depth);
+// They take the core's geometry from `info` (tile, k_depth, port_bytes = 2 * tile * k_depth; what
+// gml_probe fills). A host-only tool sets those three fields. Invalid geometry gives 0 / no output.
+uint32_t gml_kp(uint32_t k, const gml_info *info);            // K padded to a multiple of 8 * k_depth
+uint32_t gml_c_ld(uint32_t n, const gml_info *info);          // C row stride: 4n up to whole port words
+uint32_t gml_c_ld_int8(uint32_t n, const gml_info *info);     // int8 C row stride: n up to whole port words
+size_t gml_packed_a_bytes(uint32_t m, uint32_t k, const gml_info *info);
+size_t gml_packed_b_bytes(uint32_t k, uint32_t n, const gml_info *info);
+size_t gml_chained_c_bytes(uint32_t m, uint32_t n, const gml_info *info);    // k_depth 1 only
+void gml_unpack_chain_c(int8_t *dst, size_t ldc, const uint8_t *src, uint32_t m, uint32_t n,
+                        const gml_info *info);
+void gml_pack_a(uint8_t *dst, const uint8_t *a, uint32_t m, uint32_t k, size_t lda, const gml_info *info);
 
 typedef struct {
     uint32_t h, w, c;                 // input height, width, channels (row stride w * c bytes)
@@ -233,22 +239,17 @@ typedef struct {
     uint32_t out_h, out_w;
     int8_t pad_value;
 } gml_conv;
-void gml_pack_a_conv(uint8_t *dst, const int8_t *x, const gml_conv *g, uint32_t tile);
-void gml_pack_a_conv_d(uint8_t *dst, const int8_t *x, const gml_conv *g, uint32_t tile, uint32_t k_depth);
-void gml_pack_b(uint8_t *dst, const uint8_t *b, uint32_t k, uint32_t n, size_t ldb, uint32_t tile);
-void gml_pack_b_d(uint8_t *dst, const uint8_t *b, uint32_t k, uint32_t n, size_t ldb,
-                  uint32_t tile, uint32_t k_depth);
-size_t gml_packed_b4_bytes(uint32_t k, uint32_t n, uint32_t tile);
-void gml_pack_b4(uint8_t *dst, const uint8_t *b, uint32_t k, uint32_t n, size_t ldb, uint32_t tile);
+void gml_pack_a_conv(uint8_t *dst, const int8_t *x, const gml_conv *g, const gml_info *info);
+void gml_pack_b(uint8_t *dst, const uint8_t *b, uint32_t k, uint32_t n, size_t ldb, const gml_info *info);
+size_t gml_packed_b4_bytes(uint32_t k, uint32_t n, const gml_info *info);   // k_depth 1 only
+void gml_pack_b4(uint8_t *dst, const uint8_t *b, uint32_t k, uint32_t n, size_t ldb, const gml_info *info);
 // Packs m x n int32 C (row stride ldc elements) into workspace C (byte row stride c_ld) for OP_LOAD_C.
 void gml_pack_c(uint8_t *dst, uint32_t c_ld, const int32_t *c, size_t ldc, uint32_t m, uint32_t n);
-size_t gml_gemm_program(uint8_t *out, size_t cap, const gml_gemm *g);
-// In-core C += A * B accumulate program (OP_LOAD_C = 0xA inside LOOP_T; needs gml_info.load_c).
-size_t gml_gemm_acc_program(uint8_t *out, size_t cap, const gml_gemm *g);
-size_t gml_epi_table_bytes(uint32_t n, uint32_t tile);
-size_t gml_epi_table_bytes_w(uint32_t n, uint32_t tile, uint32_t port_bytes);
-void gml_pack_epi(uint8_t *dst, const gml_requant *rq, uint32_t n, uint32_t tile);
-void gml_pack_epi_w(uint8_t *dst, const gml_requant *rq, uint32_t n, uint32_t tile, uint32_t port_bytes);
+// The GEMM program; with GML_OPT_ACC the in-core C += A * B program (OP_LOAD_C = 0xA inside LOOP_T,
+// needs gml_info.load_c). Returns its length, or 0.
+size_t gml_gemm_program(uint8_t *out, size_t cap, const gml_gemm *g, uint32_t opts);
+size_t gml_epi_table_bytes(uint32_t n, const gml_info *info);
+void gml_pack_epi(uint8_t *dst, const gml_requant *rq, uint32_t n, const gml_info *info);
 uint32_t gml_epi_out(int8_t zp_out, int8_t act_min, int8_t act_max);
 void gml_fold_input_zp(int32_t *bias_out, const int32_t *bias, const int8_t *b, size_t ldb,
                       uint32_t k, uint32_t n, int32_t zp_in);
@@ -261,51 +262,36 @@ typedef struct {
     uint8_t prog[GML_GEMM_EPI_PROGRAM_BYTES];
     uint32_t epi_off;                    // int8 layer API: the epilogue table's offset
     uint32_t m, n, k;                    // the shape the plan was prepared for
+    uint32_t opts;                       // the GML_OPT_* it was prepared with
+    uint32_t tile;                       // the core's T (the chained layout's panel width)
 } gml_gemm_plan;
 
-size_t gml_gemm_workspace_bytes(uint32_t m, uint32_t n, uint32_t k, uint32_t tile);
-size_t gml_gemm_workspace_bytes_info(uint32_t m, uint32_t n, uint32_t k, const gml_info *info);
+// Options: GML_OPT_ACC (C += A x B), GML_OPT_B_INT4 (B in [-8, 7], or [0, 15] unsigned).
+size_t gml_gemm_workspace_bytes(uint32_t m, uint32_t n, uint32_t k, const gml_info *info, uint32_t opts);
+// Packs A and B (and, with GML_OPT_ACC, the initial int32 C from c_init, row stride ldc_init
+// elements; otherwise c_init is unused) into ws.
 int gml_gemm_prepare(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
                     const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb,
-                    uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed);
-// In-core C += A * B (OP_LOAD_C; needs gml_info.load_c): packs A, B and initial int32 C into ws.
-int gml_gemm_prepare_acc(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
-                         const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb,
-                         const int32_t *c_init, size_t ldc_init,
-                         uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed);
+                    const int32_t *c_init, size_t ldc_init,
+                    uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed, uint32_t opts);
 void gml_gemm_finish(const gml_gemm_plan *plan, const uint8_t *ws, int32_t *c, size_t ldc,
                     uint32_t m, uint32_t n);
+// Prepare, run and finish. With GML_OPT_ACC, C is read as the initial value and overwritten with
+// C + A x B. max_polls = 0 waits without a limit (gml_run).
 int gml_gemm_run(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
-            const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
-            uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed);
-int gml_gemm_run_timeout(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
-            const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
-            uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed, uint32_t max_polls);
-int gml_gemm_run_acc(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
-                     const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
-                     uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed);
-int gml_gemm_run_acc_timeout(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
-                             const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
-                             uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed, uint32_t max_polls);
+                 const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
+                 uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed, uint32_t opts,
+                 uint32_t max_polls);
 // Bounded-SRAM arbitrary-K GEMM: splits K into chunks of at most k_tile, accumulating in-place in
 // SRAM via OP_LOAD_C (needs gml_info.load_c when k > k_tile) with zero host readback between chunks.
-size_t gml_gemm_ktiled_workspace_bytes(uint32_t m, uint32_t n, uint32_t k_tile, uint32_t tile);
+size_t gml_gemm_ktiled_workspace_bytes(uint32_t m, uint32_t n, uint32_t k_tile, const gml_info *info);
 int gml_gemm_run_ktiled(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
                         const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
                         uint32_t m, uint32_t n, uint32_t k, uint32_t k_tile,
                         int a_signed, int b_signed, uint32_t max_polls);
+// Repacks only A into a prepared plan's workspace (same shape and options; new activations).
 int gml_gemm_prepare_input(const gml_gemm_plan *plan, uint8_t *ws, const gml_info *info,
                            const uint8_t *a, size_t lda, uint32_t m, uint32_t k);
-size_t gml_gemm_workspace_bytes_w4(uint32_t m, uint32_t n, uint32_t k, uint32_t tile);
-int gml_gemm_prepare_w4(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
-                        const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb,
-                        uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed);
-int gml_gemm_run_w4(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
-                    const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
-                    uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed);
-int gml_gemm_run_w4_timeout(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
-                            const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
-                            uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed, uint32_t max_polls);
 
 #if defined(GML_ROCC) && defined(__riscv)
 // Direct 1-cycle RoCC status query (funct7 = 1, funct3 = 4 on custom-0): returns gml_top.irq_o.
@@ -317,11 +303,12 @@ static inline uint32_t gml_rocc_irq(void) {
 #endif
 
 // ---- int8 layer API: C[m][n] (int8) = requant(A[m][k] x B[k][n]), A and B int8 ----
-size_t gml_layer_workspace_bytes(uint32_t m, uint32_t n, uint32_t k, uint32_t tile);
-size_t gml_layer_workspace_bytes_info(uint32_t m, uint32_t n, uint32_t k, const gml_info *info);
+// Options: GML_OPT_B_INT4 (B in [-8, 7]) and GML_OPT_CHAIN (C in the next layer's A-panel order,
+// for gml_layer_bind_chained_input; gml_layer_finish still returns plain rows).
+size_t gml_layer_workspace_bytes(uint32_t m, uint32_t n, uint32_t k, const gml_info *info, uint32_t opts);
 int gml_layer_prepare(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
                      const int8_t *a, size_t lda, const int8_t *b, size_t ldb,
-                     uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq);
+                     uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq, uint32_t opts);
 void gml_layer_finish(const gml_gemm_plan *plan, const uint8_t *ws, int8_t *c, size_t ldc,
                      uint32_t m, uint32_t n);
 int gml_layer_prepare_input(const gml_gemm_plan *plan, uint8_t *ws, const gml_info *info,
@@ -331,31 +318,18 @@ int gml_layer_prepare_conv_input(const gml_gemm_plan *plan, uint8_t *ws, const g
 const int8_t *gml_layer_output(const gml_gemm_plan *plan, const uint8_t *ws);
 int gml_layer_run(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
                  const int8_t *a, size_t lda, const int8_t *b, size_t ldb, int8_t *c, size_t ldc,
-                 uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq, uint32_t max_polls);
+                 uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq, uint32_t opts,
+                 uint32_t max_polls);
 // Bounded-SRAM arbitrary-K int8 layer: splits K into chunks of at most k_tile, accumulating int32
 // partial sums in-place via OP_LOAD_C and running the hardware MODE[9]/MODE[10] epilogue on the
 // final chunk (zero host int32 readback or software requantization).
-size_t gml_layer_ktiled_workspace_bytes(uint32_t m, uint32_t n, uint32_t k_tile, uint32_t tile);
-size_t gml_layer_ktiled_workspace_bytes_info(uint32_t m, uint32_t n, uint32_t k_tile, const gml_info *info);
+size_t gml_layer_ktiled_workspace_bytes(uint32_t m, uint32_t n, uint32_t k_tile, const gml_info *info);
 int gml_layer_run_ktiled(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
                          const int8_t *a, size_t lda, const int8_t *b, size_t ldb, int8_t *c, size_t ldc,
                          uint32_t m, uint32_t n, uint32_t k, uint32_t k_tile,
                          const gml_requant *rq, uint32_t max_polls);
-int gml_layer_prepare_w4(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
-                        const int8_t *a, size_t lda, const int8_t *b, size_t ldb,
-                        uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq);
-int gml_layer_run_w4(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
-                    const int8_t *a, size_t lda, const int8_t *b, size_t ldb, int8_t *c, size_t ldc,
-                    uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq, uint32_t max_polls);
-size_t gml_layer_workspace_bytes_chain(uint32_t m, uint32_t n, uint32_t k, uint32_t tile);
-int gml_layer_prepare_chain(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
-                           const int8_t *a, size_t lda, const int8_t *b, size_t ldb,
-                           uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq);
-int gml_layer_prepare_chain_w4(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
-                              const int8_t *a, size_t lda, const int8_t *b, size_t ldb,
-                              uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq);
-void gml_layer_finish_chain(const gml_gemm_plan *plan, const uint8_t *ws, int8_t *c, size_t ldc,
-                           uint32_t m, uint32_t n, uint32_t tile);
+// Points dst_plan's A at src_plan's chained C (src prepared with GML_OPT_CHAIN), so the next
+// layer reads the previous layer's output without repacking.
 int gml_layer_bind_chained_input(gml_gemm_plan *dst_plan, const gml_gemm_plan *src_plan,
                                 uint32_t src_ws_addr, const gml_info *info);
 
@@ -364,13 +338,12 @@ int gml_layer_bind_chained_input(gml_gemm_plan *dst_plan, const gml_gemm_plan *s
 // w[kh*kw][c] with row stride ldw >= c, folded bias via gml_fold_input_zp(bias_out, bias, w, ldw,
 // kh*kw, c, zp_in)) bit-exact on the core + hardware MODE[9] epilogue in groups of T/2 channels
 // (using the T x (T/2) x 2*D half-column outer-product shape).
-size_t gml_depthwise_workspace_bytes(uint32_t out_h, uint32_t out_w, uint32_t kh, uint32_t kw, uint32_t tile);
-size_t gml_depthwise_workspace_bytes_info(uint32_t out_h, uint32_t out_w, uint32_t kh, uint32_t kw,
-                                          const gml_info *info);
+size_t gml_depthwise_workspace_bytes(uint32_t out_h, uint32_t out_w, uint32_t kh, uint32_t kw,
+                                     const gml_info *info);
 void gml_pack_a_dw(uint8_t *dst, const int8_t *x, const gml_conv *g, uint32_t c0, uint32_t g_ch,
-                   uint32_t tile, uint32_t k_depth);
+                   const gml_info *info);
 void gml_pack_b_dw(uint8_t *dst, const int8_t *w, size_t ldw, uint32_t kh_kw, uint32_t c0, uint32_t g_ch,
-                   uint32_t tile, uint32_t k_depth);
+                   const gml_info *info);
 int gml_depthwise_run(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
                       const int8_t *x, const gml_conv *g, const int8_t *w, size_t ldw,
                       int8_t *y, size_t ldy, const gml_requant *rq, uint32_t max_polls);

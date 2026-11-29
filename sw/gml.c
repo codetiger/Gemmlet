@@ -129,6 +129,12 @@ static unsigned tile_shift(uint32_t tile) {
     return s;
 }
 
+// The geometry a host helper needs: T, D and W = 2*T*D (gml_probe fills them; host-only tools set them).
+static int valid_geom(const gml_info *info) {
+    return info && valid_tile(info->tile) && valid_kd(eff_kd(info))
+           && info->port_bytes == 2u * info->tile * eff_kd(info);
+}
+
 static int valid_info(const gml_info *info) {
     if (!info || !valid_tile(info->tile))
         return 0;
@@ -295,7 +301,7 @@ void gml_read_perf(volatile uint32_t *base, gml_perf *perf) {
 
 // ---- packing (spec 5.3) ----
 
-uint32_t gml_kp_d(uint32_t k, uint32_t k_depth) {
+static uint32_t kp_d(uint32_t k, uint32_t k_depth) {
     if (!valid_kd(k_depth))
         return 0u;
     uint32_t step = 8u * k_depth;
@@ -304,11 +310,11 @@ uint32_t gml_kp_d(uint32_t k, uint32_t k_depth) {
     return (k + step - 1u) & ~(step - 1u);
 }
 
-uint32_t gml_kp(uint32_t k) {
-    return gml_kp_d(k, 1u);
+uint32_t gml_kp(uint32_t k, const gml_info *info) {
+    return valid_geom(info) ? kp_d(k, eff_kd(info)) : 0u;
 }
 
-uint32_t gml_c_ld(uint32_t n, uint32_t port_bytes) {
+static uint32_t c_ld_w(uint32_t n, uint32_t port_bytes) {
     if (port_bytes == 0u || (port_bytes & (port_bytes - 1u)) != 0u)
         return 0u;
     uint64_t mask = (uint64_t)port_bytes - 1ull;
@@ -316,12 +322,20 @@ uint32_t gml_c_ld(uint32_t n, uint32_t port_bytes) {
     return b <= 0xFFFFFFFFull ? (uint32_t)b : 0u;
 }
 
-uint32_t gml_c_ld_int8(uint32_t n, uint32_t port_bytes) {
+static uint32_t c_ld_int8_w(uint32_t n, uint32_t port_bytes) {
     if (port_bytes == 0u || (port_bytes & (port_bytes - 1u)) != 0u)
         return 0u;
     uint64_t mask = (uint64_t)port_bytes - 1ull;
     uint64_t b = ((uint64_t)n + mask) & ~mask;
     return b <= 0xFFFFFFFFull ? (uint32_t)b : 0u;
+}
+
+uint32_t gml_c_ld(uint32_t n, const gml_info *info) {
+    return valid_geom(info) ? c_ld_w(n, info->port_bytes) : 0u;
+}
+
+uint32_t gml_c_ld_int8(uint32_t n, const gml_info *info) {
+    return valid_geom(info) ? c_ld_int8_w(n, info->port_bytes) : 0u;
 }
 
 static uint32_t panel_width(uint32_t left, uint32_t tile) { return left <= tile / 2u ? tile / 2u : tile; }
@@ -336,7 +350,7 @@ static uint64_t packed_bytes_u64_d(uint32_t len, uint32_t k, uint32_t tile, uint
         return 0ull;
     uint32_t base = (len - 1u) & ~(tile - 1u);
     uint32_t w_last = panel_width(len - base, tile);
-    uint32_t kpad = gml_kp_d(k, kd);
+    uint32_t kpad = kp_d(k, kd);
     if (base > 0xFFFFFFFFu - w_last)
         return (uint64_t)kpad << 32;
     return (uint64_t)(base + w_last) * (uint64_t)kpad;
@@ -349,14 +363,12 @@ static size_t packed_bytes_d(uint32_t len, uint32_t k, uint32_t tile, uint32_t k
     return (size_t)total;
 }
 
-size_t gml_packed_a_bytes_d(uint32_t m, uint32_t k, uint32_t tile, uint32_t k_depth) {
-    return packed_bytes_d(m, k, tile, k_depth);
+size_t gml_packed_a_bytes(uint32_t m, uint32_t k, const gml_info *info) {
+    return valid_geom(info) ? packed_bytes_d(m, k, info->tile, eff_kd(info)) : 0u;
 }
-size_t gml_packed_b_bytes_d(uint32_t k, uint32_t n, uint32_t tile, uint32_t k_depth) {
-    return packed_bytes_d(n, k, tile, k_depth);
+size_t gml_packed_b_bytes(uint32_t k, uint32_t n, const gml_info *info) {
+    return valid_geom(info) ? packed_bytes_d(n, k, info->tile, eff_kd(info)) : 0u;
 }
-size_t gml_packed_a_bytes(uint32_t m, uint32_t k, uint32_t tile) { return packed_bytes_d(m, k, tile, 1u); }
-size_t gml_packed_b_bytes(uint32_t k, uint32_t n, uint32_t tile) { return packed_bytes_d(n, k, tile, 1u); }
 
 static uint64_t chained_c_bytes_u64(uint32_t m, uint32_t n, uint32_t tile) {
     if (!valid_tile(tile) || n > 0xFFFFFFF8u)
@@ -364,23 +376,25 @@ static uint64_t chained_c_bytes_u64(uint32_t m, uint32_t n, uint32_t tile) {
     if (m == 0u || n == 0u)
         return 0ull;
     uint32_t base = (m - 1u) & ~(tile - 1u);
-    uint32_t kpad = gml_kp(n);
+    uint32_t kpad = kp_d(n, 1u);
     if (base > 0xFFFFFFFFu - tile)
         return (uint64_t)kpad << 32;
     return (uint64_t)(base + tile) * (uint64_t)kpad;
 }
 
-size_t gml_chained_c_bytes(uint32_t m, uint32_t n, uint32_t tile) {
-    uint64_t total = chained_c_bytes_u64(m, n, tile);
+size_t gml_chained_c_bytes(uint32_t m, uint32_t n, const gml_info *info) {
+    if (!valid_geom(info) || eff_kd(info) > 1u)
+        return 0u;
+    uint64_t total = chained_c_bytes_u64(m, n, info->tile);
     if (total == UINT64_MAX || total > (uint64_t)SIZE_MAX)
         return 0u;
     return (size_t)total;
 }
 
-void gml_unpack_chain_c(int8_t *dst, size_t ldc, const uint8_t *src, uint32_t m, uint32_t n, uint32_t tile) {
+static void unpack_chain_c(int8_t *dst, size_t ldc, const uint8_t *src, uint32_t m, uint32_t n, uint32_t tile) {
     if (!dst || (!src && m > 0u && n > 0u) || !valid_tile(tile) || n > 0xFFFFFFF8u)
         return;
-    size_t npad = (size_t)gml_kp(n);
+    size_t npad = (size_t)kp_d(n, 1u);
     size_t row_stride = (size_t)tile * npad;
     for (uint64_t p = 0; p < (uint64_t)m; p += tile, src += row_stride) {
         uint32_t left = (uint32_t)((uint64_t)m - p);
@@ -392,6 +406,12 @@ void gml_unpack_chain_c(int8_t *dst, size_t ldc, const uint8_t *src, uint32_t m,
                 dst[j] = (int8_t)*col;
         }
     }
+}
+
+void gml_unpack_chain_c(int8_t *dst, size_t ldc, const uint8_t *src, uint32_t m, uint32_t n,
+                        const gml_info *info) {
+    if (valid_geom(info) && eff_kd(info) == 1u)
+        unpack_chain_c(dst, ldc, src, m, n, info->tile);
 }
 
 #if (defined(__GNUC__) || defined(__clang__)) && defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
@@ -478,11 +498,11 @@ static void transpose8(uint64_t r[8]) {
 #define GML_HAS_SWAR64 0
 #endif
 
-void gml_pack_a_d(uint8_t *dst, const uint8_t *a, uint32_t m, uint32_t k, size_t lda,
-                  uint32_t tile, uint32_t k_depth) {
+static void pack_a_d(uint8_t *dst, const uint8_t *a, uint32_t m, uint32_t k, size_t lda,
+                     uint32_t tile, uint32_t k_depth) {
     if (!dst || (!a && m > 0u && k > 0u) || !valid_tile(tile) || !valid_kd(k_depth))
         return;
-    uint32_t kpad = gml_kp_d(k, k_depth);
+    uint32_t kpad = kp_d(k, k_depth);
     if (k > 0u && kpad == 0u)
         return;
     for (uint64_t p = 0; p < (uint64_t)m; p += tile) {
@@ -533,11 +553,12 @@ void gml_pack_a_d(uint8_t *dst, const uint8_t *a, uint32_t m, uint32_t k, size_t
     }
 }
 
-void gml_pack_a(uint8_t *dst, const uint8_t *a, uint32_t m, uint32_t k, size_t lda, uint32_t tile) {
-    gml_pack_a_d(dst, a, m, k, lda, tile, 1u);
+void gml_pack_a(uint8_t *dst, const uint8_t *a, uint32_t m, uint32_t k, size_t lda, const gml_info *info) {
+    if (valid_geom(info))
+        pack_a_d(dst, a, m, k, lda, info->tile, eff_kd(info));
 }
 
-void gml_pack_a_conv_d(uint8_t *dst, const int8_t *xs, const gml_conv *g, uint32_t tile, uint32_t k_depth) {
+static void pack_a_conv_d(uint8_t *dst, const int8_t *xs, const gml_conv *g, uint32_t tile, uint32_t k_depth) {
     if (!dst || !g || !valid_tile(tile) || !valid_kd(k_depth) || !g->c || !g->kh || !g->kw || !g->out_w)
         return;
     const uint8_t *x = (const uint8_t *)xs;
@@ -549,7 +570,7 @@ void gml_pack_a_conv_d(uint8_t *dst, const int8_t *xs, const gml_conv *g, uint32
     uint32_t max_k = 0xFFFFFFFFu & ~(8u * k_depth - 1u);
     if (k64 > (uint64_t)max_k)
         return;
-    uint32_t k = (uint32_t)k64, kpad = gml_kp_d(k, k_depth);
+    uint32_t k = (uint32_t)k64, kpad = kp_d(k, k_depth);
     uint32_t pad4 = 0x01010101u * (uint32_t)(uint8_t)g->pad_value;
 #if GML_HAS_SWAR64
     uint64_t pad8 = 0x0101010101010101ull * (uint8_t)g->pad_value;
@@ -682,15 +703,16 @@ void gml_pack_a_conv_d(uint8_t *dst, const int8_t *xs, const gml_conv *g, uint32
     }
 }
 
-void gml_pack_a_conv(uint8_t *dst, const int8_t *xs, const gml_conv *g, uint32_t tile) {
-    gml_pack_a_conv_d(dst, xs, g, tile, 1u);
+void gml_pack_a_conv(uint8_t *dst, const int8_t *xs, const gml_conv *g, const gml_info *info) {
+    if (valid_geom(info))
+        pack_a_conv_d(dst, xs, g, info->tile, eff_kd(info));
 }
 
-void gml_pack_b_d(uint8_t *dst, const uint8_t *b, uint32_t k, uint32_t n, size_t ldb,
-                  uint32_t tile, uint32_t k_depth) {
+static void pack_b_d(uint8_t *dst, const uint8_t *b, uint32_t k, uint32_t n, size_t ldb,
+                     uint32_t tile, uint32_t k_depth) {
     if (!dst || (!b && k > 0u && n > 0u) || !valid_tile(tile) || !valid_kd(k_depth))
         return;
-    uint32_t kpad = gml_kp_d(k, k_depth);
+    uint32_t kpad = kp_d(k, k_depth);
     if (k > 0u && kpad == 0u)
         return;
     for (uint64_t p = 0; p < (uint64_t)n; p += tile) {
@@ -708,16 +730,20 @@ void gml_pack_b_d(uint8_t *dst, const uint8_t *b, uint32_t k, uint32_t n, size_t
     }
 }
 
-void gml_pack_b(uint8_t *dst, const uint8_t *b, uint32_t k, uint32_t n, size_t ldb, uint32_t tile) {
-    gml_pack_b_d(dst, b, k, n, ldb, tile, 1u);
+void gml_pack_b(uint8_t *dst, const uint8_t *b, uint32_t k, uint32_t n, size_t ldb, const gml_info *info) {
+    if (valid_geom(info))
+        pack_b_d(dst, b, k, n, ldb, info->tile, eff_kd(info));
 }
 
-size_t gml_packed_b4_bytes(uint32_t k, uint32_t n, uint32_t tile) { return packed_bytes_d(n, k, tile, 1u) / 2u; }
+// 4-bit B exists only at k_depth 1 (spec 6.1)
+size_t gml_packed_b4_bytes(uint32_t k, uint32_t n, const gml_info *info) {
+    return valid_geom(info) && eff_kd(info) == 1u ? packed_bytes_d(n, k, info->tile, 1u) / 2u : 0u;
+}
 
-void gml_pack_b4(uint8_t *dst, const uint8_t *b, uint32_t k, uint32_t n, size_t ldb, uint32_t tile) {
+static void pack_b4_t(uint8_t *dst, const uint8_t *b, uint32_t k, uint32_t n, size_t ldb, uint32_t tile) {
     if (!dst || (!b && k > 0u && n > 0u) || !valid_tile(tile) || k > 0xFFFFFFF8u)
         return;
-    uint32_t kpad = gml_kp(k);
+    uint32_t kpad = kp_d(k, 1u);
     for (uint64_t p = 0; p < (uint64_t)n; p += tile) {
         uint32_t w = panel_width((uint32_t)((uint64_t)n - p), tile);
         uint32_t cols = (uint64_t)n - p < w ? (uint32_t)((uint64_t)n - p) : w;
@@ -729,6 +755,11 @@ void gml_pack_b4(uint8_t *dst, const uint8_t *b, uint32_t k, uint32_t n, size_t 
                 *dst++ = (uint8_t)(lo | (hi << 4));
             }
     }
+}
+
+void gml_pack_b4(uint8_t *dst, const uint8_t *b, uint32_t k, uint32_t n, size_t ldb, const gml_info *info) {
+    if (valid_geom(info) && eff_kd(info) == 1u)
+        pack_b4_t(dst, b, k, n, ldb, info->tile);
 }
 
 static void put32(uint8_t *p, uint32_t v) {
@@ -773,7 +804,7 @@ static size_t emit_program(uint8_t *out, size_t cap, const gml_gemm *g, const ui
     return pc;
 }
 
-size_t gml_gemm_program(uint8_t *out, size_t cap, const gml_gemm *g) {
+static size_t gemm_program_k(uint8_t *out, size_t cap, const gml_gemm *g, int acc) {
     static const uint8_t kernel[10] = {
         ENC(OP_ZERO_C, 0),
         ENC(OP_STREAM_A, 0), ENC(OP_STREAM_B, 0),   // prime: tile 0 panels
@@ -784,10 +815,6 @@ size_t gml_gemm_program(uint8_t *out, size_t cap, const gml_gemm *g) {
         ENC(OP_SWAP_C, 0),                          //   drain the finished tile in the background
         ENC(OP_FENCE, 0),
     };
-    return emit_program(out, cap, g, kernel);
-}
-
-size_t gml_gemm_acc_program(uint8_t *out, size_t cap, const gml_gemm *g) {
     static const uint8_t acc_kernel[10] = {
         ENC(OP_STREAM_A, 0), ENC(OP_STREAM_B, 0),   // prime: tile 0 panels
         ENC(OP_LOOP_T, 6),                          // for each output tile (6-byte body):
@@ -798,12 +825,18 @@ size_t gml_gemm_acc_program(uint8_t *out, size_t cap, const gml_gemm *g) {
         ENC(OP_SWAP_C, 0),                          //   drain the finished tile in the background
         ENC(OP_FENCE, 0),
     };
-    return emit_program(out, cap, g, acc_kernel);
+    return emit_program(out, cap, g, acc ? acc_kernel : kernel);
+}
+
+size_t gml_gemm_program(uint8_t *out, size_t cap, const gml_gemm *g, uint32_t opts) {
+    if (opts & ~GML_OPT_ACC)
+        return 0u;
+    return gemm_program_k(out, cap, g, (opts & GML_OPT_ACC) != 0u);
 }
 
 // ---- epilogue (spec 10.1) ----
 
-size_t gml_epi_table_bytes_w(uint32_t n, uint32_t tile, uint32_t port_bytes) {
+static size_t epi_table_bytes_w(uint32_t n, uint32_t tile, uint32_t port_bytes) {
     if (!valid_tile(tile) || port_bytes < 2u * tile || (port_bytes & (port_bytes - 1u)) != 0u)
         return 0u;
     unsigned s = tile_shift(tile);
@@ -812,11 +845,11 @@ size_t gml_epi_table_bytes_w(uint32_t n, uint32_t tile, uint32_t port_bytes) {
     return b <= 0xFFFFFFFFull && b <= (uint64_t)SIZE_MAX ? (size_t)b : 0u;
 }
 
-size_t gml_epi_table_bytes(uint32_t n, uint32_t tile) {
-    return gml_epi_table_bytes_w(n, tile, 2u * tile);
+size_t gml_epi_table_bytes(uint32_t n, const gml_info *info) {
+    return valid_geom(info) ? epi_table_bytes_w(n, info->tile, info->port_bytes) : 0u;
 }
 
-void gml_pack_epi_w(uint8_t *dst, const gml_requant *rq, uint32_t n, uint32_t tile, uint32_t port_bytes) {
+static void pack_epi_w(uint8_t *dst, const gml_requant *rq, uint32_t n, uint32_t tile, uint32_t port_bytes) {
     if (!dst || !rq || (n > 0u && (!rq->m0 || !rq->shift)) || !valid_tile(tile)
         || port_bytes < 2u * tile || (port_bytes & (port_bytes - 1u)) != 0u)
         return;
@@ -836,8 +869,9 @@ void gml_pack_epi_w(uint8_t *dst, const gml_requant *rq, uint32_t n, uint32_t ti
     }
 }
 
-void gml_pack_epi(uint8_t *dst, const gml_requant *rq, uint32_t n, uint32_t tile) {
-    gml_pack_epi_w(dst, rq, n, tile, 2u * tile);
+void gml_pack_epi(uint8_t *dst, const gml_requant *rq, uint32_t n, const gml_info *info) {
+    if (valid_geom(info))
+        pack_epi_w(dst, rq, n, info->tile, info->port_bytes);
 }
 
 uint32_t gml_epi_out(int8_t zp_out, int8_t act_min, int8_t act_max) {
@@ -881,8 +915,8 @@ static int workspace_layout_ex(uint32_t m, uint32_t n, uint32_t k, uint32_t tile
     uint32_t al = w > 64u ? w : 64u;
     uint64_t pa_raw = packed_bytes_u64_d(m, k, tile, kd);
     uint64_t pb_raw = packed_bytes_u64_d(n, k, tile, kd);
-    uint32_t c_ld = chain ? gml_kp(n)
-                  : ((int8 && !c_int32_stride) ? gml_c_ld_int8(n, w) : gml_c_ld(n, w));
+    uint32_t c_ld = chain ? kp_d(n, 1u)
+                  : ((int8 && !c_int32_stride) ? c_ld_int8_w(n, w) : c_ld_w(n, w));
     if (pa_raw == UINT64_MAX || pb_raw == UINT64_MAX || c_ld == 0u)
         return 0;
     if (w4)
@@ -892,7 +926,7 @@ static int workspace_layout_ex(uint32_t m, uint32_t n, uint32_t k, uint32_t tile
     uint64_t cb = chain ? chained_c_bytes_u64(m, n, tile) : (uint64_t)m * (uint64_t)c_ld;
     if (cb == UINT64_MAX)
         return 0;
-    uint64_t tot = pa + pb + (int8 ? align_up(cb, al) + gml_epi_table_bytes_w(n, tile, w) : cb);
+    uint64_t tot = pa + pb + (int8 ? align_up(cb, al) + epi_table_bytes_w(n, tile, w) : cb);
     if (tot > 0xFFFFFFFFull || tot > (uint64_t)SIZE_MAX)
         return 0;
     *pa_out = pa;
@@ -903,28 +937,13 @@ static int workspace_layout_ex(uint32_t m, uint32_t n, uint32_t k, uint32_t tile
     return 1;
 }
 
-size_t gml_gemm_workspace_bytes(uint32_t m, uint32_t n, uint32_t k, uint32_t tile) {
-    uint64_t pa, pb, cb, tot;
-    uint32_t c_ld;
-    if (!workspace_layout_ex(m, n, k, tile, 1u, 0, 0, 0, 0, &pa, &pb, &c_ld, &cb, &tot))
-        return 0u;
-    return (size_t)tot;
-}
-
-size_t gml_gemm_workspace_bytes_info(uint32_t m, uint32_t n, uint32_t k, const gml_info *info) {
-    if (!valid_info(info))
+size_t gml_gemm_workspace_bytes(uint32_t m, uint32_t n, uint32_t k, const gml_info *info, uint32_t opts) {
+    if (!valid_info(info) || (opts & ~(GML_OPT_ACC | GML_OPT_B_INT4)))
         return 0u;
     uint64_t pa, pb, cb, tot;
     uint32_t c_ld;
-    if (!workspace_layout_ex(m, n, k, info->tile, eff_kd(info), 0, 0, 0, 0, &pa, &pb, &c_ld, &cb, &tot))
-        return 0u;
-    return (size_t)tot;
-}
-
-size_t gml_gemm_workspace_bytes_w4(uint32_t m, uint32_t n, uint32_t k, uint32_t tile) {
-    uint64_t pa, pb, cb, tot;
-    uint32_t c_ld;
-    if (!workspace_layout_ex(m, n, k, tile, 1u, 0, 1, 0, 0, &pa, &pb, &c_ld, &cb, &tot))
+    if (!workspace_layout_ex(m, n, k, info->tile, eff_kd(info), 0, (opts & GML_OPT_B_INT4) != 0u, 0, 0,
+                             &pa, &pb, &c_ld, &cb, &tot))
         return 0u;
     return (size_t)tot;
 }
@@ -966,6 +985,8 @@ static int gemm_prepare_impl(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr,
     if ((uint64_t)ws_addr + tot > 0x100000000ull)
         return GML_ERR_ARG;
     uint32_t t = info->tile;
+    plan->opts = (acc ? GML_OPT_ACC : 0u) | (w4 ? GML_OPT_B_INT4 : 0u);
+    plan->tile = t;
     plan->epi_off = 0u;
     plan->a_off = 0u;
     plan->b_off = (uint32_t)pa;
@@ -974,11 +995,11 @@ static int gemm_prepare_impl(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr,
     plan->m = m;
     plan->n = n;
     plan->k = k;
-    gml_pack_a_d(ws + plan->a_off, a, m, k, lda, t, kd);
+    pack_a_d(ws + plan->a_off, a, m, k, lda, t, kd);
     if (w4)
-        gml_pack_b4(ws + plan->b_off, b, k, n, ldb, t);
+        pack_b4_t(ws + plan->b_off, b, k, n, ldb, t);
     else
-        gml_pack_b_d(ws + plan->b_off, b, k, n, ldb, t, kd);
+        pack_b_d(ws + plan->b_off, b, k, n, ldb, t, kd);
     if (acc)
         gml_pack_c(ws + plan->c_off, plan->c_ld, c_init, ldc_init, m, n);
     if (g_cache_clean) {
@@ -991,29 +1012,19 @@ static int gemm_prepare_impl(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr,
                  .c_base = ws_addr + plan->c_off, .c_ld = plan->c_ld,
                  .mode = (a_signed ? GML_MODE_A_SIGNED : 0u) | (b_signed ? GML_MODE_B_SIGNED : 0u)
                          | (w4 ? GML_MODE_B_INT4 : 0u)};
-    plan->prog_len = (uint32_t)(acc ? gml_gemm_acc_program(plan->prog, sizeof plan->prog, &g)
-                                    : gml_gemm_program(plan->prog, sizeof plan->prog, &g));
+    plan->prog_len = (uint32_t)gemm_program_k(plan->prog, sizeof plan->prog, &g, acc);
     return plan->prog_len ? GML_OK : GML_ERR_ARG;
 }
 
 int gml_gemm_prepare(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
                     const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb,
-                    uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed) {
-    return gemm_prepare_impl(plan, ws, ws_addr, info, a, lda, b, ldb, NULL, 0u, 0, m, n, k, a_signed, b_signed, 0);
-}
-
-int gml_gemm_prepare_acc(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
-                         const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb,
-                         const int32_t *c_init, size_t ldc_init,
-                         uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed) {
-    return gemm_prepare_impl(plan, ws, ws_addr, info, a, lda, b, ldb, c_init, ldc_init, 1,
-                             m, n, k, a_signed, b_signed, 0);
-}
-
-int gml_gemm_prepare_w4(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
-                        const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb,
-                        uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed) {
-    return gemm_prepare_impl(plan, ws, ws_addr, info, a, lda, b, ldb, NULL, 0u, 0, m, n, k, a_signed, b_signed, 1);
+                    const int32_t *c_init, size_t ldc_init,
+                    uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed, uint32_t opts) {
+    if (opts & ~(GML_OPT_ACC | GML_OPT_B_INT4))
+        return GML_ERR_ARG;
+    return gemm_prepare_impl(plan, ws, ws_addr, info, a, lda, b, ldb, c_init, ldc_init,
+                             (opts & GML_OPT_ACC) != 0u, m, n, k, a_signed, b_signed,
+                             (opts & GML_OPT_B_INT4) != 0u);
 }
 
 int gml_gemm_prepare_input(const gml_gemm_plan *plan, uint8_t *ws, const gml_info *info,
@@ -1022,7 +1033,7 @@ int gml_gemm_prepare_input(const gml_gemm_plan *plan, uint8_t *ws, const gml_inf
         return GML_ERR_ARG;
     if (k > 0u && (!a || lda < (size_t)k))
         return GML_ERR_ARG;
-    gml_pack_a_d(ws + plan->a_off, a, m, k, lda, info->tile, eff_kd(info));
+    pack_a_d(ws + plan->a_off, a, m, k, lda, info->tile, eff_kd(info));
     if (g_cache_clean && plan->b_off > plan->a_off)
         g_cache_clean(ws + plan->a_off, plan->b_off - plan->a_off);
     GML_WMB();
@@ -1045,32 +1056,14 @@ void gml_gemm_finish(const gml_gemm_plan *plan, const uint8_t *ws, int32_t *c, s
     }
 }
 
-int gml_gemm_run_timeout(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
-            const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
-            uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed, uint32_t max_polls) {
-    gml_gemm_plan plan;
-    int rc = gml_gemm_prepare(&plan, ws, ws_addr, info, a, lda, b, ldb, m, n, k, a_signed, b_signed);
-    if (rc != GML_OK)
-        return rc;
-    rc = gml_run(base, info, plan.prog, plan.prog_len, max_polls);
-    if (rc == GML_OK)
-        gml_gemm_finish(&plan, ws, c, ldc, m, n);
-    return rc;
-}
-
 int gml_gemm_run(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
-            const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
-            uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed) {
-    return gml_gemm_run_timeout(base, info, ws, ws_addr, a, lda, b, ldb, c, ldc,
-                               m, n, k, a_signed, b_signed, 0);
-}
-
-int gml_gemm_run_acc_timeout(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
-                             const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
-                             uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed, uint32_t max_polls) {
+                 const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
+                 uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed, uint32_t opts,
+                 uint32_t max_polls) {
     gml_gemm_plan plan;
-    int rc = gml_gemm_prepare_acc(&plan, ws, ws_addr, info, a, lda, b, ldb, c, ldc,
-                                  m, n, k, a_signed, b_signed);
+    int acc = (opts & GML_OPT_ACC) != 0u;
+    int rc = gml_gemm_prepare(&plan, ws, ws_addr, info, a, lda, b, ldb, acc ? c : NULL, acc ? ldc : 0u,
+                              m, n, k, a_signed, b_signed, opts);
     if (rc != GML_OK)
         return rc;
     rc = gml_run(base, info, plan.prog, plan.prog_len, max_polls);
@@ -1079,15 +1072,8 @@ int gml_gemm_run_acc_timeout(volatile uint32_t *base, const gml_info *info, uint
     return rc;
 }
 
-int gml_gemm_run_acc(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
-                     const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
-                     uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed) {
-    return gml_gemm_run_acc_timeout(base, info, ws, ws_addr, a, lda, b, ldb, c, ldc,
-                                    m, n, k, a_signed, b_signed, 0);
-}
-
-size_t gml_gemm_ktiled_workspace_bytes(uint32_t m, uint32_t n, uint32_t k_tile, uint32_t tile) {
-    return gml_gemm_workspace_bytes(m, n, k_tile, tile);
+size_t gml_gemm_ktiled_workspace_bytes(uint32_t m, uint32_t n, uint32_t k_tile, const gml_info *info) {
+    return gml_gemm_workspace_bytes(m, n, k_tile, info, 0u);
 }
 
 int gml_gemm_run_ktiled(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
@@ -1099,8 +1085,8 @@ int gml_gemm_run_ktiled(volatile uint32_t *base, const gml_info *info, uint8_t *
     if (k > 0u && (!a || !b || lda < (size_t)k || ldb < (size_t)n))
         return GML_ERR_ARG;
     if (k <= k_tile)
-        return gml_gemm_run_timeout(base, info, ws, ws_addr, a, lda, b, ldb, c, ldc,
-                                    m, n, k, a_signed, b_signed, max_polls);
+        return gml_gemm_run(base, info, ws, ws_addr, a, lda, b, ldb, c, ldc,
+                            m, n, k, a_signed, b_signed, 0u, max_polls);
     if (!info->load_c)
         return GML_ERR_UNSUPPORTED;
     uint32_t kd = eff_kd(info);
@@ -1115,6 +1101,8 @@ int gml_gemm_run_ktiled(volatile uint32_t *base, const gml_info *info, uint8_t *
     if ((uint64_t)ws_addr + tot > 0x100000000ull)
         return GML_ERR_ARG;
     gml_gemm_plan plan;
+    plan.opts = 0u;
+    plan.tile = info->tile;
     plan.a_off = 0u;
     plan.b_off = (uint32_t)pa;
     plan.c_off = (uint32_t)(pa + pb);
@@ -1128,16 +1116,15 @@ int gml_gemm_run_ktiled(volatile uint32_t *base, const gml_info *info, uint8_t *
                     | (info->walk_cols && m > info->tile ? GML_MODE_WALK_COLS : 0u);
     for (uint32_t k0 = 0u; k0 < k; k0 += k_step) {
         uint32_t kc = k - k0 < k_step ? k - k0 : k_step;
-        gml_pack_a_d(ws + plan.a_off, a + k0, m, kc, lda, info->tile, kd);
-        gml_pack_b_d(ws + plan.b_off, b + (size_t)k0 * ldb, kc, n, ldb, info->tile, kd);
+        pack_a_d(ws + plan.a_off, a + k0, m, kc, lda, info->tile, kd);
+        pack_b_d(ws + plan.b_off, b + (size_t)k0 * ldb, kc, n, ldb, info->tile, kd);
         if (g_cache_clean && plan.c_off > 0u)
             g_cache_clean(ws, plan.c_off);
         GML_WMB();
         gml_gemm g = {.m = m, .n = n, .k = kc, .a_base = ws_addr + plan.a_off,
                       .b_base = ws_addr + plan.b_off, .c_base = ws_addr + plan.c_off,
                       .c_ld = plan.c_ld, .mode = mode};
-        size_t plen = k0 == 0u ? gml_gemm_program(plan.prog, sizeof plan.prog, &g)
-                               : gml_gemm_acc_program(plan.prog, sizeof plan.prog, &g);
+        size_t plen = gemm_program_k(plan.prog, sizeof plan.prog, &g, k0 != 0u);
         if (!plen)
             return GML_ERR_ARG;
         int rc = gml_run(base, info, plan.prog, plen, max_polls);
@@ -1148,50 +1135,15 @@ int gml_gemm_run_ktiled(volatile uint32_t *base, const gml_info *info, uint8_t *
     return GML_OK;
 }
 
-int gml_gemm_run_w4_timeout(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
-                            const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
-                            uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed, uint32_t max_polls) {
-    gml_gemm_plan plan;
-    int rc = gml_gemm_prepare_w4(&plan, ws, ws_addr, info, a, lda, b, ldb, m, n, k, a_signed, b_signed);
-    if (rc != GML_OK)
-        return rc;
-    rc = gml_run(base, info, plan.prog, plan.prog_len, max_polls);
-    if (rc == GML_OK)
-        gml_gemm_finish(&plan, ws, c, ldc, m, n);
-    return rc;
-}
-
-int gml_gemm_run_w4(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
-                    const uint8_t *a, size_t lda, const uint8_t *b, size_t ldb, int32_t *c, size_t ldc,
-                    uint32_t m, uint32_t n, uint32_t k, int a_signed, int b_signed) {
-    return gml_gemm_run_w4_timeout(base, info, ws, ws_addr, a, lda, b, ldb, c, ldc,
-                                   m, n, k, a_signed, b_signed, 0);
-}
-
 // ---- int8 layer API ----
 
-size_t gml_layer_workspace_bytes(uint32_t m, uint32_t n, uint32_t k, uint32_t tile) {
-    uint64_t pa, pb, cb, tot;
-    uint32_t c_ld;
-    if (!workspace_layout_ex(m, n, k, tile, 1u, 1, 0, 0, 0, &pa, &pb, &c_ld, &cb, &tot))
-        return 0u;
-    return (size_t)tot;
-}
-
-size_t gml_layer_workspace_bytes_info(uint32_t m, uint32_t n, uint32_t k, const gml_info *info) {
-    if (!valid_info(info))
+size_t gml_layer_workspace_bytes(uint32_t m, uint32_t n, uint32_t k, const gml_info *info, uint32_t opts) {
+    if (!valid_info(info) || (opts & ~(GML_OPT_B_INT4 | GML_OPT_CHAIN)))
         return 0u;
     uint64_t pa, pb, cb, tot;
     uint32_t c_ld;
-    if (!workspace_layout_ex(m, n, k, info->tile, eff_kd(info), 1, 0, 0, 0, &pa, &pb, &c_ld, &cb, &tot))
-        return 0u;
-    return (size_t)tot;
-}
-
-size_t gml_layer_workspace_bytes_chain(uint32_t m, uint32_t n, uint32_t k, uint32_t tile) {
-    uint64_t pa, pb, cb, tot;
-    uint32_t c_ld;
-    if (!workspace_layout_ex(m, n, k, tile, 1u, 1, 0, 1, 0, &pa, &pb, &c_ld, &cb, &tot))
+    if (!workspace_layout_ex(m, n, k, info->tile, eff_kd(info), 1, (opts & GML_OPT_B_INT4) != 0u,
+                             (opts & GML_OPT_CHAIN) != 0u, 0, &pa, &pb, &c_ld, &cb, &tot))
         return 0u;
     return (size_t)tot;
 }
@@ -1225,6 +1177,8 @@ static int layer_prepare(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, con
     if ((uint64_t)ws_addr + tot > 0x100000000ull)
         return GML_ERR_ARG;
     uint32_t t = info->tile;
+    plan->opts = (b4 ? GML_OPT_B_INT4 : 0u) | (chain ? GML_OPT_CHAIN : 0u);
+    plan->tile = t;
     plan->a_off = 0u;
     plan->b_off = (uint32_t)pa;
     plan->c_off = (uint32_t)(pa + pb);
@@ -1233,11 +1187,11 @@ static int layer_prepare(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, con
     plan->m = m;
     plan->n = n;
     plan->k = k;
-    gml_pack_a_d(ws + plan->a_off, (const uint8_t *)a, m, k, lda, t, kd);
+    pack_a_d(ws + plan->a_off, (const uint8_t *)a, m, k, lda, t, kd);
     if (b4)
-        gml_pack_b4(ws + plan->b_off, (const uint8_t *)b, k, n, ldb, t);
+        pack_b4_t(ws + plan->b_off, (const uint8_t *)b, k, n, ldb, t);
     else
-        gml_pack_b_d(ws + plan->b_off, (const uint8_t *)b, k, n, ldb, t, kd);
+        pack_b_d(ws + plan->b_off, (const uint8_t *)b, k, n, ldb, t, kd);
     if (chain && n < c_ld) {
         uint8_t *crow = ws + plan->c_off;
         size_t row_stride = (size_t)t * (size_t)c_ld;
@@ -1250,13 +1204,13 @@ static int layer_prepare(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, con
                 crow[z_off + z] = 0u;
         }
     }
-    gml_pack_epi_w(ws + plan->epi_off, rq, n, t, info->port_bytes);
+    pack_epi_w(ws + plan->epi_off, rq, n, t, info->port_bytes);
     if (g_cache_clean) {
         if (plan->c_off > 0u)
             g_cache_clean(ws, plan->c_off);
         if (chain && n < c_ld)
             g_cache_clean(ws + plan->c_off, (size_t)cb);
-        g_cache_clean(ws + plan->epi_off, gml_epi_table_bytes_w(n, t, info->port_bytes));
+        g_cache_clean(ws + plan->epi_off, epi_table_bytes_w(n, t, info->port_bytes));
     }
     GML_WMB();
     int cols = info->walk_cols && m > t;
@@ -1269,32 +1223,17 @@ static int layer_prepare(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, con
                          | (chain ? GML_MODE_CHAIN_C : 0u),
                  .epi_base = ws_addr + plan->epi_off,
                  .epi_out = gml_epi_out(rq->zp_out, rq->act_min, rq->act_max)};
-    plan->prog_len = (uint32_t)gml_gemm_program(plan->prog, sizeof plan->prog, &g);
+    plan->prog_len = (uint32_t)gemm_program_k(plan->prog, sizeof plan->prog, &g, 0);
     return plan->prog_len ? GML_OK : GML_ERR_ARG;
 }
 
 int gml_layer_prepare(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
                      const int8_t *a, size_t lda, const int8_t *b, size_t ldb,
-                     uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq) {
-    return layer_prepare(plan, ws, ws_addr, info, a, lda, b, ldb, m, n, k, rq, 0, 0);
-}
-
-int gml_layer_prepare_w4(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
-                        const int8_t *a, size_t lda, const int8_t *b, size_t ldb,
-                        uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq) {
-    return layer_prepare(plan, ws, ws_addr, info, a, lda, b, ldb, m, n, k, rq, 1, 0);
-}
-
-int gml_layer_prepare_chain(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
-                           const int8_t *a, size_t lda, const int8_t *b, size_t ldb,
-                           uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq) {
-    return layer_prepare(plan, ws, ws_addr, info, a, lda, b, ldb, m, n, k, rq, 0, 1);
-}
-
-int gml_layer_prepare_chain_w4(gml_gemm_plan *plan, uint8_t *ws, uint32_t ws_addr, const gml_info *info,
-                              const int8_t *a, size_t lda, const int8_t *b, size_t ldb,
-                              uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq) {
-    return layer_prepare(plan, ws, ws_addr, info, a, lda, b, ldb, m, n, k, rq, 1, 1);
+                     uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq, uint32_t opts) {
+    if (opts & ~(GML_OPT_B_INT4 | GML_OPT_CHAIN))
+        return GML_ERR_ARG;
+    return layer_prepare(plan, ws, ws_addr, info, a, lda, b, ldb, m, n, k, rq,
+                         (opts & GML_OPT_B_INT4) != 0u, (opts & GML_OPT_CHAIN) != 0u);
 }
 
 int gml_layer_prepare_input(const gml_gemm_plan *plan, uint8_t *ws, const gml_info *info,
@@ -1313,7 +1252,7 @@ int gml_layer_prepare_conv_input(const gml_gemm_plan *plan, uint8_t *ws, const g
         return GML_ERR_ARG;
     if (plan->k > 0u && plan->m > 0u && !x)
         return GML_ERR_ARG;
-    gml_pack_a_conv_d(ws + plan->a_off, x, g, info->tile, eff_kd(info));
+    pack_a_conv_d(ws + plan->a_off, x, g, info->tile, eff_kd(info));
     if (g_cache_clean && plan->b_off > plan->a_off)
         g_cache_clean(ws + plan->a_off, plan->b_off - plan->a_off);
     GML_WMB();
@@ -1333,6 +1272,16 @@ void gml_layer_finish(const gml_gemm_plan *plan, const uint8_t *ws, int8_t *c, s
                      uint32_t m, uint32_t n) {
     if (!plan || !ws || !c)
         return;
+    if (plan->opts & GML_OPT_CHAIN) {                // MODE[12]: C is in the next layer's A-panel order
+        if (!valid_tile(plan->tile))
+            return;
+        GML_RMB();
+        uint64_t cb = chained_c_bytes_u64(m, n, plan->tile);
+        if (g_cache_invalidate && cb > 0u && cb != UINT64_MAX && cb <= (uint64_t)SIZE_MAX)
+            g_cache_invalidate(ws + plan->c_off, (size_t)cb);
+        unpack_chain_c(c, ldc, ws + plan->c_off, m, n, plan->tile);
+        return;
+    }
     GML_RMB();
     if (g_cache_invalidate && m > 0u && n > 0u)
         g_cache_invalidate(ws + plan->c_off, (size_t)m * plan->c_ld);
@@ -1345,9 +1294,10 @@ void gml_layer_finish(const gml_gemm_plan *plan, const uint8_t *ws, int8_t *c, s
 
 int gml_layer_run(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
                  const int8_t *a, size_t lda, const int8_t *b, size_t ldb, int8_t *c, size_t ldc,
-                 uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq, uint32_t max_polls) {
+                 uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq, uint32_t opts,
+                 uint32_t max_polls) {
     gml_gemm_plan plan;
-    int rc = gml_layer_prepare(&plan, ws, ws_addr, info, a, lda, b, ldb, m, n, k, rq);
+    int rc = gml_layer_prepare(&plan, ws, ws_addr, info, a, lda, b, ldb, m, n, k, rq, opts);
     if (rc != GML_OK)
         return rc;
     rc = gml_run(base, info, plan.prog, plan.prog_len, max_polls);
@@ -1356,15 +1306,7 @@ int gml_layer_run(volatile uint32_t *base, const gml_info *info, uint8_t *ws, ui
     return rc;
 }
 
-size_t gml_layer_ktiled_workspace_bytes(uint32_t m, uint32_t n, uint32_t k_tile, uint32_t tile) {
-    uint64_t pa, pb, cb, tot;
-    uint32_t c_ld;
-    if (!workspace_layout_ex(m, n, k_tile, tile, 1u, 1, 0, 0, 1, &pa, &pb, &c_ld, &cb, &tot))
-        return 0u;
-    return (size_t)tot;
-}
-
-size_t gml_layer_ktiled_workspace_bytes_info(uint32_t m, uint32_t n, uint32_t k_tile, const gml_info *info) {
+size_t gml_layer_ktiled_workspace_bytes(uint32_t m, uint32_t n, uint32_t k_tile, const gml_info *info) {
     if (!valid_info(info))
         return 0u;
     uint64_t pa, pb, cb, tot;
@@ -1388,7 +1330,7 @@ int gml_layer_run_ktiled(volatile uint32_t *base, const gml_info *info, uint8_t 
     if (k > 0u && (!a || !b || lda < (size_t)k || ldb < (size_t)n))
         return GML_ERR_ARG;
     if (k <= k_tile)
-        return gml_layer_run(base, info, ws, ws_addr, a, lda, b, ldb, c, ldc, m, n, k, rq, max_polls);
+        return gml_layer_run(base, info, ws, ws_addr, a, lda, b, ldb, c, ldc, m, n, k, rq, 0u, max_polls);
     if (!info->load_c)
         return GML_ERR_UNSUPPORTED;
     uint32_t kd = eff_kd(info);
@@ -1404,6 +1346,8 @@ int gml_layer_run_ktiled(volatile uint32_t *base, const gml_info *info, uint8_t 
         return GML_ERR_ARG;
     uint32_t t = info->tile;
     gml_gemm_plan plan;
+    plan.opts = 0u;
+    plan.tile = t;
     plan.a_off = 0u;
     plan.b_off = (uint32_t)pa;
     plan.c_off = (uint32_t)(pa + pb);
@@ -1413,9 +1357,9 @@ int gml_layer_run_ktiled(volatile uint32_t *base, const gml_info *info, uint8_t 
     plan.m = m;
     plan.n = n;
     plan.k = k_step;
-    gml_pack_epi_w(ws + plan.epi_off, rq, n, t, info->port_bytes);
+    pack_epi_w(ws + plan.epi_off, rq, n, t, info->port_bytes);
     if (g_cache_clean)
-        g_cache_clean(ws + plan.epi_off, gml_epi_table_bytes_w(n, t, info->port_bytes));
+        g_cache_clean(ws + plan.epi_off, epi_table_bytes_w(n, t, info->port_bytes));
     uint32_t walk = info->walk_cols && m > t ? GML_MODE_WALK_COLS : 0u;
     uint32_t base_mode = GML_MODE_A_SIGNED | GML_MODE_B_SIGNED | walk;
     uint32_t epi_mode = base_mode | GML_MODE_OUT_INT8 | GML_MODE_EPI
@@ -1424,8 +1368,8 @@ int gml_layer_run_ktiled(volatile uint32_t *base, const gml_info *info, uint8_t 
     for (uint32_t k0 = 0u; k0 < k; k0 += k_step) {
         uint32_t kc = k - k0 < k_step ? k - k0 : k_step;
         int is_last = (k0 + kc >= k);
-        gml_pack_a_d(ws + plan.a_off, (const uint8_t *)(a + k0), m, kc, lda, t, kd);
-        gml_pack_b_d(ws + plan.b_off, (const uint8_t *)(b + (size_t)k0 * ldb), kc, n, ldb, t, kd);
+        pack_a_d(ws + plan.a_off, (const uint8_t *)(a + k0), m, kc, lda, t, kd);
+        pack_b_d(ws + plan.b_off, (const uint8_t *)(b + (size_t)k0 * ldb), kc, n, ldb, t, kd);
         if (g_cache_clean && plan.c_off > 0u)
             g_cache_clean(ws, plan.c_off);
         GML_WMB();
@@ -1433,8 +1377,7 @@ int gml_layer_run_ktiled(volatile uint32_t *base, const gml_info *info, uint8_t 
                       .b_base = ws_addr + plan.b_off, .c_base = ws_addr + plan.c_off,
                       .c_ld = plan.c_ld, .mode = is_last ? epi_mode : base_mode,
                       .epi_base = ws_addr + plan.epi_off, .epi_out = eout};
-        size_t plen = k0 == 0u ? gml_gemm_program(plan.prog, sizeof plan.prog, &g)
-                               : gml_gemm_acc_program(plan.prog, sizeof plan.prog, &g);
+        size_t plen = gemm_program_k(plan.prog, sizeof plan.prog, &g, k0 != 0u);
         if (!plen)
             return GML_ERR_ARG;
         int rc = gml_run(base, info, plan.prog, plen, max_polls);
@@ -1443,30 +1386,6 @@ int gml_layer_run_ktiled(volatile uint32_t *base, const gml_info *info, uint8_t 
     }
     gml_layer_finish(&plan, ws, c, ldc, m, n);
     return GML_OK;
-}
-
-int gml_layer_run_w4(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
-                    const int8_t *a, size_t lda, const int8_t *b, size_t ldb, int8_t *c, size_t ldc,
-                    uint32_t m, uint32_t n, uint32_t k, const gml_requant *rq, uint32_t max_polls) {
-    gml_gemm_plan plan;
-    int rc = gml_layer_prepare_w4(&plan, ws, ws_addr, info, a, lda, b, ldb, m, n, k, rq);
-    if (rc != GML_OK)
-        return rc;
-    rc = gml_run(base, info, plan.prog, plan.prog_len, max_polls);
-    if (rc == GML_OK)
-        gml_layer_finish(&plan, ws, c, ldc, m, n);
-    return rc;
-}
-
-void gml_layer_finish_chain(const gml_gemm_plan *plan, const uint8_t *ws, int8_t *c, size_t ldc,
-                           uint32_t m, uint32_t n, uint32_t tile) {
-    if (!plan || !ws || !c || !valid_tile(tile))
-        return;
-    GML_RMB();
-    size_t cb = gml_chained_c_bytes(m, n, tile);
-    if (g_cache_invalidate && cb > 0u)
-        g_cache_invalidate(ws + plan->c_off, cb);
-    gml_unpack_chain_c(c, ldc, ws + plan->c_off, m, n, tile);
 }
 
 int gml_layer_bind_chained_input(gml_gemm_plan *dst_plan, const gml_gemm_plan *src_plan,
@@ -1487,8 +1406,8 @@ int gml_layer_bind_chained_input(gml_gemm_plan *dst_plan, const gml_gemm_plan *s
 
 // ---- depthwise 2-D convolution via channel-grouped block-diagonal B ----
 
-size_t gml_depthwise_workspace_bytes_info(uint32_t out_h, uint32_t out_w, uint32_t kh, uint32_t kw,
-                                          const gml_info *info) {
+size_t gml_depthwise_workspace_bytes(uint32_t out_h, uint32_t out_w, uint32_t kh, uint32_t kw,
+                                     const gml_info *info) {
     if (!valid_info(info) || !out_h || !out_w || !kh || !kw)
         return 0u;
     uint64_t m64 = (uint64_t)out_h * (uint64_t)out_w;
@@ -1496,22 +1415,11 @@ size_t gml_depthwise_workspace_bytes_info(uint32_t out_h, uint32_t out_w, uint32
     uint32_t grp = info->tile / 2u;
     if (m64 > 0xFFFFFFFFull || khw > 0xFFFFFFFFull / (uint64_t)grp)
         return 0u;
-    return gml_layer_workspace_bytes_info((uint32_t)m64, grp, (uint32_t)(khw * grp), info);
+    return gml_layer_workspace_bytes((uint32_t)m64, grp, (uint32_t)(khw * grp), info, 0u);
 }
 
-size_t gml_depthwise_workspace_bytes(uint32_t out_h, uint32_t out_w, uint32_t kh, uint32_t kw, uint32_t tile) {
-    if (!valid_tile(tile) || !out_h || !out_w || !kh || !kw)
-        return 0u;
-    uint64_t m64 = (uint64_t)out_h * (uint64_t)out_w;
-    uint64_t khw = (uint64_t)kh * (uint64_t)kw;
-    uint32_t grp = tile / 2u;
-    if (m64 > 0xFFFFFFFFull || khw > 0xFFFFFFFFull / (uint64_t)grp)
-        return 0u;
-    return gml_layer_workspace_bytes((uint32_t)m64, grp, (uint32_t)(khw * grp), tile);
-}
-
-void gml_pack_a_dw(uint8_t *dst, const int8_t *xs, const gml_conv *g, uint32_t c0, uint32_t g_ch,
-                   uint32_t tile, uint32_t k_depth) {
+static void pack_a_dw_t(uint8_t *dst, const int8_t *xs, const gml_conv *g, uint32_t c0, uint32_t g_ch,
+                        uint32_t tile, uint32_t k_depth) {
     if (!dst || !xs || !g || !valid_tile(tile) || !valid_kd(k_depth) || !g_ch || g_ch > tile / 2u
         || c0 + g_ch > g->c || !g->kh || !g->kw || !g->out_w)
         return;
@@ -1521,7 +1429,7 @@ void gml_pack_a_dw(uint8_t *dst, const int8_t *xs, const gml_conv *g, uint32_t c
     if (khw > 0xFFFFFFFFull / (uint64_t)g_ch)
         return;
     uint32_t k = (uint32_t)(khw * (uint64_t)g_ch);
-    uint32_t kpad = gml_kp_d(k, k_depth);
+    uint32_t kpad = kp_d(k, k_depth);
     if (kpad == 0u)
         return;
     uint32_t oy_p = 0u, ox_p = 0u;
@@ -1564,15 +1472,21 @@ void gml_pack_a_dw(uint8_t *dst, const int8_t *xs, const gml_conv *g, uint32_t c
     }
 }
 
-void gml_pack_b_dw(uint8_t *dst, const int8_t *w, size_t ldw, uint32_t kh_kw, uint32_t c0, uint32_t g_ch,
-                   uint32_t tile, uint32_t k_depth) {
+void gml_pack_a_dw(uint8_t *dst, const int8_t *x, const gml_conv *g, uint32_t c0, uint32_t g_ch,
+                   const gml_info *info) {
+    if (valid_geom(info))
+        pack_a_dw_t(dst, x, g, c0, g_ch, info->tile, eff_kd(info));
+}
+
+static void pack_b_dw_t(uint8_t *dst, const int8_t *w, size_t ldw, uint32_t kh_kw, uint32_t c0, uint32_t g_ch,
+                        uint32_t tile, uint32_t k_depth) {
     if (!dst || !w || !valid_tile(tile) || !valid_kd(k_depth) || !g_ch || g_ch > tile / 2u || !kh_kw)
         return;
     uint64_t k64 = (uint64_t)kh_kw * (uint64_t)g_ch;
     if (k64 > 0xFFFFFFF0ull)
         return;
     uint32_t k = (uint32_t)k64;
-    uint32_t kpad = gml_kp_d(k, k_depth);
+    uint32_t kpad = kp_d(k, k_depth);
     uint32_t pw = tile / 2u;                         // g_ch <= tile / 2: single half-width B panel
     uint32_t tap = 0u, ch = 0u;
     for (uint32_t kk = 0u; kk < kpad; kk++) {
@@ -1584,6 +1498,12 @@ void gml_pack_b_dw(uint8_t *dst, const int8_t *w, size_t ldw, uint32_t kh_kw, ui
             tap++;
         }
     }
+}
+
+void gml_pack_b_dw(uint8_t *dst, const int8_t *w, size_t ldw, uint32_t kh_kw, uint32_t c0, uint32_t g_ch,
+                   const gml_info *info) {
+    if (valid_geom(info))
+        pack_b_dw_t(dst, w, ldw, kh_kw, c0, g_ch, info->tile, eff_kd(info));
 }
 
 int gml_depthwise_run(volatile uint32_t *base, const gml_info *info, uint8_t *ws, uint32_t ws_addr,
@@ -1624,18 +1544,18 @@ int gml_depthwise_run(volatile uint32_t *base, const gml_info *info, uint8_t *ws
                     | (info->walk_cols && m > t ? GML_MODE_WALK_COLS : 0u)
                     | (rq->rounding == GML_ROUND_SINGLE ? GML_MODE_ROUND1 : 0u);
     uint32_t eout = gml_epi_out(rq->zp_out, rq->act_min, rq->act_max);
-    size_t epi_sz = gml_epi_table_bytes_w(grp, t, info->port_bytes);
+    size_t epi_sz = epi_table_bytes_w(grp, t, info->port_bytes);
     uint8_t prog[GML_GEMM_EPI_PROGRAM_BYTES];
 
     for (uint32_t c0 = 0u; c0 < g->c; c0 += grp) {
         uint32_t g_ch = g->c - c0 < grp ? g->c - c0 : grp;
         uint32_t k_grp = kh_kw * g_ch;
-        gml_pack_a_dw(ws + a_off, x, g, c0, g_ch, t, kd);
-        gml_pack_b_dw(ws + b_off, w, ldw, kh_kw, c0, g_ch, t, kd);
+        pack_a_dw_t(ws + a_off, x, g, c0, g_ch, t, kd);
+        pack_b_dw_t(ws + b_off, w, ldw, kh_kw, c0, g_ch, t, kd);
         gml_requant grq = {.bias = rq->bias ? rq->bias + c0 : NULL, .m0 = rq->m0 + c0,
                            .shift = rq->shift + c0, .zp_out = rq->zp_out,
                            .act_min = rq->act_min, .act_max = rq->act_max, .rounding = rq->rounding};
-        gml_pack_epi_w(ws + epi_off, &grq, g_ch, t, info->port_bytes);
+        pack_epi_w(ws + epi_off, &grq, g_ch, t, info->port_bytes);
         if (g_cache_clean) {
             if (c_off > 0u)
                 g_cache_clean(ws, c_off);
@@ -1645,7 +1565,7 @@ int gml_depthwise_run(volatile uint32_t *base, const gml_info *info, uint8_t *ws
         gml_gemm gm = {.m = m, .n = g_ch, .k = k_grp, .a_base = ws_addr + a_off,
                        .b_base = ws_addr + b_off, .c_base = ws_addr + c_off, .c_ld = c_ld,
                        .mode = mode, .epi_base = ws_addr + epi_off, .epi_out = eout};
-        size_t plen = gml_gemm_program(prog, sizeof prog, &gm);
+        size_t plen = gemm_program_k(prog, sizeof prog, &gm, 0);
         if (!plen)
             return GML_ERR_ARG;
         int rc = gml_run(base, info, prog, plen, max_polls);

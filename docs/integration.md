@@ -133,8 +133,8 @@ model (88.7% with int8 output).
 
 - `A_BASE`, `B_BASE`, `C_BASE` and `C_LD` must be multiples of W. The core stops with `ERR_ALIGN`
   otherwise.
-- C rows are padded to whole W-byte words. The host-side helpers are `gml_c_ld(n, W)` for int32 and
-  `gml_c_ld_int8(n, W)` for int8.
+- C rows are padded to whole W-byte words. The host-side helpers are `gml_c_ld(n, info)` for int32 and
+  `gml_c_ld_int8(n, info)` for int8 (`info` from `gml_probe`).
 - int32 C tile `(ti, tj)` starts at `C_BASE + T*ti*C_LD + 4*T*tj`. int8 starts at
   `C_BASE + T*ti*C_LD + T*tj`.
 - In int8 row mode (`MODE[2]`, `MODE[12] = 0`) a write is one W-byte word carrying one T-byte tile row

@@ -65,7 +65,7 @@ user wrapper or larger `BURST_BEATS` values (which are covered by simulation).
   32-bit SWAR `transpose4`), freestanding RV32IMC and RV64IMC cross-compilation (`-DGML_XIF`,
   `-DGML_ROCC`, and `-DGML_ZICBOM` included) with zero undefined `libgcc` symbols, the program builder,
   `gml_set_wait_fn` IRQ wakeup, `ADDR_HI` 64-bit workspace placement, `MEM_ATTR`/`MEM_USER` AXI sidebands,
-  error/abort/timeout/null-argument paths, in-core `C += A × B` (`gml_gemm_run_acc`), arbitrary-`K` SRAM
+  error/abort/timeout/null-argument paths, in-core `C += A × B` (`gml_gemm_run` with `GML_OPT_ACC`), arbitrary-`K` SRAM
   tiling (`gml_gemm_run_ktiled`, `gml_layer_run_ktiled`), depthwise conv (`gml_depthwise_run`), integer
   CBLAS (`gml_blas.c`), and CMSIS-NN / TFLite Micro (`gml_cmsis_nn.c`) end to end at T = 4/8/16/32 and `K_DEPTH = 1/2`.
 - `bash bench/xif/run.sh all`: Verilator co-simulation of both OpenHW `CV32E40X` (`RV32IM`,

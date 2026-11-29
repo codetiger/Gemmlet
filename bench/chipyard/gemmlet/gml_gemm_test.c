@@ -48,12 +48,12 @@ int main(void) {
     for (int k = 0; k < K; k++)
         for (int j = 0; j < N; j++) b[k][j] = rnd();
 
-    if (gml_gemm_workspace_bytes(M, N, K, info.tile) > sizeof ws) {
+    if (gml_gemm_workspace_bytes(M, N, K, &info, 0u) > sizeof ws) {
         printf("gml: workspace too small for T=%u\n", (unsigned)info.tile);
         return 1;
     }
     int rc = gml_gemm_run(gml, &info, ws, (uint32_t)(uintptr_t)ws, (const uint8_t *)a, K,
-                         (const uint8_t *)b, N, &c[0][0], N, M, N, K, 1, 1);
+                         (const uint8_t *)b, N, &c[0][0], N, M, N, K, 1, 1, 0u, 0u);
     gml_perf perf;
     gml_read_perf(gml, &perf);
     printf("gml: run rc=%d cycles=%u beats=%u reads=%u writes=%u\n", rc, (unsigned)perf.cycles,

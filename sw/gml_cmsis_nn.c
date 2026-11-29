@@ -76,18 +76,22 @@ static size_t align_sz(size_t x, size_t a) {
     return (x + a - 1u) & ~(a - 1u);
 }
 
+// Buffer sizes before a device is registered assume the reference core (T = 8, D = 1, W = 16).
+static const gml_info *size_info(void) {
+    static const gml_info t8 = {.tile = 8u, .port_bytes = 16u, .fifo_depth = 8u, .macq_depth = 4u,
+                                .prog_bytes = 64u, .k_depth = 1u};
+    return (g_cmsis_dev && g_cmsis_dev->info) ? g_cmsis_dev->info : &t8;
+}
+
 int32_t gml_cmsis_convolve_s8_get_buffer_size(const gml_cmsis_nn_dims *input_dims,
                                               const gml_cmsis_nn_dims *filter_dims,
                                               const gml_cmsis_nn_dims *output_dims) {
     if (!input_dims || !filter_dims || !output_dims)
         return 0;
-    const gml_info *info = (g_cmsis_dev && g_cmsis_dev->info) ? g_cmsis_dev->info : NULL;
-    uint32_t tile = info ? info->tile : 8u;
     uint32_t m = (uint32_t)output_dims->h * (uint32_t)output_dims->w;
     uint32_t n = (uint32_t)output_dims->c;
     uint32_t k = (uint32_t)filter_dims->h * (uint32_t)filter_dims->w * (uint32_t)input_dims->c;
-    size_t ws = info ? gml_layer_workspace_bytes_info(m, n, k, info)
-                     : gml_layer_workspace_bytes(m, n, k, tile);
+    size_t ws = gml_layer_workspace_bytes(m, n, k, size_info(), 0u);
     // Reserve host scratch after core workspace: transposed B (k * n) + folded int32 bias (4 * n)
     size_t host_scratch = align_sz((size_t)k * (size_t)n, 16u) + align_sz(4u * (size_t)n, 16u) + 128u;
     size_t tot = align_sz(ws, 64u) + host_scratch;
@@ -129,7 +133,7 @@ gml_cmsis_nn_status gml_cmsis_convolve_s8(const gml_cmsis_nn_context *ctx,
         && zp_in >= -128 && zp_in <= 127 && ctx && ctx->buf && ctx->size > 0) {
         const gml_info *info = g_cmsis_dev->info;
         uint32_t al = info->port_bytes > 64u ? info->port_bytes : 64u;
-        size_t ws_need = gml_layer_workspace_bytes_info(m, oc, k, info);
+        size_t ws_need = gml_layer_workspace_bytes(m, oc, k, info, 0u);
         size_t b_bytes = align_sz((size_t)k * (size_t)oc, 16u);
         size_t bias_bytes = align_sz(4u * (size_t)oc, 16u);
         if (ws_need > 0u && align_sz(ws_need, al) + b_bytes + bias_bytes + al <= (size_t)ctx->size) {
@@ -160,7 +164,7 @@ gml_cmsis_nn_status gml_cmsis_convolve_s8(const gml_cmsis_nn_context *ctx,
                            .out_h = oh, .out_w = ow, .pad_value = (int8_t)zp_in};
             gml_gemm_plan plan;
             // Pack B + epilogue once on batch 0, then pack A straight from NHWC via gml_layer_prepare_conv_input!
-            int rc = gml_layer_prepare(&plan, ws, ws_addr, info, b_trans, k, b_trans, oc, m, oc, k, &rq);
+            int rc = gml_layer_prepare(&plan, ws, ws_addr, info, b_trans, k, b_trans, oc, m, oc, k, &rq, 0u);
             if (rc == GML_OK) {
                 for (int32_t b = 0; b < batches; b++) {
                     const int8_t *xin = input_data + (size_t)b * ih * iw * ic;
@@ -221,12 +225,10 @@ gml_cmsis_nn_status gml_cmsis_convolve_s8(const gml_cmsis_nn_context *ctx,
 int32_t gml_cmsis_fully_connected_s8_get_buffer_size(const gml_cmsis_nn_dims *filter_dims) {
     if (!filter_dims)
         return 0;
-    const gml_info *info = (g_cmsis_dev && g_cmsis_dev->info) ? g_cmsis_dev->info : NULL;
-    uint32_t tile = info ? info->tile : 8u;
+    const gml_info *info = size_info();
     uint32_t k = (uint32_t)filter_dims->n;
     uint32_t n = (uint32_t)filter_dims->c;
-    size_t ws = info ? gml_layer_workspace_bytes_info(tile, n, k, info)
-                     : gml_layer_workspace_bytes(tile, n, k, tile);
+    size_t ws = gml_layer_workspace_bytes(info->tile, n, k, info, 0u);
     size_t host_scratch = align_sz((size_t)k * (size_t)n, 16u) + align_sz(12u * (size_t)n, 16u) + 128u;
     size_t tot = align_sz(ws, 64u) + host_scratch;
     return tot <= 0x7FFFFFFFu ? (int32_t)tot : 0;
@@ -260,7 +262,7 @@ static gml_cmsis_nn_status fc_impl(const gml_cmsis_nn_context *ctx,
         uint32_t al = info->port_bytes > 64u ? info->port_bytes : 64u;
         size_t b_bytes = align_sz((size_t)k * (size_t)n, 16u);
         size_t q_bytes = align_sz(4u * (size_t)n, 16u) * (mult_arr ? 1u : 3u);
-        size_t ws_full = gml_layer_workspace_bytes_info(m, n, k, info);
+        size_t ws_full = gml_layer_workspace_bytes(m, n, k, info, 0u);
         if (ws_full > 0u && align_sz(ws_full, al) + b_bytes + q_bytes + al <= (size_t)ctx->size) {
             uintptr_t raw = (uintptr_t)ctx->buf;
             uintptr_t aligned = (raw + (uintptr_t)al - 1u) & ~((uintptr_t)al - 1u);
@@ -293,7 +295,7 @@ static gml_cmsis_nn_status fc_impl(const gml_cmsis_nn_context *ctx,
                               .act_min = (int8_t)act_min, .act_max = (int8_t)act_max,
                               .rounding = rounding};
             int rc = gml_layer_run(g_cmsis_dev->base, info, ws, ws_addr, input_data, k,
-                                   b_trans, n, output_data, n, m, n, k, &rq, g_cmsis_dev->max_polls);
+                                   b_trans, n, output_data, n, m, n, k, &rq, 0u, g_cmsis_dev->max_polls);
             if (rc == GML_OK)
                 return GML_ARM_CMSIS_NN_SUCCESS;
         }
@@ -353,12 +355,8 @@ int32_t gml_cmsis_depthwise_conv_s8_get_buffer_size(const gml_cmsis_nn_dims *inp
                                                     const gml_cmsis_nn_dims *output_dims) {
     if (!input_dims || !filter_dims || !output_dims)
         return 0;
-    const gml_info *info = (g_cmsis_dev && g_cmsis_dev->info) ? g_cmsis_dev->info : NULL;
-    uint32_t tile = info ? info->tile : 8u;
-    size_t ws = info ? gml_depthwise_workspace_bytes_info((uint32_t)output_dims->h, (uint32_t)output_dims->w,
-                                                          (uint32_t)filter_dims->h, (uint32_t)filter_dims->w, info)
-                     : gml_depthwise_workspace_bytes((uint32_t)output_dims->h, (uint32_t)output_dims->w,
-                                                     (uint32_t)filter_dims->h, (uint32_t)filter_dims->w, tile);
+    size_t ws = gml_depthwise_workspace_bytes((uint32_t)output_dims->h, (uint32_t)output_dims->w,
+                                              (uint32_t)filter_dims->h, (uint32_t)filter_dims->w, size_info());
     size_t tot = align_sz(ws, 64u) + align_sz(4u * (size_t)output_dims->c, 16u) + 128u;
     return tot <= 0x7FFFFFFFu ? (int32_t)tot : 0;
 }
@@ -395,7 +393,7 @@ gml_cmsis_nn_status gml_cmsis_depthwise_conv_s8(const gml_cmsis_nn_context *ctx,
         && zp_in >= -128 && zp_in <= 127 && ctx && ctx->buf && ctx->size > 0) {
         const gml_info *info = g_cmsis_dev->info;
         uint32_t al = info->port_bytes > 64u ? info->port_bytes : 64u;
-        size_t ws_need = gml_depthwise_workspace_bytes_info(oh, ow, kh, kw, info);
+        size_t ws_need = gml_depthwise_workspace_bytes(oh, ow, kh, kw, info);
         size_t bias_bytes = align_sz(4u * (size_t)oc, 16u);
         if (ws_need > 0u && align_sz(ws_need, al) + bias_bytes + al <= (size_t)ctx->size) {
             uintptr_t raw = (uintptr_t)ctx->buf;

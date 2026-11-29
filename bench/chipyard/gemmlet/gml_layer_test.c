@@ -26,8 +26,8 @@
 #define PLIC_MCLAIM  (*(volatile uint32_t *)(PLIC_BASE + 0x200004ul))
 
 // Exact sw/gml.c 32-bit SWAR paths compiled with -DGML_FORCE_32BIT_SWAR and prefixed via objcopy
-extern void swar32_gml_pack_a(uint8_t *dst, const uint8_t *a, uint32_t m, uint32_t k, size_t lda, uint32_t tile);
-extern void swar32_gml_pack_a_conv(uint8_t *dst, const int8_t *x, const gml_conv *g, uint32_t tile);
+extern void swar32_gml_pack_a(uint8_t *dst, const uint8_t *a, uint32_t m, uint32_t k, size_t lda, const gml_info *info);
+extern void swar32_gml_pack_a_conv(uint8_t *dst, const int8_t *x, const gml_conv *g, const gml_info *info);
 
 typedef struct {
     const char *name;
@@ -118,14 +118,14 @@ static void host_im2col(int8_t *dst, const int8_t *x, const gml_conv *g) {
 }
 
 static int run_layer(volatile uint32_t *gml, const gml_info *info, const gml_soc_layer *l) {
-    if (gml_layer_workspace_bytes(l->m, l->n, l->k, info->tile) > sizeof ws || (size_t)l->m * l->n > sizeof c) {
+    if (gml_layer_workspace_bytes(l->m, l->n, l->k, info, 0u) > sizeof ws || (size_t)l->m * l->n > sizeof c) {
         printf("gml: %s: buffers too small\n", l->name);
         return 1;
     }
     gml_gemm_plan plan;
     uint64_t t0 = rdcycle();
     int rc = gml_layer_prepare(&plan, ws, (uint32_t)(uintptr_t)ws, info, l->a, l->k, l->b, l->n, l->m, l->n, l->k,
-                              &l->rq);
+                              &l->rq, 0u);
     uint64_t t1 = rdcycle();
     if (rc == GML_OK) rc = gml_run(gml, info, plan.prog, plan.prog_len, 0);
     uint64_t t2 = rdcycle();
@@ -172,10 +172,10 @@ static int run_layer(volatile uint32_t *gml, const gml_info *info, const gml_soc
            rc, bad, (unsigned)(s1 - s0), (unsigned)(s2 - s1), (unsigned)(ir1 - ir0), (unsigned)(s3 - s2));
 
     // compare 32-bit SWAR transpose4 against 64-bit SWAR transpose8 on the same A panels
-    size_t pa_bytes = gml_packed_a_bytes(l->m, l->k, info->tile);
+    size_t pa_bytes = gml_packed_a_bytes(l->m, l->k, info);
     if (pa_bytes <= sizeof a_swar32) {
         uint64_t p32_0 = rdcycle();
-        swar32_gml_pack_a(a_swar32, (const uint8_t *)l->a, l->m, l->k, l->k, info->tile);
+        swar32_gml_pack_a(a_swar32, (const uint8_t *)l->a, l->m, l->k, l->k, info);
         uint64_t p32_1 = rdcycle();
         if (memcmp(a_swar32, ws + plan.a_off, pa_bytes) != 0)
             bad++;
@@ -210,7 +210,7 @@ static int run_conv_bench(volatile uint32_t *gml, const gml_info *info) {
     const gml_soc_layer *l = &conv3x3_layer;
     gml_gemm_plan plan;
     int rc = gml_layer_prepare(&plan, ws, (uint32_t)(uintptr_t)ws, info, l->a, l->k, l->b, l->n, l->m, l->n, l->k,
-                              &l->rq);
+                              &l->rq, 0u);
     if (rc != GML_OK)
         return 1;
 
@@ -228,9 +228,9 @@ static int run_conv_bench(volatile uint32_t *gml, const gml_info *info) {
     uint64_t f1 = rdcycle();
 
     // 3. Fused division-free gml_pack_a_conv (32-bit SWAR transpose4)
-    size_t pa_bytes = gml_packed_a_bytes(l->m, l->k, info->tile);
+    size_t pa_bytes = gml_packed_a_bytes(l->m, l->k, info);
     uint64_t f32_0 = rdcycle();
-    swar32_gml_pack_a_conv(a_swar32, conv3x3_x, &conv3x3_desc, info->tile);
+    swar32_gml_pack_a_conv(a_swar32, conv3x3_x, &conv3x3_desc, info);
     uint64_t f32_1 = rdcycle();
 
     int bad = (rc != GML_OK) || (rc_f != GML_OK) || (memcmp(a_swar32, ws + plan.a_off, pa_bytes) != 0);
