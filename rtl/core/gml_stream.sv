@@ -40,6 +40,9 @@ module gml_stream #(
     localparam int W   = 2 * T * K_DEPTH,
     localparam int VB  = W * 8,
     localparam int L2W = $clog2(W),
+    // panel length in port words: ERR_CFG_VAL bounds K so that Kp < 2^(32 - log2 T), and a panel
+    // is at most Kp / (2 * K_DEPTH) words, so the length needs 31 - log2 T - log2 K_DEPTH bits
+    localparam int VW  = 31 - $clog2(T) - $clog2(K_DEPTH),
     localparam int CRW = $clog2(FIFO_DEPTH + 1),
     // reads in flight: A/B are capped by the FIFO credits (2 x FIFO_DEPTH); epilogue parameter
     // reads come on top (EPI_WORDS), and LOAD_C reads are capped at FIFO_DEPTH in flight.
@@ -147,7 +150,15 @@ module gml_stream #(
   logic        act_a_q, act_b_q, rr_q;               // rr_q: 0 = real A first, 1 = real B first
   logic        rr;                                   // 1 = this module's B side first
   assign rr = rr_q ^ swap_i;
-  logic [31:0] addr_a_q, addr_b_q, vecs_a_q, vecs_b_q;
+  logic [31:0]    addr_a_q, addr_b_q;
+  logic [VW-1:0]  vecs_a_q, vecs_b_q;
+  logic [VW-1:0]  vecs_ha, vecs_hb;                  // the queue heads' panel lengths
+  assign vecs_ha = ha.vecs[VW-1:0];
+  assign vecs_hb = hb.vecs[VW-1:0];
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic           unused_vecs_hi;                    // always 0 (the K bound above)
+  assign unused_vecs_hi = ^{ha.vecs[31:VW], hb.vecs[31:VW]};
+  /* verilator lint_on UNUSEDSIGNAL */
   logic [CRW-1:0] cred_a_q, cred_b_q;                // FIFO occupancy + reads in flight
   logic [IFW-1:0] infl_q, drop_q;                   // reads in flight; stale reads to discard
   logic           drop;
@@ -161,15 +172,16 @@ module gml_stream #(
   logic           pk_v_q, a_fill_q, a_buf_q, pb_v_q;  // key valid; active A is a fill / a replay; replay read
   logic           pk_sw_q;                            // the buffered panel's operand (swap_i at its fill)
   logic           a_first_q;                          // the active fill has issued no read yet
-  logic [31:0]    pk_addr_q, pk_vecs_q;
+  logic [31:0]    pk_addr_q;
+  logic [VW-1:0]  pk_vecs_q;
   logic [IFW-1:0] infl_a_q;                           // A reads in flight (memory)
   logic           hit_h, fill_h;                      // the A command at the head would be a hit / a fill
   logic           a_buf;                              // the A stream this cycle (active, or loaded now)
   /* verilator lint_off UNUSEDSIGNAL */
   logic           a_fill;                             // (used only with a buffer)
   /* verilator lint_on UNUSEDSIGNAL */
-  assign fill_h  = PB && ha.vecs != 0 && 32'(ha.vecs) <= PV;
-  assign hit_h   = fill_h && pk_v_q && pk_sw_q == swap_i && ha.addr == pk_addr_q && ha.vecs == pk_vecs_q;
+  assign fill_h  = PB && vecs_ha != 0 && 32'(vecs_ha) <= PV;
+  assign hit_h   = fill_h && pk_v_q && pk_sw_q == swap_i && ha.addr == pk_addr_q && vecs_ha == pk_vecs_q;
 
   logic avail_a, avail_b, cand_a, cand_b, xa, xb;
   /* verilator lint_off UNUSEDSIGNAL */
@@ -179,8 +191,8 @@ module gml_stream #(
   assign qa_pop = pop_i ? qa_npop_i : 2'd0;
   assign qb_pop = pop_i ? qb_npop_i : 2'd0;
   // a zero-length panel (K = 0) is loaded and completes at once, without a read
-  assign avail_a = act_a_q || (cnt_a != 0 && ha.vecs != 0);
-  assign avail_b = act_b_q || (cnt_b != 0 && hb.vecs != 0);
+  assign avail_a = act_a_q || (cnt_a != 0 && vecs_ha != 0);
+  assign avail_b = act_b_q || (cnt_b != 0 && vecs_hb != 0);
   // space = (cred - pop) < FIFO_DEPTH, with the compare done for each pop count from the credit
   // register alone, so this cycle's pop (late: it comes from the MAC control) only selects
   function automatic logic space(input logic [CRW-1:0] cred, input logic [1:0] pop);
@@ -220,11 +232,12 @@ module gml_stream #(
   assign load_a     = !rd_hold_q && !meta_req && !act_a_q && (cnt_a != 0) && (!rr || !cand_first);
   assign load_b     = !rd_hold_q && !meta_req && !act_b_q && (cnt_b != 0) && ( rr || !cand_first);
 
-  logic [31:0] cur_addr_a, cur_addr_b, cur_vecs_a, cur_vecs_b;
+  logic [31:0]   cur_addr_a, cur_addr_b;
+  logic [VW-1:0] cur_vecs_a, cur_vecs_b;
   assign cur_addr_a = act_a_q ? addr_a_q : ha.addr;
-  assign cur_vecs_a = act_a_q ? vecs_a_q : ha.vecs;
+  assign cur_vecs_a = act_a_q ? vecs_a_q : vecs_ha;
   assign cur_addr_b = act_b_q ? addr_b_q : hb.addr;
-  assign cur_vecs_b = act_b_q ? vecs_b_q : hb.vecs;
+  assign cur_vecs_b = act_b_q ? vecs_b_q : vecs_hb;
 
   // ---------------------------------------------------------------- port arbitration
   // Shared port: the drain write wins when SWAP_C waits on it or no read is ready (model: step_port).
@@ -355,10 +368,10 @@ module gml_stream #(
   // ---------------------------------------------------------------- state update
   logic act_a_n, act_b_n;
   always_comb begin
-    act_a_n = act_a_q || (load_a && ha.vecs != 0);
-    act_b_n = act_b_q || (load_b && hb.vecs != 0);
-    if ((fire_a || pb_fire) && cur_vecs_a == 32'd1) act_a_n = 1'b0;
-    if (fire_b && cur_vecs_b == 32'd1) act_b_n = 1'b0;
+    act_a_n = act_a_q || (load_a && vecs_ha != 0);
+    act_b_n = act_b_q || (load_b && vecs_hb != 0);
+    if ((fire_a || pb_fire) && cur_vecs_a == VW'(1)) act_a_n = 1'b0;
+    if (fire_b && cur_vecs_b == VW'(1)) act_b_n = 1'b0;
   end
 
   always_ff @(posedge clk_i or negedge rst_ni) begin
@@ -382,14 +395,14 @@ module gml_stream #(
       act_b_q <= act_b_n;
       if (load_a || fire_a || pb_fire) begin
         addr_a_q <= (fire_a || pb_fire) ? cur_addr_a + 32'(W) : cur_addr_a;
-        vecs_a_q <= (fire_a || pb_fire) ? cur_vecs_a - 32'd1  : cur_vecs_a;
+        vecs_a_q <= (fire_a || pb_fire) ? cur_vecs_a - VW'(1) : cur_vecs_a;
       end
       if (load_a) begin
         a_buf_q  <= hit_h;
         a_fill_q <= fill_h && !hit_h;
         a_first_q <= !fire_a;
         if (fill_h && !hit_h) begin                      // this panel becomes the buffered one
-          pk_v_q <= 1'b1; pk_sw_q <= swap_i; pk_addr_q <= ha.addr; pk_vecs_q <= ha.vecs;
+          pk_v_q <= 1'b1; pk_sw_q <= swap_i; pk_addr_q <= ha.addr; pk_vecs_q <= vecs_ha;
         end
       end
       if (!load_a && fire_a) a_first_q <= 1'b0;
@@ -397,7 +410,7 @@ module gml_stream #(
       infl_a_q <= infl_a_q + IFW'(fire_a) - IFW'(a_resp);
       if (load_b || fire_b) begin
         addr_b_q <= fire_b ? cur_addr_b + 32'(W) : cur_addr_b;
-        vecs_b_q <= fire_b ? cur_vecs_b - 32'd1  : cur_vecs_b;
+        vecs_b_q <= fire_b ? cur_vecs_b - VW'(1) : cur_vecs_b;
       end
       if (rd_fire_o && !sel_e && !sel_c) rr_q <= !sel_b ^ swap_i;
       rd_hold_q   <= rd_req_o && !rd_gnt_i;
@@ -491,6 +504,8 @@ module gml_stream #(
         else $error("gml_stream: X on memory port handshake");
       assert (!(rd_rvalid_i && (32'(infl_q) + 32'(drop_q) + 32'(rd_fire_o) == 0)))
         else $error("gml_stream: rd_rvalid_i without an outstanding read");
+      assert (!((cnt_a != 0 && ha.vecs[31:VW] != '0) || (cnt_b != 0 && hb.vecs[31:VW] != '0)))
+        else $error("gml_stream: panel length beyond the K bound (front end K check)");
       if (!clear_i && run_i && sim_past_ok_q) begin
         if (sim_past_rd_q) assert (rd_req_o && rd_addr_o == sim_past_addr_q)
           else $error("gml_stream: held read request changed before gnt");

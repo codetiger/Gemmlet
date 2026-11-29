@@ -25,7 +25,7 @@ ADAPTER_TOPS = ["gml_top_axil", "gml_top_apb", "gml_top_obi", "gml_top_axi", "gm
 # (top, parameters, defines)
 VERILATOR = (
     [("gml_top", p, ()) for p in (
-        {}, {"CLK_GATE": 0}, {"ROOT_CG": 1}, {"BANKS": 1}, {"K_DEPTH": 2}, {"MAC_PIPE": 3}, {"LOAD_C": 1},
+        {}, {"CLK_GATE": 0}, {"ROOT_CG": 1}, {"BANKS": 1}, {"K_DEPTH": 2}, {"MAC_PIPE": 3}, {"LOAD_C": 1}, {"ARITY": 0, "LOAD_C": 1, "EPI_LANES": 4},
         {"MEM_ADDR_W": 64}, {"WR_ACK": 1}, {"PANEL_BYTES": 1024}, {"MAC_PIPE": 1}, {"PERF": 0},
         {"T": 4}, {"T": 16}, {"T": 32}, {"SHARED_PORT": 1}, {"FIFO_DEPTH": 2, "MACQ_DEPTH": 2},
         {"EPI_LANES": 4}, {"EPI_LANES": 2, "LOAD_C": 1})]

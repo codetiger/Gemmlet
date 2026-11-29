@@ -13,9 +13,9 @@ RTL_TO_MODEL = {
     "T": "tile", "K_DEPTH": "k_depth", "BANKS": "banks", "SHARED_PORT": "shared_port",
     "FIFO_DEPTH": "fifo_depth", "MACQ_DEPTH": "mac_queue_depth", "PANEL_BYTES": "panel_bytes",
     "MAC_PIPE": "mac_pipe", "LOAD_C": "load_c", "WR_ACK": "wr_ack", "WR_OUT_MAX": "wr_out_max",
-    "PROG_BYTES": "prog_bytes",
+    "PROG_BYTES": "prog_bytes", "ARITY": "arity",
 }
-BOOL_FIELDS = {"SHARED_PORT", "WR_ACK", "LOAD_C"}
+BOOL_FIELDS = {"SHARED_PORT", "WR_ACK", "LOAD_C", "ARITY"}
 
 # Adapter tops that build gml_top with WR_ACK = 1 and WR_OUT_MAX = their own WR_OUT_MAX, which
 # defaults to MAX_OUT (16)

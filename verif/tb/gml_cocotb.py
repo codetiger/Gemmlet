@@ -175,7 +175,7 @@ async def check_host_contract(tb, dut, params, host, perf_off: bool, check_prot:
     rtl_cfg = json.loads(os.environ.get("GML_RTL_PARAMS", "{}"))
     assert ((hw >> 21) & 0x1) == int(rtl_cfg.get("MEM_ADDR_W", 32) > 32)
     assert ((hw >> 22) & 0x1) == int(params.get("banks", 2) == 1)
-    assert ((hw >> 23) & 0x1) == int(rtl_cfg.get("K_DEPTH", 1) == 1)
+    assert ((hw >> 23) & 0x1) == int(rtl_cfg.get("K_DEPTH", 1) == 1 and rtl_cfg.get("ARITY", 1) == 1)
     assert ((hw >> 24) & 0xFF) * 4 == params.get("prog_bytes", 64)
     hw2 = await tb.reg_read(0x018)
     want2 = hw_config2(rtl_cfg, host)

@@ -18,8 +18,10 @@ def kp(k: int, depth: int = 1) -> int:
     return -(-k // step) * step
 
 
-def panel_width(left: int, t: int = 8) -> int:
-    return t // 2 if left <= t // 2 else t
+def panel_width(left: int, t: int = 8, arity: bool = True) -> int:
+    """Width of the panel that holds the last `left` rows (columns): T/2 for a half tile, else T.
+    Without the variable-arity scheme (Params.arity = False, a study) every panel is T wide."""
+    return t // 2 if arity and left <= t // 2 else t
 
 
 def auto_shape(rows_left: int, cols_left: int, t: int = 8):
@@ -34,7 +36,7 @@ def _as_u8(x: np.ndarray) -> np.ndarray:
     return x.view(np.uint8)
 
 
-def pack_a(a: np.ndarray, kpad: int, t: int = 8) -> np.ndarray:
+def pack_a(a: np.ndarray, kpad: int, t: int = 8, arity: bool = True) -> np.ndarray:
     m, k = a.shape
     a = _as_u8(a)
     if m == 0 or kpad == 0:
@@ -42,14 +44,14 @@ def pack_a(a: np.ndarray, kpad: int, t: int = 8) -> np.ndarray:
     panels = []
     for ti in range(-(-m // t)):
         rows = a[t * ti:t * ti + t]
-        w = panel_width(m - t * ti, t)
+        w = panel_width(m - t * ti, t, arity)
         p = np.zeros((kpad, w), np.uint8)
         p[:k, :rows.shape[0]] = rows.T
         panels.append(p.reshape(-1))
     return np.concatenate(panels)
 
 
-def pack_b(b: np.ndarray, kpad: int, t: int = 8) -> np.ndarray:
+def pack_b(b: np.ndarray, kpad: int, t: int = 8, arity: bool = True) -> np.ndarray:
     k, n = b.shape
     b = _as_u8(b)
     if n == 0 or kpad == 0:
@@ -57,14 +59,14 @@ def pack_b(b: np.ndarray, kpad: int, t: int = 8) -> np.ndarray:
     panels = []
     for tj in range(-(-n // t)):
         cols = b[:, t * tj:t * tj + t]
-        w = panel_width(n - t * tj, t)
+        w = panel_width(n - t * tj, t, arity)
         p = np.zeros((kpad, w), np.uint8)
         p[:k, :cols.shape[1]] = cols
         panels.append(p.reshape(-1))
     return np.concatenate(panels)
 
 
-def pack_b4(b: np.ndarray, kpad: int, t: int = 8) -> np.ndarray:
+def pack_b4(b: np.ndarray, kpad: int, t: int = 8, arity: bool = True) -> np.ndarray:
     """B as 4-bit values (int4 in [-8, 7] as int8, or uint4 in [0, 15] as uint8): the int8 panels
     with each pair of columns in one byte, the even column in the low nibble."""
     if b.dtype == np.int8:
@@ -73,7 +75,7 @@ def pack_b4(b: np.ndarray, kpad: int, t: int = 8) -> np.ndarray:
     elif b.dtype == np.uint8:
         if b.size and b.max() > 15:
             raise ValueError("uint4 B must be in [0, 15]")
-    p = pack_b(b, kpad, t)
+    p = pack_b(b, kpad, t, arity)
     return (p[0::2] & 0xF) | ((p[1::2] & 0xF) << 4)
 
 

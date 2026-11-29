@@ -654,6 +654,18 @@ CONFIGS = {
         [case(32, 32, 16), dict(case(20, 24, 27, lat=2, stall=0.3), epi=True),
          dict(case(20, 24, 27), c_init=True), case(16, 16, 8)],
     ),
+    "t8_noarity": (
+        # study build without the variable-arity scheme (ARITY = 0, flow profile t8_noarity): full
+        # T-wide panels, every VOUTER_MAC AUTO T x T x 1; edges, signedness, latency, back-pressure,
+        # int8 shift, the epilogue, 4-bit B, OP_LOAD_C and the column walk, cycle-exact
+        dict(T=8, ARITY=0),
+        dict(tile=8, arity=False),
+        edge_cases(8, (1, 9, 33))[::2] + signedness(8) + latency_sweep(8, (1, 2, 6))
+        + [case(64, 64, 64), dict(case(20, 24, 27, lat=3, stall=0.4)), dict(case(37, 41, 16), shift=5),
+           dict(case(20, 24, 27, lat=2, stall=0.3), epi=True), dict(case(20, 24, 27, b="s4", lat=2)),
+           dict(case(20, 24, 27, lat=2), c_init=True), dict(case(20, 24, 27, lat=2, stall=0.3), walk=True),
+           case(9, 13, 0)],
+    ),
     "t8_d2": (
         dict(T=8, K_DEPTH=2),
         dict(tile=8, k_depth=2),

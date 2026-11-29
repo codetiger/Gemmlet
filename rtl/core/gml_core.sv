@@ -27,6 +27,7 @@ module gml_core #(
     parameter int EPI_LANES   = 0,     // TFLite epilogue values requantized per cycle (MODE[9], gml_drain);
                                        // 0: no epilogue (MODE[9], MODE[10] reserved)
     parameter bit LOAD_C      = 1'b1,  // 1: OP_LOAD_C (0xA, C += A*B) enabled; 0: reserved
+    parameter bit ARITY       = 1'b1,  // 0: study build without the variable-arity scheme (gml_top)
     parameter bit [4:0] FORMAL_CUT = 5'b0,  // formal only: gml_pkg::FCUT_* bits; 0 in every build
     localparam int L2T = $clog2(T),
     localparam int W   = 2 * T * K_DEPTH,
@@ -97,7 +98,7 @@ module gml_core #(
   logic [$clog2(FIFO_DEPTH + 1)-1:0] f_cred_a, f_cred_b;
 `endif
   gml_frontend #(.T(T), .K_DEPTH(K_DEPTH), .PROG_BYTES(PROG_BYTES), .CLK_GATE(CLK_GATE), .EPI(EPI), .LOAD_C(LOAD_C),
-                 .FORMAL_CUT(FORMAL_CUT)) u_fe (
+                 .ARITY(ARITY), .FORMAL_CUT(FORMAL_CUT)) u_fe (
       .clk_i, .rst_ni, .test_en_i, .start_i(clear), .cfg_clear_i(start), .run_i(running_q), .prog_i,
       .queues_idle_i(queues_idle),
       .macq_full_i(macq_full), .scmd_a_full_i(scmd_a_full), .scmd_b_full_i(scmd_b_full),
@@ -121,6 +122,7 @@ module gml_core #(
   /* verilator lint_off UNUSEDSIGNAL */
   gml_pkg::mcmd_t e1;                              // only kind and shape are used
   gml_pkg::mcmd_t n0, n1;                          // next cycle's e0, e1 (only kind and shape)
+  gml_pkg::mcmd_t e0_q, e1_q, n0_q, n1_q;          // the queue's heads (ARITY = 0: shape unused)
   /* verilator lint_on UNUSEDSIGNAL */
   logic [MCW-1:0] macq_cnt;
   logic [1:0]     macq_pop;
@@ -128,7 +130,16 @@ module gml_core #(
   gml_fifo #(.WIDTH(gml_pkg::MCMD_W), .DEPTH(MACQ_DEPTH), .CLK_GATE(CLK_GATE), .REG_HEADS(1'b1)) u_macq (
       .clk_i, .rst_ni, .clear_i(clear), .test_en_i,
       .push_i(macq_push), .data_i(macq_in), .pop_i(macq_pop),
-      .head0_o(e0), .head1_o(e1), .next0_o(n0), .next1_o(n1), .count_o(macq_cnt));
+      .head0_o(e0_q), .head1_o(e1_q), .next0_o(n0_q), .next1_o(n1_q), .count_o(macq_cnt));
+  // Without the variable-arity scheme (ARITY = 0, a study build) every beat has the full T x T
+  // shape, so the shape bits are constants and the array's folding selects drop out.
+  always_comb begin
+    e0 = e0_q; e1 = e1_q; n0 = n0_q; n1 = n1_q;
+    if (!ARITY) begin
+      e0.rfull = 1'b1; e0.cfull = 1'b1; e1.rfull = 1'b1; e1.cfull = 1'b1;
+      n0.rfull = 1'b1; n0.cfull = 1'b1; n1.rfull = 1'b1; n1.cfull = 1'b1;
+    end
+  end
   assign macq_full = (32'(macq_cnt) - 32'(macq_pop)) >= MACQ_DEPTH;
 
   logic [15:0] e0_tcol;

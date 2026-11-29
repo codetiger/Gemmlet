@@ -43,6 +43,7 @@ module gml_regs #(
     parameter bit PERF           = 1'b1,
     parameter int EPI_LANES      = 0,
     parameter bit LOAD_C         = 1'b1,
+    parameter bit ARITY          = 1'b1,   // 0: study build without the variable-arity scheme (no MODE[12])
     localparam int HI_W = (MEM_ADDR_W > 32) ? (MEM_ADDR_W - 32) : 1
 ) (
     input  logic                    clk_i,
@@ -75,7 +76,7 @@ module gml_regs #(
   localparam int W           = 2 * T * K_DEPTH;
   localparam bit HAS_HI      = MEM_ADDR_W > 32;
   localparam bit SINGLE_BANK = BANKS == 1;
-  localparam bit CHAIN_SUP   = K_DEPTH == 1;
+  localparam bit CHAIN_SUP   = K_DEPTH == 1 && ARITY;
   localparam bit INT4_SUP    = K_DEPTH == 1;
   localparam logic [31:0] ID = 32'h474D_0001;
   localparam logic [31:0] HW_CONFIG = {8'(PROG_BYTES / 4), CHAIN_SUP, SINGLE_BANK, HAS_HI, SHARED_PORT,

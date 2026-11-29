@@ -72,6 +72,9 @@ CONFIGS = {
     "t16_cpa":     dict(T=16, **NL, **Q),
     # T = 16 at 1 GHz: three MAC stages, as t8_mac3 closed > 1.07 GHz at T = 8 (tracker I4.3)
     "t16_mac3":    dict(T=16, MAC_PIPE=3, **NL, **Q),
+    # study (tracker T7.1): t8_cpa without the variable-arity scheme, the hardware cost baseline.
+    # Its records go to a study, not flow/records/
+    "t8_noarity":  dict(T=8, ARITY=0, **NL, **Q),
     "t32_cpa":     dict(T=32, **NL, **Q),
     # gml_top with its AXI4-Lite register slave and AXI4 master (rtl/adapters/gml_top_axi.sv): the
     # bus-to-bus boundary of the Gemmini comparison (bench/chipyard/gemmini), whose engine includes

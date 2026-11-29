@@ -17,6 +17,7 @@ module gml_frontend #(
     parameter bit CLK_GATE   = 1'b1,    // one clock gate per CFG register (gml_cg)
     parameter bit EPI        = 1'b1,    // the epilogue is built (EPI_LANES > 0); else MODE[9], [10] reserved
     parameter bit LOAD_C     = 1'b1,    // 1: OP_LOAD_C (0xA) enabled; 0: reserved (ERR_OPCODE)
+    parameter bit ARITY      = 1'b1,    // 0: study build without the variable-arity scheme (gml_top)
     parameter bit [4:0] FORMAL_CUT = 5'b0, // formal only: gml_pkg::FCUT_* bits (gml_core); 0 in every build
     localparam int L2T       = $clog2(T),
     localparam int L2D       = $clog2(K_DEPTH),
@@ -136,8 +137,8 @@ module gml_frontend #(
   assign fe_tj_inc = {1'b0, fe_tj_q} + 17'd1;
   assign fe_r_ge_t = (m_hi != THW'(fe_ti_q));
   assign fe_c_ge_t = (n_hi != THW'(fe_tj_q));
-  assign fe_rfull  = fe_r_ge_t || m_lo_gt_h;
-  assign fe_cfull  = fe_c_ge_t || n_lo_gt_h;
+  assign fe_rfull  = !ARITY || fe_r_ge_t || m_lo_gt_h;      // ARITY = 0: always the full shape
+  assign fe_cfull  = !ARITY || fe_c_ge_t || n_lo_gt_h;
   assign fe_r_le_t = !fe_r_ge_t || ((m_hi == THW'(fe_ti_inc)) && m_lo_z);
   assign fe_c_le_t = !fe_c_ge_t || ((n_hi == THW'(fe_tj_inc)) && n_lo_z);
   assign fe_last   = fe_r_le_t && fe_c_le_t;
@@ -149,7 +150,7 @@ module gml_frontend #(
   localparam bit NO_WALK  = FORMAL_CUT[gml_pkg::FCUT_WALK];
   localparam bit NO_EPI   = FORMAL_CUT[gml_pkg::FCUT_EPI]   || !EPI;
   localparam bit NO_INT4  = FORMAL_CUT[gml_pkg::FCUT_INT4]  || (K_DEPTH > 1);
-  localparam bit NO_CHAIN = FORMAL_CUT[gml_pkg::FCUT_CHAIN] || (K_DEPTH > 1);
+  localparam bit NO_CHAIN = FORMAL_CUT[gml_pkg::FCUT_CHAIN] || (K_DEPTH > 1) || !ARITY;
   localparam bit NO_LOADC = !LOAD_C;
   localparam bit V10_ERR  = FORMAL_CUT[gml_pkg::FCUT_DEADLOCK];
   // first reserved MODE bit: with NO_INT4 / NO_CHAIN the excluded mode bits sit in the single-range
@@ -176,8 +177,8 @@ module gml_frontend #(
   assign s_exh       = wc ? ((tpos(s_tj) >= n) || (m == 0)) : ((tpos(s_ti) >= m) || (n == 0));
   assign s_cols_more = (n_hi != THW'(s_tj)) && !((n_hi == THW'(s_tj_inc)) && n_lo_z);
   assign s_rows_more = (m_hi != THW'(s_ti)) && !((m_hi == THW'(s_ti_inc17)) && m_lo_z);
-  assign s_full      = is_sb ? ((n_hi != THW'(s_tj)) || n_lo_gt_h)
-                             : ((m_hi != THW'(s_ti)) || m_lo_gt_h);
+  assign s_full      = !ARITY || (is_sb ? ((n_hi != THW'(s_tj)) || n_lo_gt_h)
+                                       : ((m_hi != THW'(s_ti)) || m_lo_gt_h));
   // 4-bit B (MODE[11]): the B offset counts int8 panels; the command takes half of it and half the
   // vectors (still whole words: offsets are multiples of 8T, a half-width panel Kp/8 >= 1 words)
   logic        s_b4;
@@ -222,6 +223,7 @@ module gml_frontend #(
   logic [31:0]    loop_count;
   logic           loop_is_t;
   logic           fe_advance, fe_reset;
+  logic           sa_upd, sb_upd;         // a STREAM_A / STREAM_B moves its walker (clock-gate enables)
   logic           lt_seen_q, lt_seen_n;   // a LOOP_T has run: a second one is ERR_LOOP (spec 6.1)
   logic           st_seen_q, st_seen_n;   // a STREAM_A/B has run: MODE[8] may no longer change
 
@@ -240,6 +242,8 @@ module gml_frontend #(
     err_code   = gml_pkg::ERR_NONE;
     fe_advance = 1'b0;
     fe_reset   = 1'b0;
+    sa_upd     = 1'b0;
+    sb_upd     = 1'b0;
     loop_is_t  = (op == gml_pkg::OP_LOOP_T);
     loop_count = 32'd0;
     lt_seen_n  = lt_seen_q;
@@ -292,6 +296,7 @@ module gml_frontend #(
             err = 1'b1; err_code = gml_pkg::ERR_OPCODE;
           end else st_seen_n = 1'b1;
           if (arg == 4'h0 && !s_exh) begin
+            sa_upd             = 1'b1;
             scmd_a_push_o      = !err;
             scmd_a_data_o.addr = s_addr;
             scmd_a_data_o.vecs = s_vecs;
@@ -317,6 +322,7 @@ module gml_frontend #(
             err = 1'b1; err_code = gml_pkg::ERR_OPCODE;
           end else st_seen_n = 1'b1;
           if (arg == 4'h0 && !s_exh) begin
+            sb_upd             = 1'b1;
             scmd_b_push_o      = !err;
             scmd_b_data_o.addr = s_addr;
             scmd_b_data_o.vecs = s_vecs;
@@ -346,7 +352,7 @@ module gml_frontend #(
           end
         end
         gml_pkg::OP_VOUTER: begin
-          if (arg[3] ? (arg[2:0] != 3'b0) : arg[2]) begin
+          if (arg[3] ? (arg[2:0] != 3'b0) : (arg[2] || !ARITY)) begin   // ARITY = 0: AUTO only
             err = 1'b1; err_code = gml_pkg::ERR_OPCODE;
           end else begin
             macq_push_o       = !err;
@@ -485,25 +491,65 @@ module gml_frontend #(
       f0_t_q <= 1'b0; f1_t_q <= 1'b0;
       f0_start_q <= '0; f0_end_q <= '0; f1_start_q <= '0; f1_end_q <= '0;
       f0_rem_q <= '0; f1_rem_q <= '0;
-      fe_ti_q <= '0; fe_tj_q <= '0; fe_crow_q <= '0;
-      sa_ti_q <= '0; sa_tj_q <= '0; sa_off_q <= '0;
-      sb_ti_q <= '0; sb_tj_q <= '0; sb_off_q <= '0;
     end else if (start_i) begin
       pc_q <= '0; fence_q <= 1'b0; sp_q <= '0; lt_seen_q <= 1'b0; st_seen_q <= 1'b0;
       f0_t_q <= 1'b0; f1_t_q <= 1'b0;
-      fe_ti_q <= '0; fe_tj_q <= '0; fe_crow_q <= '0;
-      sa_ti_q <= '0; sa_tj_q <= '0; sa_off_q <= '0;
-      sb_ti_q <= '0; sb_tj_q <= '0; sb_off_q <= '0;
     end else begin
       pc_q <= pc_n; fence_q <= fence_n; sp_q <= sp_n; lt_seen_q <= lt_seen_n; st_seen_q <= st_seen_n;
       f0_t_q <= f0_t_n; f1_t_q <= f1_t_n;
       f0_start_q <= f0_start_n; f0_end_q <= f0_end_n; f1_start_q <= f1_start_n; f1_end_q <= f1_end_n;
       f0_rem_q <= f0_rem_n; f1_rem_q <= f1_rem_n;
-      fe_ti_q <= fe_ti_n; fe_tj_q <= fe_tj_n; fe_crow_q <= fe_crow_n;
-      sa_ti_q <= sa_ti_n; sa_tj_q <= sa_tj_n; sa_off_q <= sa_off_n;
-      sb_ti_q <= sb_ti_n; sb_tj_q <= sb_tj_n; sb_off_q <= sb_off_n;
     end
   end
+
+  // The tile counters and the two stream walkers (64 bits each) change only on a tile advance /
+  // LOOP_T reset and on a STREAM_A / STREAM_B, so each has a clock gate open for those cycles and
+  // START (their next-state logic holds them otherwise: same values with CLK_GATE = 0).
+  logic fe_upd, gclk_fe, gclk_sa, gclk_sb;
+  assign fe_upd = fe_reset || fe_advance;
+  gml_cg #(.EN(CLK_GATE)) u_cg_fe (.clk_i, .en_i(start_i || fe_upd), .test_en_i, .gclk_o(gclk_fe));
+  gml_cg #(.EN(CLK_GATE)) u_cg_sa (.clk_i, .en_i(start_i || sa_upd), .test_en_i, .gclk_o(gclk_sa));
+  gml_cg #(.EN(CLK_GATE)) u_cg_sb (.clk_i, .en_i(start_i || sb_upd), .test_en_i, .gclk_o(gclk_sb));
+  always_ff @(posedge gclk_fe or negedge rst_ni) begin
+    if (!rst_ni) begin
+      fe_ti_q <= '0; fe_tj_q <= '0; fe_crow_q <= '0;
+    end else if (start_i || fe_upd || CLK_GATE) begin
+      fe_ti_q   <= start_i ? '0 : fe_ti_n;
+      fe_tj_q   <= start_i ? '0 : fe_tj_n;
+      fe_crow_q <= start_i ? '0 : fe_crow_n;
+    end
+  end
+  always_ff @(posedge gclk_sa or negedge rst_ni) begin
+    if (!rst_ni) begin
+      sa_ti_q <= '0; sa_tj_q <= '0; sa_off_q <= '0;
+    end else if (start_i || sa_upd || CLK_GATE) begin
+      sa_ti_q  <= start_i ? '0 : sa_ti_n;
+      sa_tj_q  <= start_i ? '0 : sa_tj_n;
+      sa_off_q <= start_i ? '0 : sa_off_n;
+    end
+  end
+  always_ff @(posedge gclk_sb or negedge rst_ni) begin
+    if (!rst_ni) begin
+      sb_ti_q <= '0; sb_tj_q <= '0; sb_off_q <= '0;
+    end else if (start_i || sb_upd || CLK_GATE) begin
+      sb_ti_q  <= start_i ? '0 : sb_ti_n;
+      sb_tj_q  <= start_i ? '0 : sb_tj_n;
+      sb_off_q <= start_i ? '0 : sb_off_n;
+    end
+  end
+`ifndef SYNTHESIS
+  // the gate enables cover every change of their groups
+  always_ff @(posedge clk_i) begin
+    if (rst_ni && !start_i) begin
+      assert (fe_upd || {fe_ti_n, fe_tj_n, fe_crow_n} == {fe_ti_q, fe_tj_q, fe_crow_q})
+        else $error("gml_frontend: tile state changed with its clock gate closed");
+      assert (sa_upd || {sa_ti_n, sa_tj_n, sa_off_n} == {sa_ti_q, sa_tj_q, sa_off_q})
+        else $error("gml_frontend: STREAM_A walker changed with its clock gate closed");
+      assert (sb_upd || {sb_ti_n, sb_tj_n, sb_off_n} == {sb_ti_q, sb_tj_q, sb_off_q})
+        else $error("gml_frontend: STREAM_B walker changed with its clock gate closed");
+    end
+  end
+`endif
 
   // CFG registers: written by CFG, cleared by START; static during the GEMM, so each is gated.
   // The NUM_CFG gates hang off one gate open for any CFG write or clear (each enable implies it),

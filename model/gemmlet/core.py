@@ -144,6 +144,11 @@ class Params:
     # into the active accumulator bank before VOUTER_MAC; when False (RTL LOAD_C = 0, gml_top's
     # default), 0xA raises ERR_OPCODE.
     load_c: bool = False
+    # The variable-arity edge-tile scheme (spec 5.3): half-width edge panels and the shapes that fold
+    # the idle quadrants into extra k steps. False is a study build (RTL ARITY = 0, the no-arity
+    # cost baseline): every panel is T wide (edges zero-padded), every VOUTER_MAC AUTO is T x T x 1,
+    # explicit VOUTER_MAC shapes are reserved (ERR_OPCODE) and so is MODE[12] (ERR_CFG_VAL).
+    arity: bool = True
     # MODE[12] implementation (bench/model/dse.md section 10): "transpose" (the RTL) accumulates C^T
     # (operands swapped at the array), so the row read port drains one C column per cycle and cpw
     # rows pack into a word; "snapshot" reads a 2T-value column group of the bank per cycle (the
@@ -204,6 +209,8 @@ class Params:
             raise ValueError("out_bytes must be 1 or 4, 0 <= out_shift < 32, drain_lanes >= 0")
         if self.chain_c and self.out_bytes != 1:
             raise ValueError("chain_c needs int8 output")
+        if self.chain_c and not self.arity:
+            raise ValueError("chain_c needs the variable-arity scheme (arity = True)")
         if self.chain_c and self.port_bytes != 2 * self.tile:
             raise ValueError("chain_c needs the balanced port (port_bytes = 2*tile)")
         if self.chain_snapshot is not None and (not self.chain_c or self.chain_impl != "snapshot"):
@@ -392,6 +399,8 @@ class GemmletCore:
     def tile_shape(self, t):
         m, n, *_ = self.dims
         ti, tj = self.tile_coords(t)
+        if not self.p.arity:
+            return self.T, self.T, self.D
         r, c, d = auto_shape(m - self.T * ti, n - self.T * tj, self.T)
         return r, c, d * self.D
 
@@ -423,6 +432,7 @@ class GemmletCore:
                     or (arg == isa.MODE and imm & isa.MODE_CHAIN_C and not imm & isa.MODE_OUT_INT8) \
                     or (arg == isa.MODE and (not self.p.epilogue or self.D > 2) and imm & (isa.MODE_EPI | isa.MODE_ROUND1)) \
                     or (arg == isa.MODE and self.D > 1 and imm & (isa.MODE_B_INT4 | isa.MODE_CHAIN_C)) \
+                    or (arg == isa.MODE and not self.p.arity and imm & isa.MODE_CHAIN_C) \
                     or (arg == isa.EPI_OUT and (imm >> 24) != 0) \
                     or (arg == isa.MODE and (imm ^ self.cfg[isa.MODE]) & (isa.MODE_WALK_COLS | isa.MODE_B_INT4)
                         and (self.scmd_issued["A"] or self.scmd_issued["B"])):
@@ -434,7 +444,8 @@ class GemmletCore:
             if arg != 0:
                 err = isa.ERR_OPCODE
         elif op == isa.VOUTER_MAC:
-            if (arg & isa.AUTO and (arg & 0x7) != 0) or (not (arg & isa.AUTO) and (arg & 0x4) != 0):
+            if (arg & isa.AUTO and (arg & 0x7) != 0) or (not (arg & isa.AUTO) and (arg & 0x4) != 0) \
+                    or (not self.p.arity and not arg & isa.AUTO):
                 err = isa.ERR_OPCODE
         elif op == isa.SWAP_C:
             if arg != 0:
@@ -923,10 +934,10 @@ class GemmletCore:
                 tile = self.scmd[s].popleft()
                 ti, tj = self.tile_coords(tile)
                 if s == "A":
-                    w = panel_width(m - T * ti, T)
+                    w = panel_width(m - T * ti, T, self.p.arity)
                     self.stream[s] = [self.cfg[isa.A_BASE] + ti * T * kpad, w * kpad, "mem", 0]
                 else:
-                    w, sh = panel_width(n - T * tj, T), int(self.b_int4)     # 4-bit B: half the bytes
+                    w, sh = panel_width(n - T * tj, T, self.p.arity), int(self.b_int4)   # 4-bit B: half the bytes
                     self.stream[s] = [self.cfg[isa.B_BASE] + (tj * T * kpad >> sh), w * kpad >> sh, "mem", 0]
                 self.ev("se", "panel", s=s, tile=tile, addr=self.stream[s][0], bytes=self.stream[s][1])
                 nbytes = self.stream[s][1]
@@ -1213,8 +1224,8 @@ def build_gemm(a: np.ndarray, b: np.ndarray, params: Params | None = None, epi: 
         if p.chain_c:
             raise ValueError("LOAD_C (c_init) does not combine with chain_c")
     kpad = kp(k, p.k_depth)
-    pa = pack_a(a, kpad, p.tile)
-    pb = pack_b4(b, kpad, p.tile) if p.b_int4 else pack_b(b, kpad, p.tile)
+    pa = pack_a(a, kpad, p.tile, p.arity)
+    pb = pack_b4(b, kpad, p.tile, p.arity) if p.b_int4 else pack_b(b, kpad, p.tile, p.arity)
     al = math.lcm(64, int(p.port_bytes))     # bases and C rows aligned to the port width
     a_base = 0
     b_base = _align(a_base + len(pa), al)

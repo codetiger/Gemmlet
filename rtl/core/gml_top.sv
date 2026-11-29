@@ -21,6 +21,10 @@ module gml_top #(
     parameter bit PERF           = 1'b1,
     parameter int EPI_LANES      = 0,
     parameter bit LOAD_C         = 1'b0,
+    // Study build only (the no-arity cost baseline, flow profile t8_noarity): 0 removes the
+    // variable-arity edge-tile scheme (full-width panels, every VOUTER_MAC AUTO T x T x 1,
+    // explicit shapes ERR_OPCODE, MODE[12] reserved). Not a product option; the driver packs for 1.
+    parameter bit ARITY          = 1'b1,
     parameter int MEM_ADDR_W     = 32,
     localparam int W    = 2 * T * K_DEPTH,
     localparam int VB   = W * 8,
@@ -89,7 +93,7 @@ module gml_top #(
              .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES), .CLK_GATE(CLK_GATE),
              .MEM_ADDR_W(MEM_ADDR_W), .WR_ACK(WR_ACK),
              .WR_OUT_MAX(WR_OUT_MAX), .PANEL_BYTES(PANEL_BYTES), .MAC_PIPE(MAC_PIPE), .PERF(PERF),
-             .EPI_LANES(EPI_LANES), .LOAD_C(LOAD_C)) u_regs (
+             .EPI_LANES(EPI_LANES), .LOAD_C(LOAD_C), .ARITY(ARITY)) u_regs (
       .clk_i, .rst_ni, .test_en_i,
       .reg_req_i, .reg_gnt_o, .reg_addr_i, .reg_we_i, .reg_be_i, .reg_wdata_i,
       .reg_rvalid_o, .reg_rdata_o, .irq_o,
@@ -102,7 +106,7 @@ module gml_top #(
              .SHARED_PORT(SHARED_PORT), .PROG_BYTES(PROG_BYTES),
              .CLK_GATE(CLK_GATE), .WR_ACK(WR_ACK), .WR_OUT_MAX(WR_OUT_MAX),
              .PANEL_BYTES(PANEL_BYTES), .MAC_PIPE(MAC_PIPE), .PERF(PERF),
-             .EPI_LANES(EPI_LANES), .LOAD_C(LOAD_C)) u_core (
+             .EPI_LANES(EPI_LANES), .LOAD_C(LOAD_C), .ARITY(ARITY)) u_core (
       .clk_i(core_clk), .rst_ni, .test_en_i,
       .start_i(start), .abort_i(abort), .prog_i(prog),
       .clear_o(flush_o), .busy_o(busy), .pending_o(core_pending),
