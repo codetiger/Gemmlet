@@ -131,11 +131,13 @@ ui-data:
 ui-serve:
 	$(PYTHON) -m http.server 8080 --bind 127.0.0.1 --directory ui
 
-# Release artifacts: source tarball, a representative golden-vector set, and reproducible checksums.
+# Release artifacts: source tarball (with the untracked 3D layout bundles in ui/data/ that are present),
+# a representative golden-vector set, and reproducible checksums.
 dist:
 	rm -rf dist
 	mkdir -p dist
-	git archive --format=tar.gz --prefix=gemmlet-$(VERSION)/ -o dist/gemmlet-$(VERSION).tar.gz HEAD
+	git archive --format=tar.gz --prefix=gemmlet-$(VERSION)/ui/data/ $(foreach f,$(wildcard ui/data/chip_*.js ui/data/detail_*.js),--add-file=$(f)) \
+	  --prefix=gemmlet-$(VERSION)/ -o dist/gemmlet-$(VERSION).tar.gz HEAD
 	cd model && $(PYTHON) -m gemmlet.vectors --m 16 --n 16 --k 16 -o ../dist/vectors/16x16x16
 	cd model && $(PYTHON) -m gemmlet.vectors --m 20 --n 9 --k 33 --out-int8 --out-shift 5 -o ../dist/vectors/20x9x33
 	cd model && $(PYTHON) -m gemmlet.vectors --m 64 --n 64 --k 64 --panel-bytes 1024 --gnt-stall 0.2 --gnt-seed 7 -o ../dist/vectors/64x64x64

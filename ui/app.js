@@ -1251,6 +1251,10 @@ end`,
     state.pdk = pdk;
     const chipData = pdk === "asap7" ? window.GEMMLET_CHIP_ASAP7 : window.GEMMLET_CHIP_SKY130HD;
     const detailData = pdk === "asap7" ? window.GEMMLET_DETAIL_ASAP7 : window.GEMMLET_DETAIL_SKY130HD;
+    if (!chipData && document.getElementById("chip3d-hud-info")) {
+      document.getElementById("chip3d-hud-info").textContent =
+        `No ${pdk} layout bundle: ui/data/chip_${pdk}.js is generated from the routed layout (ui/README.md).`;
+    }
     if (!chipData || !state.chip3d) return;
 
     state.chip3d.setChipData(chipData, detailData);

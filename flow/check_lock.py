@@ -8,8 +8,8 @@
 
 Enforces two invariants:
   1. Every locked silicon file (`flow/tcl/io_constraints.tcl`, `flow/tcl/constraint.sdc`,
-     `flow/records/*/*.json`, and `ui/data/chip_*.js`) matches its recorded SHA-256 digest
-     byte-for-byte, `flow/ppa.py` platform utilization/clock/thread settings and overrides match
+     `flow/records/*/*.json`, and `ui/data/chip_*.js` when present: the layout bundles are
+     generated, not tracked) matches its recorded SHA-256 digest byte-for-byte, `flow/ppa.py` platform utilization/clock/thread settings and overrides match
      the lock manifest and records, and every record's `pj_per_mac` / `tops_per_w` / `utilization`
      is consistent with its `energy_j`, `useful_macs`, and `cycles`.
      (Derived files `flow/results.md` and `ui/data/traces_data.js` are verified by regeneration.)
@@ -124,11 +124,13 @@ def verify_lock(check_git_base: str | None = None) -> list[str]:
     for extra in sorted(actual_rvv - locked_rvv):
         errors.append(f"Unlocked RVV PPA record present on disk: {extra}")
 
-    # Check SHA-256 of every locked silicon file
+    # Check SHA-256 of every locked silicon file. The 3D layout bundles (ui/data/) are not in git:
+    # they are generated from the routed layouts, so a checkout without them skips their check.
     for rel_str, expected_sha in sorted(locked_files.items()):
         fpath = ROOT / rel_str
         if not fpath.exists():
-            errors.append(f"Locked file missing: {rel_str}")
+            if not rel_str.startswith("ui/data/"):
+                errors.append(f"Locked file missing: {rel_str}")
             continue
         actual_sha = sha256_file(fpath)
         if actual_sha != expected_sha:
@@ -255,7 +257,10 @@ def main() -> int:
         f"{p}={m['core_utilization_pct']}% ({m['placement_density']*100:.1f}% post-route)"
         for p, m in lock.get("platforms", {}).items()
     )
-    print(f"[lock-check] OK — release {lock['release_version']} locked ({plats}, {len(lock['files'])} files verified)")
+    absent = [f for f in lock["files"] if not (ROOT / f).exists()]
+    skipped = f", {len(absent)} absent layout bundles skipped" if absent else ""
+    print(f"[lock-check] OK — release {lock['release_version']} locked "
+          f"({plats}, {len(lock['files']) - len(absent)} files verified{skipped})")
     return 0
 
 

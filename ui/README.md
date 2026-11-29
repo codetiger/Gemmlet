@@ -14,7 +14,8 @@ A single-page interactive hardware visualization pipeline connecting:
   ```bash
   make ui-data      # or: python3 tools/ui/build_ui_data.py
   ```
-- **Silicon 3D layout bundles** (`ui/data/chip_asap7.js`, `ui/data/chip_sky130hd.js`) are extracted 1:1 from `6_final.def` + PDK LEFs + `6_final.v` (`tools/ui/extract_layout.py`) **only** when publishing a new versioned layout release via `python3 flow/release_layout.py --version vX.Y.Z`, and are integrity-locked by SHA-256 in [`flow/LAYOUT_LOCK.json`](../flow/LAYOUT_LOCK.json) (enforced by `make lock-check` and CI). Full-die lossless wire/via & row-orientation detail bundles (`ui/data/detail_asap7.js`, `ui/data/detail_sky130hd.js`) are extracted from the same `def_sha256`-verified `6_final.def` via `python3 tools/ui/extract_detail.py`.
+- **Silicon 3D layout bundles** (`ui/data/chip_asap7.js`, `ui/data/chip_sky130hd.js`) are extracted 1:1 from `6_final.def` + PDK LEFs + `6_final.v` (`tools/ui/extract_layout.py`) **only** when publishing a new versioned layout release via `python3 flow/release_layout.py --version vX.Y.Z`, and are integrity-locked by SHA-256 in [`flow/LAYOUT_LOCK.json`](../flow/LAYOUT_LOCK.json) (enforced by `make lock-check` and CI when the bundles are present). Full-die lossless wire/via & row-orientation detail bundles (`ui/data/detail_asap7.js`, `ui/data/detail_sky130hd.js`) are extracted from the same `def_sha256`-verified `6_final.def` via `python3 tools/ui/extract_detail.py`.
+- **The layout bundles are not in git** (16 MB per release): generate them on a machine with the routed layouts (`build/orfs_native/<platform>/t8_cpa`) with the two commands above, or take them from a release tarball (`make dist` adds the ones present). `tools/remote.sh push` copies them to the build host. Without them the viewer's RTL and cycle views work and the 3D view says which bundle is missing.
 
 Open `ui/index.html` directly in any browser, or serve locally:
 

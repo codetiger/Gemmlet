@@ -66,6 +66,9 @@ and an OR into its register read data.
     `GML_FORMAL_NO_*` defines across five modules; the `LOAD_C` cut is a `LOAD_C = 0` build. Only the
     lemma switches, which add ports, remain defines.
   - `tools/rtl_lint.py` holds the lint matrix as one table and runs it in parallel (`make rtl-lint`).
+  - The 3D layout bundles (`ui/data/chip_*.js`, `detail_*.js`, 16 MB per release) are no longer tracked:
+    they are generated from the routed layouts, `make dist` ships the ones present, and
+    `flow/check_lock.py` checks them against `LAYOUT_LOCK.json` when present.
   - `tools/check_packaging.py` also checks every register bit field: the SystemRDL fields against the
     SVD, the RTL read layout (`gml_regs.sv`, `gml_attr_regs.sv`) and the fields the driver decodes or
     defines. Until now only register offsets were compared.

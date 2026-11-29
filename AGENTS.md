@@ -25,7 +25,7 @@ RTL v0.3.0 matches the model cycle for cycle. **Gemmlet** is an int8 outer-produ
 | `sw/` | Freestanding C driver (`gml.h`, `gml.c`), CBLAS and CMSIS-NN / TFLite Micro shims, tested against the model | `sw/README.md` |
 | `bench/` | `model/` (architecture benchmarks, tile-size sweep), `e2e/` (DS-CNN and ResNet-8 bit-exact against TFLite), `amx/` (Apple AMX on M2 Pro), `chipyard/` (Rocket SoC and Gemmini), `rvv/` (Vicuna RVV, same flow), `xif/` (CV32E40X and CVA6 co-simulation), `workloads/gemm.csv` | the README in each directory |
 | `fpga/` | ECP5 out-of-context flow and Sipeed Tang Nano 20K bring-up | `fpga/README.md` |
-| `ui/` | Interactive viewer: RTL block schematic, cycle dataflow from the model traces, and the routed 3D layouts | `ui/README.md` |
+| `ui/` | Interactive viewer: RTL block schematic, cycle dataflow from the model traces, and the routed 3D layouts (`ui/data/chip_*.js`, `detail_*.js`: generated, not in git) | `ui/README.md` |
 
 Rules that belong to those directories:
 - **Flow numbers:** the reference is a native ORFS build pinned to `ORFS_COMMIT` in `flow/ppa.py`; never mix its numbers with the `--docker` flow's. `flow/results.md` is generated from `flow/records/` only (`results.py collect` records a run), and CI checks it.

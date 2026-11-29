@@ -67,3 +67,8 @@ private/
 # C driver build outputs
 sw/*.o
 sw/*.a
+
+# 3D layout bundles: generated from the routed layouts (tools/ui/extract_layout.py,
+# extract_detail.py); flow/LAYOUT_LOCK.json holds their hashes and make dist ships them
+/ui/data/chip_*.js
+/ui/data/detail_*.js

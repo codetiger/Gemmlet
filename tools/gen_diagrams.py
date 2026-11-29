@@ -1347,6 +1347,9 @@ def _render_die_bitmap(chip_js_path: Path, box_px: int, scale: int = 3):
     import json
     from PIL import Image, ImageDraw
 
+    if not chip_js_path.exists():
+        raise SystemExit(f"{chip_js_path.relative_to(ROOT)} is missing: the layout bundles are not in git; "
+                         "generate them from the routed layout first (ui/README.md)")
     txt = chip_js_path.read_text(encoding="utf-8")
     data = json.loads(txt[txt.index("{") : txt.rindex("}") + 1])
     dbu = float(data["dbu"])

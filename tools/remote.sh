@@ -37,11 +37,14 @@ case "$cmd" in
     # Mirror tracked and untracked sources, skipping what .gitignore ignores (build outputs,
     # caches), except private/ (the author's notes and studies). macOS's openrsync does not
     # protect files matched by a merged .gitignore from --delete, so the remote's own state
-    # (results, the Python environment, study work directories) is protected explicitly.
+    # (results, the Python environment, study work directories) is protected explicitly. The 3D
+    # layout bundles are untracked but still copied, and a remote copy is never deleted.
     rsync -a --delete \
       --filter='P /build/' --filter='P /.venv/' --filter='P /private/studies/*/work/' \
       --exclude='.DS_Store' --exclude='/private/studies/*/work/' \
       --include='/private/' --include='/private/**' \
+      --filter='P /ui/data/chip_*.js' --filter='P /ui/data/detail_*.js' \
+      --include='/ui/data/chip_*.js' --include='/ui/data/detail_*.js' \
       --filter=':- .gitignore' \
       "$ROOT/" "$HOST:$REL/"
     echo "[remote] pushed $ROOT to $HOST:~/$REL"
