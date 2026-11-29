@@ -29,7 +29,7 @@ interrupt. Standard EDA and IP-packaging collateral ships alongside the RTL: `ge
 (FuseSoC), `Bender.yml` (PULP/ETH Bender), `hw/gemmlet.rdl` (SystemRDL 2.0), `hw/gemmlet.svd`
 (CMSIS-SVD), `hw/gemmlet_axi.xml` (IEEE 1685-2014 IP-XACT component for `gml_top_axi`), and
 `hw/devicetree/` (`gemmlet,gml-1.yaml` + `gemmlet.dtsi`), cross-checked in CI by
-`tools/check_packaging.py`. Drop-in CBLAS (`sw/gml_blas.h`) and CMSIS-NN / TFLite Micro
+`tools/check_packaging.py` (file lists, register offsets and bit fields, ports). Drop-in CBLAS (`sw/gml_blas.h`) and CMSIS-NN / TFLite Micro
 (`sw/gml_cmsis_nn.h`) wrappers are included in `sw/`.
 
 ## 2. Clock, reset and power

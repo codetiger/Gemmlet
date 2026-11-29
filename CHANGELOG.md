@@ -62,6 +62,11 @@ and an OR into its register read data.
     `GML_FORMAL_NO_*` defines across five modules; the `LOAD_C` cut is a `LOAD_C = 0` build. Only the
     lemma switches, which add ports, remain defines.
   - `tools/rtl_lint.py` holds the lint matrix as one table and runs it in parallel (`make rtl-lint`).
+  - `tools/check_packaging.py` also checks every register bit field: the SystemRDL fields against the
+    SVD, the RTL read layout (`gml_regs.sv`, `gml_attr_regs.sv`) and the fields the driver decodes or
+    defines. Until now only register offsets were compared.
+  - `tools/check_isa.py` (`make spdx-check`) checks the opcodes, `CFG` indices, error codes and `MODE`
+    bits in `gml_pkg.sv`, `sw/gml.c` and `sw/gml.h` against `model/gemmlet/isa.py`.
   - `model/gemmlet/rtl_params.py` is the one mapping from RTL build parameters to the model's
     `Params`; `flow/activity.py` uses it, and `test_config_params_match_rtl` checks every regression
     configuration against it.
