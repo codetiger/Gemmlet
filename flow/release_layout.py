@@ -149,7 +149,8 @@ def main() -> int:
         Path("flow/tcl/constraint.sdc"),
         Path("flow/tcl/io_constraints.tcl"),
         Path("flow/tcl/dpl_pad_sky130.tcl"),
-        *sorted(p.relative_to(ROOT) for p in (ROOT / "flow" / "records").glob("*/*.json")),
+        *sorted(p.relative_to(ROOT) for g in ("*/*.json", "retired/*/*.json")
+                for p in (ROOT / "flow" / "records").glob(g)),
         *gm_records,
         *rvv_records,
         Path("ui/data/chip_asap7.js"),

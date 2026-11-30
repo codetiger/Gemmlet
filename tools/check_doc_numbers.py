@@ -105,8 +105,10 @@ def main() -> int:
         lo, hi = min(powers), max(powers)
         want["cg"].append({f"{a}–{b}%" for a in (math.floor(lo), round(lo)) for b in (math.floor(hi), round(hi))})
         want["cg"] += [f"{pct(cg8[k]):.1f}%" for k in ("Cell area", "Energy per MAC (geometric mean)")]
-    fmax = {r["Config"]: r["Fmax (post-route)"] for r in res.get(("asap7", "Area and timing"), [])}
-    want["acc_spec"] = [fmax.get("t8_cpa", "?"), fmax.get("t8_csa", "?")]
+    # §10.2 quotes both forms' ASAP7 Fmax from the retired pair (flow/records/retired/, one RTL commit)
+    import json
+    retired = {f.stem: json.loads(f.read_text()) for f in (ROOT / "flow" / "records" / "retired" / "asap7").glob("*.json")}
+    want["acc_spec"] = [f"{retired[c]['fmax_hz'] / 1e6:,.1f} MHz" if c in retired else "?" for c in ("t8_cpa", "t8_csa")]
 
     checks = [
         ("docs/specification.md §10.2", paragraph(spec, "**Accumulator form (settled"), want["acc"] + want["acc_spec"]),

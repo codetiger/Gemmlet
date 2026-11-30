@@ -95,6 +95,11 @@ def layout_status(platform: str, config: str) -> tuple[bool, str]:
     setup_ps = setup * unit_ps
     hold_ps = hold * unit_ps
     msg = f"S={setup_ps:+.1f}ps H={hold_ps:+.1f}ps DRC={drc}{pulled}"
+    # informational: a post-CTS repair that did not converge over-sizes cells (energy), see cts_repair
+    cr = flow_results.cts_repair(run_dir / "logs" / base / "4_1_cts.log")
+    if cr:
+        msg += " CTS repair " + ("converged" if cr["violators"] == 0
+                                 else f"stuck: {cr['violators']} below margin, worst {cr['worst']}")
     return setup_ps >= 0 and hold_ps >= 0 and drc == 0, msg
 
 

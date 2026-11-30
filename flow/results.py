@@ -27,6 +27,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDS = ROOT / "flow" / "records"
+# Records of retired designs, kept with the record of the configuration they were compared against at
+# the same RTL commit (flow/records/retired/<platform>/): shown in their own table, not the platform's.
+RETIRED = RECORDS / "retired"
 GEMMINI_RECORDS = ROOT / "bench" / "chipyard" / "gemmini" / "records"
 RVV_RECORDS = ROOT / "bench" / "rvv" / "records"
 RESULTS = ROOT / "flow" / "results.md"
@@ -173,6 +176,24 @@ def sram_traffic(config, params, wl_spec):
     return st.read_vectors, st.write_vectors
 
 
+def cts_repair(log: Path) -> dict | None:
+    """The post-CTS repair_timing outcome (4_1_cts.log): cells resized and buffers inserted for
+    setup, endpoints still below SETUP_SLACK_MARGIN at the end and the worst of them, and hold
+    buffers. violators > 0 means the repair did not converge: it then keeps resizing every endpoint
+    below the margin, so energy comparisons with such a run need care."""
+    if not log.exists():
+        return None
+    t = log.read_text(errors="replace")
+    i = t.find("Iter   | Removed")
+    row = re.search(r"^\s+final \|\s*\d+\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|(?:[^|\n]*\|){5}\s*(\d+)\s*\|\s*(\S+)",
+                    t[i:], re.M) if i >= 0 else None
+    if not row:
+        return None
+    hold = re.search(r"Inserted (\d+) hold buffers", t)
+    return dict(resized=int(row.group(1)), inserted=int(row.group(2)), violators=int(row.group(3)),
+                worst=row.group(4).replace("\\", ""), hold_buffers=int(hold.group(1)) if hold else 0)
+
+
 def collect(platform, config, force=False):
     sys.path.insert(0, str(ROOT / "flow"))
     from ppa import CONFIGS, ORFS_COMMIT, PLATFORMS, config_mk, reference_period, reference_util, work_dir
@@ -279,6 +300,7 @@ def collect(platform, config, force=False):
         fmax_hz=round(1e12 / (period * unit_ps - m["finish__timing__setup__ws"] * unit_ps), 1),
         fmax_reg2reg_hz=m["finish__timing__fmax"],
         drc_errors=route["detailedroute__route__drc_errors"],
+        cts_repair=cts_repair(run / "logs" / base / "4_1_cts.log"),
         power=power,
         sram=sram,
     )
@@ -325,7 +347,7 @@ def derived(r):
     return dict(macs=macs, kge=kge, macs_per_kge=macs / kge, tops_mm2=peak_tops / (r["cell_area_um2"] / 1e6))
 
 
-def platform_section(platform, recs, row_fill_pct=None):
+def platform_section(platform, recs, row_fill_pct=None, retired=()):
     first = recs[0]
     out = [f"## {platform}", ""]
     clocks = sorted({r["clock_period_ps"] for r in recs})
@@ -433,10 +455,14 @@ def platform_section(platform, recs, row_fill_pct=None):
                                     if wl in c["power"] and wl in k["power"] else "–" for wl in cols)
                        + f" | {rel(pj(k), pj(c)) if c['power'] and k['power'] else '–'} |")
 
-    pairs = [(c, k) for c in recs for k in recs
-             if c["config"].endswith("_csa") and k["config"] == c["config"][:-4] + "_cpa"]
+    pairs = [(c, k) for c in retired for k in retired
+             if c["config"].endswith("_csa") and k["config"] == c["config"][:-4] + "_cpa"
+             and k["rtl_commit"] == c["rtl_commit"]]
     if pairs:
+        commits = ", ".join(sorted({f"`{c['rtl_commit']}`" for c, _ in pairs}))
         out += ["", "### Accumulator form: plain adder (cpa) against carry-save (csa)", "",
+                f"The carry-save form is retired; both columns were placed and routed at RTL {commits} "
+                "(`flow/records/retired/`).", "",
                 "| T | Cell area | Flops | Fmax | Energy per MAC (geometric mean) |",
                 "| --- | --- | --- | --- | --- |"]
         for c, k in pairs:
@@ -561,6 +587,7 @@ def gemmini_section(gm_recs, gml_recs, rvv_recs=None):
 
 def write_results():
     recs = [json.loads(f.read_text()) for f in sorted(RECORDS.glob("*/*.json"))]
+    retired = [json.loads(f.read_text()) for f in sorted(RETIRED.glob("*/*.json"))]
     gm_recs = [json.loads(f.read_text()) for f in sorted(GEMMINI_RECORDS.glob("*.json"))] if GEMMINI_RECORDS.exists() else []
     rvv_recs = [json.loads(f.read_text()) for f in sorted(RVV_RECORDS.glob("*.json"))] if RVV_RECORDS.exists() else []
     order = {"sky130hd": 0, "asap7": 1}
@@ -602,7 +629,8 @@ def write_results():
     out.append("")
     for plat in dict.fromkeys(r["platform"] for r in recs):
         fill_pct = lock_plats.get(plat, {}).get("core_row_fill_pct")
-        out += platform_section(plat, [r for r in recs if r["platform"] == plat], row_fill_pct=fill_pct)
+        out += platform_section(plat, [r for r in recs if r["platform"] == plat], row_fill_pct=fill_pct,
+                                retired=[r for r in retired if r["platform"] == plat])
     if gm_recs or rvv_recs:
         out += gemmini_section(gm_recs, recs, rvv_recs)
     RESULTS.write_text("\n".join(out).rstrip() + "\n")

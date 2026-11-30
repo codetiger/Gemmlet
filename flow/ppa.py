@@ -109,11 +109,12 @@ UTIL_OVERRIDE = {
 # Extra ORFS variables for one reference run, on top of the platform's `extra`. t8_axi, t8_epi4 and
 # t8_d2, the widest/most congested T = 8 builds, lose 0.36-0.53 ns of setup slack in detailed route
 # (sky130hd, after global route), more than the platform's 0.5 ns repair margin covers, so their
-# repair aims higher. asap7's margin is the platform's (PLATFORMS), except t8_mac3.
+# repair aims higher. asap7's margin is the platform's (PLATFORMS), except t8_mac3 and t8_epi2.
 EXTRA_OVERRIDE = {
     ("sky130hd", "t8_axi"):      {"SETUP_SLACK_MARGIN": 1.4},
     ("sky130hd", "t8_epi4"):     {"SETUP_SLACK_MARGIN": 1.4, "HOLD_SLACK_MARGIN": 0.4},  # rd_rdata_i -> acc (OP_LOAD_C) H -3.5 ps at 28%, as t8_csa
     ("sky130hd", "t8_d2"):       {"SETUP_SLACK_MARGIN": 1.4},
+    ("sky130hd", "t8_epi2"):     {"HOLD_SLACK_MARGIN": 0.4},  # rd_rdata_i -> QA H -44.9 ps at the platform's 0.1 ns (6569472)
     ("sky130hd", "t8_mac1"):     {"SETUP_SLACK_MARGIN": 1.4},
     # 30%, 11 ns: input-port hold (rd_rdata_i -> QA, 2.2 ns input delay against a ~2.5 ns clock
     # insertion delay on the 1.85 mm die) ends at H -270 ps after detailed route; repair aims higher.
@@ -123,6 +124,8 @@ EXTRA_OVERRIDE = {
     ("sky130hd", "t8_panel1k"):  {"PWR_NETS_VOLTAGES": "", "GND_NETS_VOLTAGES": ""},
     # t8_mac3 targets 930 ps (1,075 MHz) and closed with 35 ps; the platform's 90 ps would over-repair
     ("asap7", "t8_mac3"):        {"SETUP_SLACK_MARGIN": 35},
+    # 90 ps left rd_rdata_i -> epilogue fetch at S -0.7 / H -1.1 ps; 45 closed at 9cd0d99
+    ("asap7", "t8_epi2"):        {"SETUP_SLACK_MARGIN": 45, "HOLD_SLACK_MARGIN": 5},
 }
 
 # name: clock period (platform time unit), floorplan utilization (%), deterministic reference

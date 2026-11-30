@@ -114,7 +114,7 @@ def verify_lock(check_git_base: str | None = None) -> list[str]:
     locked_files: dict[str, str] = lock.get("files", {})
     actual_records = {
         str(p.relative_to(ROOT)).replace("\\", "/")
-        for p in (ROOT / "flow" / "records").glob("*/*.json")
+        for g in ("*/*.json", "retired/*/*.json") for p in (ROOT / "flow" / "records").glob(g)
     }
     locked_records = {k for k in locked_files if k.startswith("flow/records/")}
     for extra in sorted(actual_records - locked_records):
