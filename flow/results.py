@@ -298,7 +298,9 @@ def collect(platform, config, force=False):
         # Fmax over every setup check (I/O and clock-gating checks too): 1 / (period - worst slack).
         # ORFS's own fmax is register-to-register only and can exceed what the clock closes at.
         fmax_hz=round(1e12 / (period * unit_ps - m["finish__timing__setup__ws"] * unit_ps), 1),
-        fmax_reg2reg_hz=m["finish__timing__fmax"],
+        # core_clock's own figure: the bare finish__timing__fmax is the last clock reported (the virtual
+        # I/O clock vclk), which is not a register-to-register Fmax
+        fmax_reg2reg_hz=m.get("finish__timing__fmax__clock:core_clock", m["finish__timing__fmax"]),
         drc_errors=route["detailedroute__route__drc_errors"],
         cts_repair=cts_repair(run / "logs" / base / "4_1_cts.log"),
         power=power,
@@ -494,7 +496,12 @@ def gemmini_section(gm_recs, gml_recs, rvv_recs=None):
            "outputs scaled int8 C; Gemmlet keeps its 8×8 int32 accumulator in flip-flops inside the engine and "
            "runs the 64×64×64 GEMM both as raw int32 (`t8_cpa`) and with its TFLite per-channel int8 epilogue "
            "(`gemm64_epi`, `EPI_LANES = 2`: `t8_epi2` native ports, `t8_axi` with AXI4-Lite + AXI4 bus "
-           "adapters)." + rvv_intro, ""]
+           "adapters)." + rvv_intro, "",
+           "Layout noise: on sky130hd the energy per MAC of one configuration moves by up to about ±5% between "
+           "layouts of near-identical netlists (the clock tree alone by ~3 mW with its skew, and synthesis can map "
+           "unchanged logic differently after an unrelated edit), so sky130hd differences below ~5% are not "
+           "design differences. asap7 layouts vary less and are the reference for RTL-level energy comparisons.",
+           ""]
     plats = list(dict.fromkeys([gm["platform"] for gm in gm_recs] + list(rvv_by_plat)))
     gm_by_plat = {gm["platform"]: gm for gm in gm_recs}
     for plat in plats:

@@ -399,7 +399,7 @@ def sweep(platform, config, periods, jobs, native=True):
             continue
         m = json.loads(rpt.read_text())
         unit_ps = 1000 if PLATFORMS[platform]["unit"] == "ns" else 1
-        rows.append((period, m["finish__timing__setup__ws"] * unit_ps, m["finish__timing__fmax"]))
+        rows.append((period, m["finish__timing__setup__ws"] * unit_ps, m.get("finish__timing__fmax__clock:core_clock", m["finish__timing__fmax"])))
     unit = PLATFORMS[platform]["unit"]
     print(f"[ppa] sweep {platform} {config}: period ({unit}) | worst setup slack (ps) | Fmax (MHz) | closes")
     for period, ws, fmax in rows:
@@ -449,7 +449,7 @@ def sweep_util(platform, config, utils, period=None, jobs=None, native=True):
             die=die_str,
             setup_ws=m["finish__timing__setup__ws"] * unit_ps,
             hold_ws=m["finish__timing__hold__ws"] * unit_ps,
-            fmax_mhz=m["finish__timing__fmax"] / 1e6,
+            fmax_mhz=m.get("finish__timing__fmax__clock:core_clock", m["finish__timing__fmax"]) / 1e6,
             wl_um=rt.get("detailedroute__route__wirelength", 0),
             drc=rt["detailedroute__route__drc_errors"],
         )))
