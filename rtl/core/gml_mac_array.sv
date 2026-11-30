@@ -10,8 +10,7 @@
 //   MAC_PIPE = 3 : operand select -> aq_q/bq_q in cycle n; multiply -> prod_q in n+1; accumulate in n+2 (bank holds in n+3)
 //
 // K_DEPTH (default 1; 2 sums two consecutive k-steps per beat into one accumulator update, 2T*D-byte port).
-// LOAD_C  (default 1; loads int32 C rows into the active bank while idle, through per-row clock gates and
-//          per-row lazy-clear flags, so a loaded row's cells choose only between the load and the accumulate).
+// LOAD_C  (default 1; loads int32 C rows into the active bank while idle, reusing quadrant ICGs and lazy-clear flags).
 //
 // Each accumulator cell holds one 32-bit value and adds its products with one carry-propagate adder
 // per cycle (spec 10.2).
@@ -263,47 +262,31 @@ module gml_mac_array #(
     /* verilator lint_on UNUSEDSIGNAL */
   end
 
-  // Clock gates and lazy-clear zero flags. Without LOAD_C: one of each per bank and quadrant, at
-  // every T (see the product register above). With LOAD_C, one per bank, quadrant and row (ZR rows
-  // per quadrant): a LOAD_C row write then clocks only its own row, so a cell chooses only between
-  // the load and the accumulate (2:1), and the rows of a cleared quadrant that the load does not
-  // write keep their zero flag instead of being written with 0. Gate/flag g = q * ZR + r.
-  localparam int ZR = NO_LOADC ? 1 : H;
-  localparam int NZ = 4 * ZR;
-  logic [3:0]    dst;
-  logic [NZ-1:0] we0, we1, zf0_q, zf1_q, zf0_n, zf1_n, gclk0, gclk1;
+  // one clock gate per bank and quadrant, at every T (see the product register above)
+  logic [3:0] dst, we0, we1, zf0_q, zf1_q, zf0_n, zf1_n, gclk0, gclk1;
   for (genvar q = 0; q < 4; q++) begin : g_bank_cg
     assign dst[q] = (prf_q || q / 2 == 0) && (pcf_q || q % 2 == 0);
-    for (genvar r = 0; r < ZR; r++) begin : g_row
-      localparam int G = q * ZR + r;
-      logic ldc_r;                                   // the LOAD_C row write is row r of quadrant q
-      if (NO_LOADC) begin : g_ldc_q
-        assign ldc_r = 1'b0;
-      end else begin : g_ldc_r
-        assign ldc_r = ldc_row_i[L2T-2:0] == (L2T - 1)'(r);
-      end
-      assign we0[G] = (acc0 && dst[q]) || (ldc_q0[q] && ldc_r);
-      gml_cg #(.EN(CLK_GATE)) u_cg0 (.clk_i, .en_i(we0[G]), .test_en_i, .gclk_o(gclk0[G]));
-      if (BANKS == 2) begin : g_b1_cg
-        assign we1[G] = (acc1 && dst[q]) || (ldc_q1[q] && ldc_r);
-        gml_cg #(.EN(CLK_GATE)) u_cg1 (.clk_i, .en_i(we1[G]), .test_en_i, .gclk_o(gclk1[G]));
-      end else begin : g_no_b1_cg
-        assign we1[G]   = 1'b0;
-        assign gclk1[G] = 1'b0;
-      end
+    assign we0[q] = (acc0 && dst[q]) || ldc_q0[q];
+    gml_cg #(.EN(CLK_GATE)) u_cg0 (.clk_i, .en_i(we0[q]), .test_en_i, .gclk_o(gclk0[q]));
+    if (BANKS == 2) begin : g_b1_cg
+      assign we1[q] = (acc1 && dst[q]) || ldc_q1[q];
+      gml_cg #(.EN(CLK_GATE)) u_cg1 (.clk_i, .en_i(we1[q]), .test_en_i, .gclk_o(gclk1[q]));
+    end else begin : g_no_b1_cg
+      assign we1[q]   = 1'b0;
+      assign gclk1[q] = 1'b0;
     end
   end
   always_ff @(posedge clk_i or negedge rst_ni) begin
     if (!rst_ni) zf0_q <= '1;
     else         zf0_q <= zf0_n;
   end
-  assign zf0_n = (MAC_PIPE == 1) ? ((zf0_q | {NZ{clr0}}) & ~we0) : ((zf0_q & ~we0) | {NZ{clr0}});
+  assign zf0_n = (MAC_PIPE == 1) ? ((zf0_q | {4{clr0}}) & ~we0) : ((zf0_q & ~we0) | {4{clr0}});
   if (BANKS == 2) begin : g_zf1
     always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) zf1_q <= '1;
       else         zf1_q <= zf1_n;
     end
-    assign zf1_n = (MAC_PIPE == 1) ? ((zf1_q | {NZ{clr1}}) & ~we1) : ((zf1_q & ~we1) | {NZ{clr1}});
+    assign zf1_n = (MAC_PIPE == 1) ? ((zf1_q | {4{clr1}}) & ~we1) : ((zf1_q & ~we1) | {4{clr1}});
   end else begin : g_no_zf1
     assign zf1_q = '1;
     assign zf1_n = '1;
@@ -314,19 +297,19 @@ module gml_mac_array #(
 `else
   localparam bit BSEL_Q = MAC_PIPE >= 2;
 `endif
-  logic [NZ-1:0] b0, b1;                           // the accumulate adds the bank value (not 0)
+  logic [3:0] b0, b1;
   if (BSEL_Q) begin : g_bsel_q
-    logic [NZ-1:0] b0_q;
+    logic [3:0] b0_q;
     always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) b0_q <= '0;
-      else         b0_q <= {NZ{!m_bank}} & ~zf0_n;
+      else         b0_q <= {4{!m_bank}} & ~zf0_n;
     end
     assign b0 = b0_q;
     if (BANKS == 2) begin : g_bsel_b1_q
-      logic [NZ-1:0] b1_q;
+      logic [3:0] b1_q;
       always_ff @(posedge clk_i or negedge rst_ni) begin
         if (!rst_ni) b1_q <= '0;
-        else         b1_q <= {NZ{ m_bank}} & ~zf1_n;
+        else         b1_q <= {4{ m_bank}} & ~zf1_n;
       end
       assign b1 = b1_q;
     end else begin : g_no_bsel_b1_q
@@ -336,11 +319,11 @@ module gml_mac_array #(
     logic f_rst_q = 1'b0;
     always_ff @(posedge clk_i) if (!rst_ni) f_rst_q <= 1'b1;
     always_comb if (f_rst_q && rst_ni)
-      assert (b0_q == ({NZ{!pbank_q}} & ~zf0_q) && (BANKS == 1 || b1 == ({NZ{pbank_q}} & ~zf1_q)));
+      assert (b0_q == ({4{!pbank_q}} & ~zf0_q) && (BANKS == 1 || b1 == ({4{pbank_q}} & ~zf1_q)));
 `endif
   end else begin : g_bsel
-    assign b0 = {NZ{!pbank_q}} & ~(zf0_q | {NZ{MAC_PIPE == 1 && clr0}});
-    assign b1 = (BANKS == 2) ? ({NZ{ pbank_q}} & ~(zf1_q | {NZ{MAC_PIPE == 1 && clr1}})) : '0;
+    assign b0 = {4{!pbank_q}} & ~(zf0_q | {4{MAC_PIPE == 1 && clr0}});
+    assign b1 = (BANKS == 2) ? ({4{ pbank_q}} & ~(zf1_q | {4{MAC_PIPE == 1 && clr1}})) : '0;
   end
 
 `ifdef GML_FORMAL_ARRAY
@@ -361,10 +344,8 @@ module gml_mac_array #(
 `endif
 
   for (genvar I = 0; I < H; I++) begin : g_i_acc
-`ifdef GML_FORMAL_ARRAY
-    logic ldc_hit_r;                                 // the LOAD_C row write is row I (eager model)
+    logic ldc_hit_r;
     assign ldc_hit_r = (ldc_row_i[L2T-2:0] == (L2T - 1)'(I));
-`endif
     for (genvar J = 0; J < H; J++) begin : g_j_acc
       logic [K_DEPTH*32-1:0] p0, p1, p2, p3;
       for (genvar dd = 0; dd < K_DEPTH; dd++) begin : g_p_ext
@@ -395,27 +376,25 @@ module gml_mac_array #(
         for (genvar QC = 0; QC < 2; QC++) begin : g_qc
           localparam int Q  = 2 * QR + QC;
           localparam int R  = QR * H + I, C = QC * H + J;
-          localparam int G  = Q * ZR + ((ZR > 1) ? I : 0);   // its clock gate and zero flag
           logic [31:0] v0_q, v1_q, base, v_nxt, ldc_val;
           if (K_DEPTH == 1) begin : g_lv_cpa1
             assign ldc_val = ldc_data_i[J*32 +: 32];
           end else begin : g_lv_cpad
             assign ldc_val = ldc_data_i[C*32 +: 32];
           end
-          assign base    = ({32{b1[G]}} & v1_q) | ({32{b0[G]}} & v0_q);
+          assign base    = ({32{b1[Q]}} & v1_q) | ({32{b0[Q]}} & v0_q);
           if (Q == 0)      begin : g_p0 assign v_nxt = base + sp0 + sm1 + sm2 + sm3; end
           else if (Q == 1) begin : g_p1 assign v_nxt = base + sp1 + sm3r;            end
           else if (Q == 2) begin : g_p2 assign v_nxt = base + sp2 + sm3c;            end
           else             begin : g_p3 assign v_nxt = base + sp3;                   end
-          // a LOAD_C opens only its row's gate (G), so a clocked cell either loads or accumulates
-          always_ff @(posedge gclk0[G]) begin
-            if (we0[G] || CLK_GATE)
-              v0_q <= ldc_q0[Q] ? ldc_val : v_nxt;
+          always_ff @(posedge gclk0[Q]) begin
+            if (we0[Q] || CLK_GATE)
+              v0_q <= ldc_q0[Q] ? (ldc_hit_r ? ldc_val : (zf0_q[Q] ? 32'd0 : v0_q)) : v_nxt;
           end
           if (BANKS == 2) begin : g_cpa_b1
-            always_ff @(posedge gclk1[G]) begin
-              if (we1[G] || CLK_GATE)
-                v1_q <= ldc_q1[Q] ? ldc_val : v_nxt;
+            always_ff @(posedge gclk1[Q]) begin
+              if (we1[Q] || CLK_GATE)
+                v1_q <= ldc_q1[Q] ? (ldc_hit_r ? ldc_val : (zf1_q[Q] ? 32'd0 : v1_q)) : v_nxt;
             end
           end else begin : g_no_cpa_b1
             assign v1_q = '0;
@@ -434,8 +413,8 @@ module gml_mac_array #(
           end
           always_comb begin
             if (rst_ni && f_init_q) begin
-              assert (zf0_q[G] ? e0_q == '0 : v0_q == e0_q);
-              if (BANKS == 2) assert (zf1_q[G] ? e1_q == '0 : v1_q == e1_q);
+              assert (zf0_q[Q] ? e0_q == '0 : v0_q == e0_q);
+              if (BANKS == 2) assert (zf1_q[Q] ? e1_q == '0 : v1_q == e1_q);
             end
           end
           assign f_esum0[(R*T + C)*32 +: 32] = e0_q;
@@ -449,17 +428,11 @@ module gml_mac_array #(
   // ---------------------------------------------------------------- drain read port
   localparam int BW = $clog2(T * T * 32);
   logic [BW-1:0]   base;
-  logic [NZ-1:0]   rzf;
+  logic [3:0]      rzf;
   logic [T*32-1:0] rs, rmask;
   assign base = BW'(32'(rd_row_i) * T * 32);
   for (genvar l = 0; l < T; l++) begin : g_rmask
-    logic [1:0] rq;                                  // the quadrant of row rd_row_i, lane l
-    assign rq = {rd_row_i[L2T-1], 1'(l / H)};
-    if (ZR > 1) begin : g_rz_row
-      assign rmask[l*32 +: 32] = {32{rd_en_i && !rzf[{rq, rd_row_i[L2T-2:0]}]}};   // q * ZR + r
-    end else begin : g_rz_q
-      assign rmask[l*32 +: 32] = {32{rd_en_i && !rzf[rq]}};
-    end
+    assign rmask[l*32 +: 32] = {32{rd_en_i && !rzf[{rd_row_i[L2T-1], 1'(l / H)}]}};
   end
   if (BANKS == 2) begin : g_rd_b2
     assign rzf = rd_bank_i ? zf1_q : zf0_q;

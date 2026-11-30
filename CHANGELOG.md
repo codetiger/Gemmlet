@@ -31,9 +31,6 @@ and an OR into its register read data.
     longer appear in a golden vector's `meta.json` `params`.
   - `gml_probe`'s fallback for cores without `HW_CONFIG2`.
 - **Changed:**
-  - `OP_LOAD_C` writes a row through its own clock gate: with `LOAD_C = 1` the banks have one gate and one
-    lazy-clear zero flag per bank, quadrant and row, so a cell chooses only between the load and the
-    accumulate (it no longer holds or zeroes the quadrant's other rows). `LOAD_C = 0` builds are unchanged.
   - The stream engine keeps a panel length in the bits the `K` bound allows (28 at T = 8) instead of 32,
     and the front end's tile counters and stream walkers are clock-gated. Same results and cycles.
   - `gml_top` has a study parameter `ARITY` (default 1): `0` removes the variable-arity edge-tile scheme
