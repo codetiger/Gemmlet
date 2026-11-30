@@ -116,7 +116,7 @@ module gml_top #(
       .rd_req_o, .rd_addr_o(core_rd_addr), .rd_gnt_i, .rd_rvalid_i, .rd_rdata_i,
       .wr_req_o, .wr_addr_o(core_wr_addr), .wr_be_o, .wr_wdata_o, .wr_gnt_i, .wr_done_i);
 
-  assign idle_o = !busy && !core_pending && !ext_pending_i;
+  assign idle_o = !busy && !core_pending && !ext_pending_i && !start;   // start: registered CTRL (gml_regs)
 
   if (MEM_ADDR_W > 32) begin : g_ext_addr
     assign rd_addr_o = {addr_hi, core_rd_addr};

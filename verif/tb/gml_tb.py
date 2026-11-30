@@ -82,7 +82,8 @@ class GmlTb:
         d.reg_req_i.value, d.reg_we_i.value = 0, 0
 
     async def start_cmd(self):
-        """Write CTRL.START and return at the falling edge after the core took it."""
+        """Write CTRL.START and return at the falling edge after gml_regs took it (the core takes the
+        registered command a cycle later)."""
         await self.reg_write(REG_CTRL, 1)
 
     async def reg_read(self, addr: int) -> int:
@@ -112,7 +113,7 @@ class GmlTb:
         padded = prog + bytes(self.prog_bytes - len(prog))     # NOP-pad the whole buffer (as the model)
         for i in range(0, len(padded), 4):
             await self.reg_write(REG_PROG + i, int.from_bytes(padded[i:i + 4], "little"))
-        await self.start_cmd()                                 # START: the core is busy from the next cycle
+        await self.start_cmd()                                 # START: busy from the second cycle (registered CTRL)
 
         core = self.core
         rec = RunRecord()
@@ -278,8 +279,8 @@ class GmlTbAxil(GmlTb):
         await self._write_resp()
 
     async def start_cmd(self):
-        """START reaches the core in the AW/W handshake cycle; the B response is taken while
-        the core runs (BREADY stays high), so cycle counting starts as with the native port."""
+        """START reaches gml_regs in the AW/W handshake cycle (the core a cycle later); the B response
+        is taken while the core runs (BREADY stays high), so cycle counting starts as with the native port."""
         await self._write_addr(REG_CTRL, 1, 0xF)
         self.dut.s_bready_i.value = 1
 

@@ -31,8 +31,18 @@ and an OR into its register read data.
     longer appear in a golden vector's `meta.json` `params`.
   - `gml_probe`'s fallback for cores without `HW_CONFIG2`.
 - **Changed:**
-  - The stream engine keeps a panel length in the bits the `K` bound allows (28 at T = 8) instead of 32,
-    and the front end's tile counters and stream walkers are clock-gated. Same results and cycles.
+  - The stream engine keeps a panel length in the bits the `K` bound allows (28 at T = 8) instead of 32.
+    Same results and cycles.
+  - `CTRL` is registered: `START` and `ABORT` take effect the cycle after the register write, so the
+    register port no longer reaches the memory request ports (`rd_addr_o`, AXI `AR`) or the core's
+    clock-gate enables in the same cycle. `STATUS` reads as before (an accepted `START` reads `BUSY`
+    and `PENDING` at once, an accepted `ABORT` clears `BUSY` at once). Run cycle counts are unchanged.
+  - With separate ports (`SHARED_PORT = 0`) the read request comes from a register: the stream engine
+    decides a read one cycle before it is on the port, and `rd_req_o`/`rd_addr_o` (and AXI `AR`)
+    are driven from flops, so no core logic reaches the read port in the same cycle. A read that
+    waits for `gnt` no longer holds back panel loads. Reads arrive one cycle later: +1 to +4 cycles
+    per GEMM in the model benchmarks (at most 1.8%, on the 114-cycle DS-CNN classifier), and at
+    `FIFO_DEPTH = 8` 89% instead of 94% at `mem_latency = 16`. The shared port is unchanged.
   - `gml_top` has a study parameter `ARITY` (default 1): `0` removes the variable-arity edge-tile scheme
     to measure its hardware cost (model `Params.arity`, regression `t8_noarity`, flow profile `t8_noarity`).
   - `LOAD_C` is opt-in: `gml_top`, the six adapter tops and the model's `Params.load_c` default to 0

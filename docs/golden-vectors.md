@@ -69,6 +69,6 @@ The RTL regression (`verif/`) applies checks 1–4 to every case, including thos
 - On every model cycle, starting at 0, draw `rd_gnt = rng.random() >= p`, then `wr_gnt = rng.random() >= p`. Both are drawn whether or not the port requests.
 - Outside the busy cycles the testbench grants without drawing.
 
-A request that isn't granted is held unchanged until it is: a held read keeps its stream (A/B arbitration and panel loads wait), and on a shared port a held read or write keeps the port. The testbench checks that every ungranted request reappears unchanged the next cycle (except when `ABORT` or a fatal program error `STATUS.ERROR = 1` terminates the run).
+A request that isn't granted is held unchanged until it is. With separate ports a read is decided one cycle before it is on the port (spec §6.3), and no new read is decided while one waits for `gnt` (panel loads go on); on a shared port a held read keeps its stream (A/B arbitration and panel loads wait), and a held read or write keeps the port. The testbench checks that every ungranted request reappears unchanged the next cycle (except when `ABORT` or a fatal program error `STATUS.ERROR = 1` terminates the run).
 
 The trace exposes no internal state (FIFO contents, sum/carry values), so an RTL that keeps the accumulator in a different internal form (spec §10.2) checks against the same vectors.

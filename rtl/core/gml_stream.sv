@@ -13,9 +13,14 @@
 // number outstanding is kept in drop_q: those responses are discarded, and no new read is issued
 // until they are all back (found by the core-level formal check, verif/formal/gml_core.sby).
 //
-// OBI request stability: a request that is not granted is held unchanged until it is. A held
-// read keeps its stream (no re-arbitration, no panel loads); on a shared port a held read or
-// write keeps the port. clear (START / ABORT) drops a held request.
+// OBI request stability: a request that is not granted is held unchanged until it is.
+// Separate ports (spec 6.3): reads come from a request register. A read is issued (the walk,
+// its credit and the round-robin order advance) in one cycle and is on the port from the next,
+// from flops (rd_req_o, rd_addr_o), so no core logic reaches the read port in the same cycle; a
+// new read is issued only in a cycle where the register is empty or granted, and panel loads do
+// not wait for it. Shared port: the read or write is decided in its port cycle; a held read keeps
+// its stream (no re-arbitration, no panel loads), and a held read or write keeps the port.
+// clear (START / ABORT) drops an ungranted request, and an error stop (run_i low) withdraws it.
 //
 // Panel buffer (PANEL_BYTES > 0, spec 10.9; model: panel_bytes, step_panel): an A panel of at
 // most PANEL_BYTES is written into the buffer as its reads return ("fill"); a later STREAM_A
@@ -163,9 +168,15 @@ module gml_stream #(
   logic [IFW-1:0] infl_q, drop_q;                   // reads in flight; stale reads to discard
   logic           drop;
   assign drop = rd_rvalid_i && (drop_q != 0);
-  logic           rd_hold_q, rd_hold_b_q, rd_hold_e_q, rd_hold_c_q; // read request held for gnt, and its stream
+  localparam bit  RQ = !SHARED_PORT;                 // separate ports: the read request register
+  logic           rq_v_q;                            // the request register holds a read (RQ)
   /* verilator lint_off UNUSEDSIGNAL */
-  logic           wr_hold_q;                         // write request held for gnt (shared port only)
+  logic [31:0]    rq_addr_q;                         // (read only with separate ports)
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic           iss;                               // a read is issued this cycle
+  logic           rd_hold_q, rd_hold_b_q, rd_hold_e_q, rd_hold_c_q; // shared port: a read held for gnt, and its stream
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic           wr_hold_q;                         // shared port: a write held for gnt
   /* verilator lint_on UNUSEDSIGNAL */
 
   // panel buffer state (constant 0 without a buffer)
@@ -240,32 +251,41 @@ module gml_stream #(
   assign cur_vecs_b = act_b_q ? vecs_b_q : vecs_hb;
 
   // ---------------------------------------------------------------- port arbitration
-  // Shared port: the drain write wins when SWAP_C waits on it or no read is ready (model: step_port).
-  logic rd_want;
+  // the issued read's address
+  logic [31:0] iss_addr;
+  assign iss_addr = sel_e ? epi_addr_i : sel_c ? ldc_addr_i
+                          : pop_i ? (sb[1] ? cur_addr_b : cur_addr_a)
+                                  : (sb[0] ? cur_addr_b : cur_addr_a);
+  // Shared port: the drain write wins when SWAP_C waits on it or no read is ready (model: step_port);
+  // a read is issued when granted. Separate ports: a read is issued into the request register when
+  // it is empty or granted this cycle, and the port carries the register.
   if (SHARED_PORT) begin : g_shared
-    assign wr_req_o = run_i && wr_pending_i && (wr_hold_q || (!rd_hold_q && (swap_wait_i || !sel_valid)));
-    assign rd_want  = run_i && sel_valid && !wr_req_o;
+    logic rd_want;
+    assign wr_req_o  = run_i && wr_pending_i && (wr_hold_q || (!rd_hold_q && (swap_wait_i || !sel_valid)));
+    assign rd_want   = run_i && sel_valid && !wr_req_o;
+    assign rd_req_o  = rd_want;
+    // rd_addr_o is only defined while rd_req_o, so it is not masked with rd_want (off its path)
+    assign rd_addr_o = iss_addr;
+    assign iss       = rd_want && rd_gnt_i;
+    assign rd_fire_o = iss;
   end else begin : g_split
-    assign wr_req_o = run_i && wr_pending_i;
-    assign rd_want  = run_i && sel_valid;
+    assign wr_req_o  = run_i && wr_pending_i;
+    assign iss       = run_i && sel_valid && (!rq_v_q || rd_gnt_i);
+    assign rd_req_o  = rq_v_q && run_i;
+    assign rd_addr_o = rq_addr_q;
+    assign rd_fire_o = rd_req_o && rd_gnt_i;
   end
   assign wr_fire_o = wr_req_o && wr_gnt_i;
-  assign rd_req_o  = rd_want;
-  // rd_addr_o is only defined while rd_req_o, so it is not masked with rd_want (off its path)
-  assign rd_addr_o = sel_e ? epi_addr_i : sel_c ? ldc_addr_i
-                           : pop_i ? (sb[1] ? cur_addr_b : cur_addr_a)
-                                   : (sb[0] ? cur_addr_b : cur_addr_a);
-  assign rd_fire_o = rd_want && rd_gnt_i;
 
-  logic fire_a, fire_b;
-  assign fire_a     = rd_fire_o && !sel_b && !sel_e && !sel_c;
-  assign fire_b     = rd_fire_o && sel_b;
-  assign epi_fire_o = rd_fire_o && sel_e;
-  assign ldc_fire_o = rd_fire_o && sel_c;
+  logic fire_a, fire_b;                                  // issued A / B reads (walks and credits)
+  assign fire_a     = iss && !sel_b && !sel_e && !sel_c;
+  assign fire_b     = iss && sel_b;
+  assign epi_fire_o = iss && sel_e;
+  assign ldc_fire_o = iss && sel_c;
   if (LDC_INF == 0) begin : g_unused_ldc_st
     /* verilator lint_off UNUSEDSIGNAL */
     logic unused_ldc_st;
-    assign unused_ldc_st = ^{ldc_req_i, ldc_addr_i, rd_hold_c_q};
+    assign unused_ldc_st = ^{ldc_req_i, ldc_addr_i};
     /* verilator lint_on UNUSEDSIGNAL */
   end
 
@@ -275,7 +295,7 @@ module gml_stream #(
   // the fill's first vector (later responses of an earlier panel can still be in flight).
   localparam int TGW_BASE = PB ? 4 : 2;
   localparam int TGW      = TGW_BASE + ((LDC_INF > 0) ? 1 : 0);
-  logic [TGW-1:0]      tag_in, tag_v, tag_head, unused_tag1;
+  logic [TGW-1:0]      tag_in, tag_iss, rq_tag_q, tag_v, tag_head, unused_tag1;
   logic [TGW_BASE-1:0] tag_base;
   logic                tag, tag_e, tag_c, bypass;
   /* verilator lint_off UNUSEDSIGNAL */
@@ -289,22 +309,33 @@ module gml_stream #(
     assign tag_base = {sel_e, sel_b};
   end
   if (LDC_INF > 0) begin : g_tag_ldc
-    assign tag_in = {sel_c, tag_base};
+    assign tag_iss = {sel_c, tag_base};
   end else begin : g_tag_noldc
-    assign tag_in = tag_base;
+    assign tag_iss = tag_base;
   end
+  assign tag_in = RQ ? rq_tag_q : tag_iss;               // the granted read's tag
   assign bypass = (tag_cnt == 0) && (drop_q == 0);
   assign tag_v  = bypass ? tag_in : tag_head;
   assign tag    = tag_v[0];
   assign tag_e  = tag_v[TGW_BASE-1];
   assign tag_c  = (LDC_INF > 0) ? tag_v[TGW-1] : 1'b0;
+`ifdef GML_FORMAL_EPI_LEMMA
+  // the lemma's per-operand counts: reads granted (tag FIFO) plus an issued one in the request
+  // register, whose credit is already taken
+  logic [IFW-1:0] f_ta_t, f_tb_t, f_te_t;
+  logic [1:0]     f_rq_tag;
+  assign f_rq_tag = 2'({1'b0, rq_tag_q});
+  assign f_ta_o   = f_ta_t + IFW'(rq_v_q && f_rq_tag == 2'b00);
+  assign f_tb_o   = f_tb_t + IFW'(rq_v_q && f_rq_tag == 2'b01);
+  assign f_te_o   = f_te_t + IFW'(rq_v_q && f_rq_tag == 2'b10);
+`endif
   /* verilator lint_off PINCONNECTEMPTY */  // the next heads are for REG_HEADS users
   gml_fifo #(.WIDTH(TGW), .DEPTH(MAXINF)) u_tag (
       .clk_i, .rst_ni, .clear_i, .test_en_i,
       .push_i(rd_fire_o && !(bypass && rd_rvalid_i)), .data_i(tag_in),
       .pop_i({1'b0, rd_rvalid_i && !bypass && !drop}),
 `ifdef GML_FORMAL_EPI_LEMMA
-      .f_cnt00_o(f_ta_o), .f_cnt01_o(f_tb_o), .f_cnt10_o(f_te_o),
+      .f_cnt00_o(f_ta_t), .f_cnt01_o(f_tb_t), .f_cnt10_o(f_te_t),
 `endif
       .head0_o(tag_head), .next0_o(), .next1_o(), .head1_o(unused_tag1), .count_o(tag_cnt));
   /* verilator lint_on PINCONNECTEMPTY */
@@ -379,12 +410,13 @@ module gml_stream #(
       act_a_q <= 1'b0; act_b_q <= 1'b0; rr_q <= 1'b0;
       addr_a_q <= '0; addr_b_q <= '0; vecs_a_q <= '0; vecs_b_q <= '0;
       cred_a_q <= '0; cred_b_q <= '0; infl_q <= '0; drop_q <= '0;
+      rq_v_q <= 1'b0; rq_addr_q <= '0; rq_tag_q <= '0;
       rd_hold_q <= 1'b0; rd_hold_b_q <= 1'b0; rd_hold_e_q <= 1'b0; rd_hold_c_q <= 1'b0; wr_hold_q <= 1'b0;
       pk_v_q <= 1'b0; pk_sw_q <= 1'b0; pk_addr_q <= '0; pk_vecs_q <= '0; a_fill_q <= 1'b0; a_buf_q <= 1'b0;
       pb_v_q <= 1'b0; infl_a_q <= '0; a_first_q <= 1'b0;
     end else if (clear_i) begin
       act_a_q <= 1'b0; act_b_q <= 1'b0; rr_q <= 1'b0;
-      rd_hold_q <= 1'b0; wr_hold_q <= 1'b0;
+      rq_v_q <= 1'b0; rd_hold_q <= 1'b0; wr_hold_q <= 1'b0;
       cred_a_q <= '0; cred_b_q <= '0; infl_q <= '0;
       pk_v_q <= 1'b0; a_fill_q <= 1'b0; a_buf_q <= 1'b0; pb_v_q <= 1'b0; infl_a_q <= '0;
       // everything still outstanding after this cycle (reads are blocked while drop_q != 0, so
@@ -412,12 +444,21 @@ module gml_stream #(
         addr_b_q <= fire_b ? cur_addr_b + 32'(W) : cur_addr_b;
         vecs_b_q <= fire_b ? cur_vecs_b - VW'(1) : cur_vecs_b;
       end
-      if (rd_fire_o && !sel_e && !sel_c) rr_q <= !sel_b ^ swap_i;
-      rd_hold_q   <= rd_req_o && !rd_gnt_i;
-      rd_hold_b_q <= sel_b;
-      rd_hold_e_q <= sel_e;
-      rd_hold_c_q <= sel_c;
-      wr_hold_q   <= wr_req_o && !wr_gnt_i;
+      if (iss && !sel_e && !sel_c) rr_q <= !sel_b ^ swap_i;
+      if (RQ) begin
+        // held until granted; after an error stop (run_i low) it stays, off the port, until START
+        rq_v_q <= iss || (rq_v_q && !rd_fire_o);
+        if (iss) begin
+          rq_addr_q <= iss_addr;
+          rq_tag_q  <= tag_iss;
+        end
+      end else begin
+        rd_hold_q   <= rd_req_o && !rd_gnt_i;
+        rd_hold_b_q <= sel_b;
+        rd_hold_e_q <= sel_e;
+        rd_hold_c_q <= sel_c;
+        wr_hold_q   <= wr_req_o && !wr_gnt_i;
+      end
       cred_a_q <= cred_a_q - CRW'(qa_pop) + CRW'(fire_a) + CRW'(pb_fire);
       cred_b_q <= cred_b_q - CRW'(qb_pop) + CRW'(fire_b);
       infl_q   <= infl_q + IFW'(rd_fire_o) - IFW'(rd_rvalid_i && !drop);
@@ -426,15 +467,17 @@ module gml_stream #(
   end
 
   assign scmd_idle_o = (32'(cnt_a) - 32'(load_a) == 0) && (32'(cnt_b) - 32'(load_b) == 0);
-  assign pending_o   = (infl_q != 0) || (drop_q != 0) || pb_v_q;
+  assign pending_o   = (infl_q != 0) || (drop_q != 0) || pb_v_q || (RQ && rd_req_o);
   assign drop_busy_o = (drop_q != 0);
+  logic rq_n;                                            // a read in the request register after this cycle
+  assign rq_n        = RQ && (iss || (rq_v_q && !rd_fire_o));
   assign idle_o      = scmd_idle_o && !act_a_n && !act_b_n && (infl_q == 0) && (drop_q == 0)
-                    && !rd_fire_o && !pb_v_q && !pb_fire;
+                    && !rd_fire_o && !rq_n && !pb_v_q && !pb_fire;
   // for the starvation check (gml_core): a side with work left can still deliver unless its FIFO is
   // full, and nothing lands in the FIFOs while quiet
   assign busy_a_o    = (32'(cnt_a) - 32'(load_a) != 0) || act_a_n;
   assign busy_b_o    = (32'(cnt_b) - 32'(load_b) != 0) || act_b_n;
-  assign quiet_o     = (infl_q == 0) && (drop_q == 0) && !rd_fire_o && !pb_v_q && !pb_fire;
+  assign quiet_o     = (infl_q == 0) && (drop_q == 0) && !rd_fire_o && !rq_n && !pb_v_q && !pb_fire;
 `ifdef FORMAL
   // OBI: a request without gnt stays asserted with the same address next cycle (unless cleared,
   // or the run stopped on an error)
@@ -461,12 +504,15 @@ module gml_stream #(
   always_comb begin
     if (rst_ni) begin
       assert (32'(infl_q) == 32'(tag_cnt));
-      assert (32'(f_ta_o) + 32'(f_tb_o) + 32'(f_te_o) == 32'(tag_cnt));
+      assert (32'(f_ta_o) + 32'(f_tb_o) + 32'(f_te_o) == 32'(tag_cnt) + 32'(rq_v_q));
       assert (32'(infl_q) + 32'(drop_q) <= MAXINF);
       assert (32'(cred_a_q) <= FIFO_DEPTH && 32'(cred_b_q) <= FIFO_DEPTH);
       if (drop_q != '0) begin
-        assert (infl_q == '0 && tag_cnt == '0 && !rd_hold_q && cred_a_q == '0 && cred_b_q == '0);
+        assert (infl_q == '0 && tag_cnt == '0 && !rq_v_q && !rd_hold_q && cred_a_q == '0 && cred_b_q == '0);
       end
+      if (!RQ) assert (!rq_v_q);
+      if (RQ) assert (!rd_hold_q);
+      if (rq_v_q) assert (!(rq_tag_q[TGW_BASE-1] && rq_tag_q[0]));
       if (rd_hold_q) begin
         assert (drop_q == '0 && !(rd_hold_e_q && rd_hold_b_q) && (!rd_hold_e_q || epi_req_i));
         if (!rd_hold_e_q && !rd_hold_b_q) assert (act_a_q && !a_buf_q && 32'(cred_a_q) < FIFO_DEPTH);
@@ -476,8 +522,9 @@ module gml_stream #(
       if (act_b_q) assert (vecs_b_q != '0);
       if (!PB) assert (!a_buf_q && !pb_v_q);
       if (past_ok_q) begin
-        assert (past_rd_q == rd_hold_q);
-        if (past_rd_q) assert (past_addr_q == (rd_hold_e_q ? epi_addr_i : (rd_hold_b_q ? addr_b_q : addr_a_q)));
+        if (RQ && past_rd_q) assert (rq_v_q && rd_addr_o == past_addr_q);
+        if (!RQ) assert (past_rd_q == rd_hold_q);
+        if (!RQ && past_rd_q) assert (past_addr_q == (rd_hold_e_q ? epi_addr_i : (rd_hold_b_q ? addr_b_q : addr_a_q)));
         if (past_wr_q) assert (wr_pending_i && (!SHARED_PORT || wr_hold_q));
       end
     end

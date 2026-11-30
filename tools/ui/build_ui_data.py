@@ -196,6 +196,7 @@ def capture_scenario(
                 "writes_left": len(core.drain["writes"]),
             } if core.drain else None,
             "rd_pend": core.rd_pend,
+            "rd_q": core.rdq and {"s": core.rdq[0], "addr": core.rdq[1], "bytes": core.rdq[2]},
             "wr_pend": core.wr_pend,
             "events": cyc_events,
             "arrived_a": arrived_a,

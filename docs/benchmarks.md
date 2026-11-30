@@ -14,9 +14,9 @@ Source: `bench/model/results.md` (`bench/model/bench.py`). Memory latency 2, FIF
 | 32×32×32 | 546 | 93.8% | Fixed overhead |
 | 64×64×64 | 4,130 | 99.2% | Nothing significant |
 | 256×256×256 | 262,178 | 100.0% | Nothing significant |
-| 60×60×60 | 3,859 | 87.5% | Edge tiles, K padded to 64 |
-| 65×65×65 | 5,524 | 77.7% | 1-row/1-col remainder tiles, K padded to 72 |
-| 1×512×512 | 24,593 | 16.7% | Matrix-vector: the read port caps it at 25% |
+| 60×60×60 | 3,860 | 87.4% | Edge tiles, K padded to 64 |
+| 65×65×65 | 5,525 | 77.7% | 1-row/1-col remainder tiles, K padded to 72 |
+| 1×512×512 | 24,594 | 16.7% | Matrix-vector: the read port caps it at 25% |
 
 Further tables in the source file: shared read/write port (79.8% at 64³), drain hiding versus K, MAC command queue depth, and FIFO depth versus SRAM latency.
 
@@ -28,7 +28,7 @@ Further tables in the source file: shared read/write port (79.8% at 64³), drain
 
 **Epilogue delivery** (`bench/model/dse.md` §11). Per-tensor scale and a bias adder in the drain lane cost no cycles; a per-column bias plus 16-bit scale delivered as a per-tile stream is 3 port words per tile (+37% of the operand traffic at Kp = 8), so per-column metadata wants a table. Bias as an extra k step costs a whole 8-step padding panel when K is a multiple of 8: 64×64×8 85.2% → 54.9%, 2304×16×8 88.5% → 56.1%; it is free when K mod 8 ≠ 0.
 
-**4-bit weights** (W4A8, `MODE[11]`, `bench/model/dse.md` §15). With B as int4, two values per byte, decode shapes read one port word per beat instead of 1.5, which is what the A-panel buffer gives int8, without a buffer: 1×256×4096 from 16.7% to 25.0%, 4×512×512 from 66.6% to 99.8% (int8 with a 16 KiB buffer: 99.1%), the FC autoencoder from 16.6% to 24.7% and VWW from 85.4% to 89.7%. Read bytes per MAC fall by a quarter on the dense networks and by a third on the GEMVs. At M = 1 the array caps any operand width at 25%: a beat has at least T/2 rows, and only one is useful.
+**4-bit weights** (W4A8, `MODE[11]`, `bench/model/dse.md` §15). With B as int4, two values per byte, decode shapes read one port word per beat instead of 1.5, which is what the A-panel buffer gives int8, without a buffer: 1×256×4096 from 16.7% to 25.0%, 4×512×512 from 66.6% to 99.8% (int8 with a 16 KiB buffer: 99.1%), the FC autoencoder from 16.5% to 24.7% and VWW from 85.4% to 89.7%. Read bytes per MAC fall by a quarter on the dense networks and by a third on the GEMVs. At M = 1 the array caps any operand width at 25%: a beat has at least T/2 rows, and only one is useful.
 
 ## 2. RTL, T = 8
 
@@ -44,8 +44,8 @@ Source: `bench/model/dse.md` (`bench/model/dse.py`). Port width 2T bytes. All th
 | --- | --- | --- | --- |
 | Peak MACs per cycle | 64 | 256 | 1024 |
 | 64³ utilization | 99.2% | 95.3% | 75.1% |
-| Geometric-mean utilization over the `dse` shapes | 56.0% | 35.4% | 20.1% |
-| Useful MACs per cycle, same mean | 35.8 | 90.5 | 205.4 |
+| Geometric-mean utilization over the `dse` shapes | 56.0% | 35.4% | 20.0% |
+| Useful MACs per cycle, same mean | 35.8 | 90.5 | 205.0 |
 | Bytes read per MAC | 0.25 | 0.125 | 0.0625 |
 | Architectural state per MAC | 103 bits | 82 bits | 72 bits |
 
@@ -56,7 +56,7 @@ Source: `bench/model/dse.md` (`bench/model/dse.py`). Port width 2T bytes. All th
 | DS-CNN keyword spotting | 2.37 | 97.1% | 94.8% | 77.3% |
 | MobileNetV1 0.25, visual wake words | 6.69 | 85.4% | 67.6% | 40.5% |
 | ResNet-8, CIFAR-10 | 12.50 | 99.1% | 97.1% | 75.1% |
-| FC autoencoder, anomaly detection (all GEMV) | 0.26 | 16.6% | 8.2% | 4.0% |
+| FC autoencoder, anomaly detection (all GEMV) | 0.26 | 16.5% | 8.2% | 4.0% |
 | BERT-tiny, sequence 128 | 58.72 | 99.9% | 99.7% | 97.7% |
 
 ## 4. Apple AMX reference (M2 Pro, measured)
@@ -166,8 +166,8 @@ Source: `bench/e2e/results.md` (`bench/e2e/network.py`). Two MLPerf Tiny int8 ne
 | | DS-CNN, T = 8 | DS-CNN, T = 4 | ResNet-8, T = 8 | ResNet-8, T = 4 |
 | --- | --- | --- | --- | --- |
 | Core layers, MACs | 6, 2.37 M | 6, 2.37 M | 10, 12.50 M | 10, 12.50 M |
-| Core cycles per inference | **38,357** | 151,066 | **197,910** | 787,280 |
+| Core cycles per inference | **38,364** | 151,073 | **197,924** | 787,293 |
 | Core utilization | **96.5%** | 98.0% | **98.7%** | 99.2% |
 | Host work per inference | 38,144 bytes written, 288,000 depthwise MACs, 8,000 element ops | 37,424 bytes, 288,000 MACs, 8,000 ops | 499,968 bytes written, 32,768 element ops | 499,840 bytes, 32,768 ops |
 
-At one byte, MAC or element op per host cycle (an assumption, not a simulation), the scalar host's share is 8.7× the core's cycles at T = 8 on DS-CNN and 2.7× on ResNet-8. The bottleneck differs by network. On DS-CNN it is the depthwise layers (10.8% of the MACs, which run on the host by default); with optional block-diagonal depthwise offload (`gml_depthwise_run`, `bench/e2e/results.md`), all 10 MAC ops run on the unmodified core bit-exact against TFLite in **71,381** total core cycles at T = 8 (33,024 depthwise cycles) and **228,506** at T = 4 (77,440 depthwise cycles), replacing ~3.07M scalar RV32IMC depthwise cycles. On ResNet-8 the core does every MAC, and the host's work is packing A (94% of its counted work); the driver builds a convolution's im2col rows straight into the panel layout (`gml_pack_a_conv`), so each A byte is written once (before: 994,560 bytes with a separate im2col pass).
+At one byte, MAC or element op per host cycle (an assumption, not a simulation), the scalar host's share is 8.7× the core's cycles at T = 8 on DS-CNN and 2.7× on ResNet-8. The bottleneck differs by network. On DS-CNN it is the depthwise layers (10.8% of the MACs, which run on the host by default); with optional block-diagonal depthwise offload (`gml_depthwise_run`, `bench/e2e/results.md`), all 10 MAC ops run on the unmodified core bit-exact against TFLite in **71,452** total core cycles at T = 8 (33,088 depthwise cycles) and **228,641** at T = 4 (77,568 depthwise cycles), replacing ~3.07M scalar RV32IMC depthwise cycles. On ResNet-8 the core does every MAC, and the host's work is packing A (94% of its counted work); the driver builds a convolution's im2col rows straight into the panel layout (`gml_pack_a_conv`), so each A byte is written once (before: 994,560 bytes with a separate im2col pass).

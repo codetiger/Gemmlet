@@ -31,7 +31,9 @@ Modelling assumptions (stated in model/README.md):
   * Port grants come from GrantSource: always granted by default, or seeded random OBI `gnt`
     back-pressure (gnt_stall, gnt_seed) that the RTL testbench reproduces draw for draw.
     A request that is not granted is held unchanged until it is (OBI/AXI request stability):
-    no re-arbitration of the read stream, and on a shared port no read/write swap.
+    no re-arbitration of the read stream, and on a shared port no read/write swap. With separate
+    ports reads come from a request register (spec 6.3): a read is decided one cycle before it is
+    on the port, and the next only once the register is empty or granted.
   * No SRAM bank conflicts.
   * A panel buffer (panel_bytes > 0, spec 10.9): an A panel no larger than the buffer is kept as
     it is read; a later STREAM_A of the same panel (the next tiles of the tile row) is replayed
@@ -348,7 +350,8 @@ class GemmletCore:
         self.drain_tail = None   # chain_impl "transpose": a released drain's last word, still to write
         self.swap_wait = False
         self.gnt = GrantSource(self.p.gnt_stall, self.p.gnt_seed)
-        self.rd_pend = None             # stream of a read request held for gnt
+        self.rdq = None                 # separate ports: the read request register (stream, addr, bytes, extra)
+        self.rd_pend = None             # shared port: stream of a read request held for gnt
         self.wr_pend = False            # a write request held for gnt
         self.wr_out = 0                 # writes granted and not yet complete (wr_ack)
         self.wr_done_at = deque()       # completion cycles of those writes
@@ -486,8 +489,8 @@ class GemmletCore:
     def stream_idle(self):
         return (not self.scmd["A"] and not self.scmd["B"]
                 and self.stream["A"] is None and self.stream["B"] is None
-                and not self.inflight and not self.pinflight and self.epi_fetch is None
-                and self.ldc is None)
+                and not self.inflight and self.rdq is None and not self.pinflight
+                and self.epi_fetch is None and self.ldc is None)
 
     def all_idle(self):
         return (not self.macq and self.cur is None and self.stream_idle()
@@ -496,7 +499,8 @@ class GemmletCore:
     def stream_stuck(self):
         """No stream can deliver anything more by itself: no reads or replays in flight, and each
         stream is idle or has a full FIFO (which only a MAC pop frees)."""
-        if self.inflight or self.pinflight or self.epi_fetch is not None or self.ldc is not None:
+        if (self.inflight or self.rdq is not None or self.pinflight or self.epi_fetch is not None
+                or self.ldc is not None):
             return False
         cap = self.p.fifo_depth * self.W
         return all(not (self.scmd[s] or self.stream[s] is not None) or self.fifo[s].n + self.W > cap
@@ -986,52 +990,50 @@ class GemmletCore:
         if st[1] == 0:
             self.stream[ps] = None
 
-    def _issue_read(self, s):
+    def _decide_read(self, s):
+        """The stream engine's read decision (spec 6.3): the stream walk, its credits and the
+        round-robin order advance now, and the request goes into the port's request register,
+        on the port from the next cycle until granted (_grant_read)."""
         if s == "E":                                     # epilogue parameter word
             f = self.epi_fetch
-            addr = f["addr"]
-            if addr < 0 or addr + self.W > len(self.mem):
-                raise ValueError(f"bus error: read out of bounds at 0x{addr:x} ({self.W} bytes, mem size 0x{len(self.mem):x})")
-            self.inflight.append((self.cycle + self.p.mem_latency, "E", self.mem[addr:addr + self.W].copy()))
+            req = ("E", f["addr"], self.W, None)
             f["addr"] += self.W
             f["left"] -= 1
-            self.stats.read_vectors += 1
-            self.stats.read_bytes += self.W
-            self.stats.epi_reads += 1
-            self.ev("port", "rd", s="E", addr=addr, n=self.W)
-            return
-            self.stats.read_vectors += 1
-            self.stats.read_bytes += self.W
-            self.stats.ldc_reads += 1
-            self.ev("port", "rd", s="C", addr=addr, n=self.W)
-            return
+            return req
         if s == "C":                                     # LOAD_C int32 tile word
             rr, lo, addr = self.ldc["addrs"].popleft()
-            if addr < 0 or addr + self.W > len(self.mem):
-                raise ValueError(f"bus error: read out of bounds at 0x{addr:x} ({self.W} bytes, mem size 0x{len(self.mem):x})")
-            self.inflight.append((self.cycle + self.p.mem_latency, "C", (rr, lo, self.mem[addr:addr + self.W].copy())))
             self.ldc["infl"] += 1
-            self.stats.read_vectors += 1
-            self.stats.read_bytes += self.W
-            self.stats.ldc_reads += 1
-            self.ev("port", "rd", s="C", addr=addr, n=self.W)
-            return
-        addr = self.stream[s][0]
-        nb = min(self.W, self.stream[s][1])
+            return ("C", addr, self.W, (rr, lo))
+        st = self.stream[s]
+        addr, nb = st[0], min(self.W, st[1])
+        fill = st[3] if st[2] == "fill" else None        # keep it in the panel buffer, at this offset
+        self.inflight_n[s] += nb
+        st[0] += nb
+        st[1] -= nb
+        st[3] += nb
+        if st[1] == 0:
+            self.stream[s] = None
+        self.rr = "B" if s == "A" else "A"
+        return (s, addr, nb, fill)
+
+    def _grant_read(self, req):
+        """The request register's read is granted: the memory reads it now, and the data lands in
+        its FIFO mem_latency cycles later."""
+        s, addr, nb, x = req
         if addr < 0 or addr + nb > len(self.mem):
             raise ValueError(f"bus error: read out of bounds at 0x{addr:x} ({nb} bytes, mem size 0x{len(self.mem):x})")
         data = self.mem[addr:addr + nb].copy()
-        self.inflight.append((self.cycle + self.p.mem_latency, s, data))
-        if self.stream[s][2] == "fill":                  # keep it in the panel buffer
-            off = self.stream[s][3]
-            self.panel_data[off:off + nb] = data
-        self.inflight_n[s] += nb
-        self.stream[s][0] += nb
-        self.stream[s][1] -= nb
-        self.stream[s][3] += nb
-        if self.stream[s][1] == 0:
-            self.stream[s] = None
-        self.rr = "B" if s == "A" else "A"
+        at = self.cycle + self.p.mem_latency
+        if s == "E":
+            self.inflight.append((at, "E", data))
+            self.stats.epi_reads += 1
+        elif s == "C":
+            self.inflight.append((at, "C", (x[0], x[1], data)))
+            self.stats.ldc_reads += 1
+        else:
+            self.inflight.append((at, s, data))
+            if x is not None:
+                self.panel_data[x:x + nb] = data
         self.stats.read_vectors += 1
         self.stats.read_bytes += nb
         self.ev("port", "rd", s=s, addr=addr, n=nb)
@@ -1080,17 +1082,29 @@ class GemmletCore:
             self.stats.port_stall["wr"] += 1
 
     def _try_read(self, s, gnt):
+        """Shared port: the read is decided and put on the port in the same cycle."""
         self.rd_pend = None if gnt else s
         if gnt:
-            self._issue_read(s)
+            self._grant_read(self._decide_read(s))
         else:
             self.stats.port_stall["rd"] += 1
 
     def step_port(self):
-        """Requests are decided without looking at gnt (OBI). A request without gnt is held
-        unchanged until granted: a held read skips stream arbitration (and panel loads), and on a
-        shared port a held read or write keeps the port."""
+        """Requests are decided without looking at gnt (OBI) and held unchanged until granted.
+        Separate ports (spec 6.3): reads come from a request register, so a read decided in one
+        cycle is on the port from the next, and the next read is decided only in a cycle where the
+        register is empty or granted; panel loads do not wait for it. Shared port: the read or
+        write is decided in its port cycle; a held read skips stream arbitration (and panel loads),
+        and a held read or write keeps the port."""
         rd_gnt, wr_gnt = self.gnt.next()
+        rd_free = True
+        if self.rdq is not None:
+            if rd_gnt:
+                self._grant_read(self.rdq)
+                self.rdq = None
+            else:
+                self.stats.port_stall["rd"] += 1
+                rd_free = False
         epi_rd = (self.epi_fetch is not None and self.epi_fetch["left"] > 0
                   and self.cycle >= self.epi_fetch["from"])
         ldc_rd = (self.ldc is not None and len(self.ldc["addrs"]) > 0
@@ -1108,8 +1122,8 @@ class GemmletCore:
         if not self.p.shared_port:
             if can_write:
                 self._try_write(wr_gnt)
-            if cand:
-                self._try_read(cand, rd_gnt)
+            if cand and rd_free:
+                self.rdq = self._decide_read(cand)
         elif self.wr_pend or (not self.rd_pend and can_write and (self.swap_wait or cand is None)):
             self._try_write(wr_gnt)
         elif cand:
@@ -1158,7 +1172,7 @@ class GemmletCore:
                self.stream["B"] is not None)
         if (not self.halted and cur == prev and not self.inflight and not self.pinflight
                 and self.drain is None and self.drain_tail is None and self.ldc is None and self.wr_out == 0 and self.cur is None
-                and self.rd_pend is None and not self.wr_pend):
+                and self.rdq is None and self.rd_pend is None and not self.wr_pend):
             self._no_progress += 1
             if self._no_progress > 64:
                 raise RuntimeError("deadlock detected: no progress with no active requests or timers")

@@ -101,12 +101,31 @@ module gml_regs #(
   assign rd        = reg_req_i && !reg_we_i;
   assign addr_w    = {reg_addr_i[11:2], 2'b00};
 
+  // CTRL is registered: START and ABORT reach the core the cycle after the write, so the register
+  // port stays out of the core's same-cycle logic (beat, operand pops, read arbitration, memory
+  // request) and its clock-gate enables. Until then an accepted START counts as busy and pending,
+  // and an accepted ABORT as not busy, so STATUS and the idle-only writes see what they did when
+  // the command acted in the write's cycle; DONE and BUS_ERR are cleared by the write itself.
+  logic ctrl_wr, start_wr, abort_wr, start_q, abort_q, busy, pending;
+  assign ctrl_wr  = wr && reg_be_i[0] && addr_w == 12'h008;
+  assign busy     = (busy_i || start_q) && !abort_q;
+  assign pending  = pending_i || start_q;
+  assign start_wr = ctrl_wr && reg_wdata_i[0] && !reg_wdata_i[1] && !busy;
+  assign abort_wr = ctrl_wr && reg_wdata_i[1];
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      start_q <= 1'b0; abort_q <= 1'b0;
+    end else begin
+      start_q <= start_wr; abort_q <= abort_wr;
+    end
+  end
+
   if (HAS_HI) begin : g_addr_hi
     logic [HI_W-1:0] addr_hi_q;
     always_ff @(posedge clk_i or negedge rst_ni) begin
       if (!rst_ni) begin
         addr_hi_q <= '0;
-      end else if (wr && !busy_i && !pending_i && addr_w == 12'h01C) begin
+      end else if (wr && !busy && !pending && addr_w == 12'h01C) begin
         for (int b = 0; b < HI_W; b++) begin
           if (reg_be_i[b / 8]) addr_hi_q[b] <= reg_wdata_i[b];
         end
@@ -120,7 +139,7 @@ module gml_regs #(
   end
 
   logic prog_wr, gclk_prog;
-  assign prog_wr = wr && !busy_i && addr_w >= 12'h100 && 32'(addr_w) < (32'h100 + PROG_BYTES);
+  assign prog_wr = wr && !busy && addr_w >= 12'h100 && 32'(addr_w) < (32'h100 + PROG_BYTES);
   gml_cg #(.EN(CLK_GATE)) u_cg_prog (.clk_i, .en_i(prog_wr), .test_en_i, .gclk_o(gclk_prog));
   for (genvar k = 0; k < PROG_BYTES; k++) begin : g_prog
     logic       we, gclk;
@@ -133,8 +152,8 @@ module gml_regs #(
     assign prog_q[8*k +: 8] = q;
   end
 
-  assign start_o = wr && reg_be_i[0] && addr_w == 12'h008 && reg_wdata_i[0] && !reg_wdata_i[1] && !busy_i;
-  assign abort_o = wr && reg_be_i[0] && addr_w == 12'h008 && reg_wdata_i[1];
+  assign start_o = start_q;
+  assign abort_o = abort_q;
   assign prog_o  = prog_q;
 
   logic [2:0] irq_set, irq_clr;
@@ -145,9 +164,9 @@ module gml_regs #(
     if (!rst_ni) begin
       done_q <= 1'b0; bus_err_q <= 1'b0; irq_en_q <= '0; irq_st_q <= '0; rvalid_q <= 1'b0; rdata_q <= '0;
     end else begin
-      if (start_o || abort_o) done_q <= 1'b0;
-      else if (done_i)        done_q <= 1'b1;
-      if (start_o)            bus_err_q <= 1'b0;
+      if (start_wr || abort_wr) done_q <= 1'b0;
+      else if (done_i)          done_q <= 1'b1;
+      if (start_wr)             bus_err_q <= 1'b0;
       else if (bus_err_i)     bus_err_q <= 1'b1;
       if (wr && reg_be_i[0] && addr_w == 12'h010) irq_en_q <= reg_wdata_i[2:0];
       irq_st_q <= (irq_st_q & ~irq_clr) | irq_set;
@@ -158,7 +177,7 @@ module gml_regs #(
         case (addr_w)
           12'h000: rdata_q <= ID;
           12'h004: rdata_q <= HW_CONFIG;
-          12'h00C: rdata_q <= {20'd0, err_code_i, 3'd0, pending_i, bus_err_q, error_i, done_q, busy_i};
+          12'h00C: rdata_q <= {20'd0, err_code_i, 3'd0, pending, bus_err_q, error_i, done_q, busy};
           12'h010: rdata_q <= {29'd0, irq_en_q};
           12'h014: rdata_q <= {29'd0, irq_st_q};
           12'h018: rdata_q <= HW_CONFIG2;

@@ -14,22 +14,22 @@ Bit-exact with TFLite: **yes**, 39 tensors over 3 inputs.
 
 | # | Op | Runs on | GEMM m × n × k | MACs | Walk | Rounding | Core cycles | Utilization | Host bytes (pack A) | Host MACs | Host element ops |
 | --- | --- | --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 0 | conv 10×4 s2 | core | 125 × 64 × 40 | 320,000 | cols | double | 5,191 | 96.3% | 5,120 | 0 | 0 |
+| 0 | conv 10×4 s2 | core | 125 × 64 × 40 | 320,000 | cols | double | 5,192 | 96.3% | 5,120 | 0 | 0 |
 | 1 | depthwise | host | – | 72,000 | – | – | – | – | 0 | 72,000 | 0 |
-| 2 | conv 1×1 | core | 125 × 64 × 64 | 512,000 | cols | double | 8,263 | 96.8% | 8,192 | 0 | 0 |
+| 2 | conv 1×1 | core | 125 × 64 × 64 | 512,000 | cols | double | 8,264 | 96.8% | 8,192 | 0 | 0 |
 | 3 | depthwise | host | – | 72,000 | – | – | – | – | 0 | 72,000 | 0 |
-| 4 | conv 1×1 | core | 125 × 64 × 64 | 512,000 | cols | double | 8,263 | 96.8% | 8,192 | 0 | 0 |
+| 4 | conv 1×1 | core | 125 × 64 × 64 | 512,000 | cols | double | 8,264 | 96.8% | 8,192 | 0 | 0 |
 | 5 | depthwise | host | – | 72,000 | – | – | – | – | 0 | 72,000 | 0 |
-| 6 | conv 1×1 | core | 125 × 64 × 64 | 512,000 | cols | double | 8,263 | 96.8% | 8,192 | 0 | 0 |
+| 6 | conv 1×1 | core | 125 × 64 × 64 | 512,000 | cols | double | 8,264 | 96.8% | 8,192 | 0 | 0 |
 | 7 | depthwise | host | – | 72,000 | – | – | – | – | 0 | 72,000 | 0 |
-| 8 | conv 1×1 | core | 125 × 64 × 64 | 512,000 | cols | double | 8,263 | 96.8% | 8,192 | 0 | 0 |
+| 8 | conv 1×1 | core | 125 × 64 × 64 | 512,000 | cols | double | 8,264 | 96.8% | 8,192 | 0 | 0 |
 | 9 | average pool | host | – | 0 | – | – | – | – | 0 | 0 | 8,000 |
 | 10 | reshape | host | – | 0 | – | – | – | – | 0 | 0 | 0 |
-| 11 | fully connected | core | 1 × 12 × 64 | 768 | rows | single | 114 | 10.5% | 256 | 0 | 0 |
+| 11 | fully connected | core | 1 × 12 × 64 | 768 | rows | single | 116 | 10.3% | 256 | 0 | 0 |
 | 12 | softmax | host | – | 0 | – | – | – | – | 0 | 0 | 0 |
-| | **total** | | | 2,656,768 | | | **38,357** | **96.5%** | 38,144 | 288,000 | 8,000 |
+| | **total** | | | 2,656,768 | | | **38,364** | **96.5%** | 38,144 | 288,000 | 8,000 |
 
-The core does 89.2% of the network's MACs in 38,357 cycles. Per inference the host writes 38,144 bytes (A packing, im2col fused into it by gml_pack_a_conv; weights, B packing and the epilogue tables are offline) and does 288,000 depthwise MACs and 8,000 element ops (residual adds, average pool). At an assumed scalar host rate of one byte, MAC or element op per cycle that is about 334,144 host cycles, 8.7× the core's, most of it the depthwise convolutions (86%).
+The core does 89.2% of the network's MACs in 38,364 cycles. Per inference the host writes 38,144 bytes (A packing, im2col fused into it by gml_pack_a_conv; weights, B packing and the epilogue tables are offline) and does 288,000 depthwise MACs and 8,000 element ops (residual adds, average pool). At an assumed scalar host rate of one byte, MAC or element op per cycle that is about 334,144 host cycles, 8.7× the core's, most of it the depthwise convolutions (86%).
 
 ### T = 4 (16 MACs/cycle), default build
 
@@ -37,22 +37,22 @@ Bit-exact with TFLite: **yes**, 39 tensors over 3 inputs.
 
 | # | Op | Runs on | GEMM m × n × k | MACs | Walk | Rounding | Core cycles | Utilization | Host bytes (pack A) | Host MACs | Host element ops |
 | --- | --- | --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 0 | conv 10×4 s2 | core | 125 × 64 × 40 | 320,000 | cols | double | 20,423 | 97.9% | 5,040 | 0 | 0 |
+| 0 | conv 10×4 s2 | core | 125 × 64 × 40 | 320,000 | cols | double | 20,424 | 97.9% | 5,040 | 0 | 0 |
 | 1 | depthwise | host | – | 72,000 | – | – | – | – | 0 | 72,000 | 0 |
-| 2 | conv 1×1 | core | 125 × 64 × 64 | 512,000 | cols | double | 32,615 | 98.1% | 8,064 | 0 | 0 |
+| 2 | conv 1×1 | core | 125 × 64 × 64 | 512,000 | cols | double | 32,616 | 98.1% | 8,064 | 0 | 0 |
 | 3 | depthwise | host | – | 72,000 | – | – | – | – | 0 | 72,000 | 0 |
-| 4 | conv 1×1 | core | 125 × 64 × 64 | 512,000 | cols | double | 32,615 | 98.1% | 8,064 | 0 | 0 |
+| 4 | conv 1×1 | core | 125 × 64 × 64 | 512,000 | cols | double | 32,616 | 98.1% | 8,064 | 0 | 0 |
 | 5 | depthwise | host | – | 72,000 | – | – | – | – | 0 | 72,000 | 0 |
-| 6 | conv 1×1 | core | 125 × 64 × 64 | 512,000 | cols | double | 32,615 | 98.1% | 8,064 | 0 | 0 |
+| 6 | conv 1×1 | core | 125 × 64 × 64 | 512,000 | cols | double | 32,616 | 98.1% | 8,064 | 0 | 0 |
 | 7 | depthwise | host | – | 72,000 | – | – | – | – | 0 | 72,000 | 0 |
-| 8 | conv 1×1 | core | 125 × 64 × 64 | 512,000 | cols | double | 32,615 | 98.1% | 8,064 | 0 | 0 |
+| 8 | conv 1×1 | core | 125 × 64 × 64 | 512,000 | cols | double | 32,616 | 98.1% | 8,064 | 0 | 0 |
 | 9 | average pool | host | – | 0 | – | – | – | – | 0 | 0 | 8,000 |
 | 10 | reshape | host | – | 0 | – | – | – | – | 0 | 0 | 0 |
-| 11 | fully connected | core | 1 × 12 × 64 | 768 | rows | single | 183 | 26.2% | 128 | 0 | 0 |
+| 11 | fully connected | core | 1 × 12 × 64 | 768 | rows | single | 185 | 25.9% | 128 | 0 | 0 |
 | 12 | softmax | host | – | 0 | – | – | – | – | 0 | 0 | 0 |
-| | **total** | | | 2,656,768 | | | **151,066** | **98.0%** | 37,424 | 288,000 | 8,000 |
+| | **total** | | | 2,656,768 | | | **151,073** | **98.0%** | 37,424 | 288,000 | 8,000 |
 
-The core does 89.2% of the network's MACs in 151,066 cycles. Per inference the host writes 37,424 bytes (A packing, im2col fused into it by gml_pack_a_conv; weights, B packing and the epilogue tables are offline) and does 288,000 depthwise MACs and 8,000 element ops (residual adds, average pool). At an assumed scalar host rate of one byte, MAC or element op per cycle that is about 333,424 host cycles, 2.2× the core's, most of it the depthwise convolutions (86%).
+The core does 89.2% of the network's MACs in 151,073 cycles. Per inference the host writes 37,424 bytes (A packing, im2col fused into it by gml_pack_a_conv; weights, B packing and the epilogue tables are offline) and does 288,000 depthwise MACs and 8,000 element ops (residual adds, average pool). At an assumed scalar host rate of one byte, MAC or element op per cycle that is about 333,424 host cycles, 2.2× the core's, most of it the depthwise convolutions (86%).
 
 ## ResNet-8 image classification (`pretrainedResnet_quant.tflite`)
 
@@ -62,25 +62,25 @@ Bit-exact with TFLite: **yes**, 48 tensors over 3 inputs.
 
 | # | Op | Runs on | GEMM m × n × k | MACs | Walk | Rounding | Core cycles | Utilization | Host bytes (pack A) | Host MACs | Host element ops |
 | --- | --- | --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 0 | conv 3×3 | core | 1024 × 16 × 27 | 442,368 | cols | double | 8,239 | 83.9% | 32,768 | 0 | 0 |
-| 1 | conv 3×3 | core | 1024 × 16 × 144 | 2,359,296 | cols | double | 36,911 | 99.9% | 147,456 | 0 | 0 |
-| 2 | conv 3×3 | core | 1024 × 16 × 144 | 2,359,296 | cols | double | 36,911 | 99.9% | 147,456 | 0 | 0 |
+| 0 | conv 3×3 | core | 1024 × 16 × 27 | 442,368 | cols | double | 8,240 | 83.9% | 32,768 | 0 | 0 |
+| 1 | conv 3×3 | core | 1024 × 16 × 144 | 2,359,296 | cols | double | 36,912 | 99.9% | 147,456 | 0 | 0 |
+| 2 | conv 3×3 | core | 1024 × 16 × 144 | 2,359,296 | cols | double | 36,912 | 99.9% | 147,456 | 0 | 0 |
 | 3 | add | host | – | 0 | – | – | – | – | 0 | 0 | 16,384 |
-| 4 | conv 3×3 s2 | core | 256 × 32 × 144 | 1,179,648 | cols | double | 18,489 | 99.7% | 36,864 | 0 | 0 |
-| 5 | conv 3×3 | core | 256 × 32 × 288 | 2,359,296 | cols | double | 36,921 | 99.8% | 73,728 | 0 | 0 |
-| 6 | conv 1×1 s2 | core | 256 × 32 × 16 | 131,072 | cols | double | 2,750 | 74.5% | 4,096 | 0 | 0 |
+| 4 | conv 3×3 s2 | core | 256 × 32 × 144 | 1,179,648 | cols | double | 18,490 | 99.7% | 36,864 | 0 | 0 |
+| 5 | conv 3×3 | core | 256 × 32 × 288 | 2,359,296 | cols | double | 36,922 | 99.8% | 73,728 | 0 | 0 |
+| 6 | conv 1×1 s2 | core | 256 × 32 × 16 | 131,072 | cols | double | 2,754 | 74.4% | 4,096 | 0 | 0 |
 | 7 | add | host | – | 0 | – | – | – | – | 0 | 0 | 8,192 |
-| 8 | conv 3×3 s2 | core | 64 × 64 × 288 | 1,179,648 | cols | double | 18,509 | 99.6% | 18,432 | 0 | 0 |
-| 9 | conv 3×3 | core | 64 × 64 × 576 | 2,359,296 | cols | double | 36,941 | 99.8% | 36,864 | 0 | 0 |
-| 10 | conv 1×1 s2 | core | 64 × 64 × 32 | 131,072 | cols | double | 2,125 | 96.4% | 2,048 | 0 | 0 |
+| 8 | conv 3×3 s2 | core | 64 × 64 × 288 | 1,179,648 | cols | double | 18,510 | 99.6% | 18,432 | 0 | 0 |
+| 9 | conv 3×3 | core | 64 × 64 × 576 | 2,359,296 | cols | double | 36,942 | 99.8% | 36,864 | 0 | 0 |
+| 10 | conv 1×1 s2 | core | 64 × 64 × 32 | 131,072 | cols | double | 2,126 | 96.3% | 2,048 | 0 | 0 |
 | 11 | add | host | – | 0 | – | – | – | – | 0 | 0 | 4,096 |
 | 12 | average pool | host | – | 0 | – | – | – | – | 0 | 0 | 4,096 |
 | 13 | reshape | host | – | 0 | – | – | – | – | 0 | 0 | 0 |
-| 14 | fully connected | core | 1 × 10 × 64 | 640 | rows | single | 114 | 8.8% | 256 | 0 | 0 |
+| 14 | fully connected | core | 1 × 10 × 64 | 640 | rows | single | 116 | 8.6% | 256 | 0 | 0 |
 | 15 | softmax | host | – | 0 | – | – | – | – | 0 | 0 | 0 |
-| | **total** | | | 12,501,632 | | | **197,910** | **98.7%** | 499,968 | 0 | 32,768 |
+| | **total** | | | 12,501,632 | | | **197,924** | **98.7%** | 499,968 | 0 | 32,768 |
 
-The core does 100.0% of the network's MACs in 197,910 cycles. Per inference the host writes 499,968 bytes (A packing, im2col fused into it by gml_pack_a_conv; weights, B packing and the epilogue tables are offline) and does 32,768 element ops (residual adds, average pool). At an assumed scalar host rate of one byte, MAC or element op per cycle that is about 532,736 host cycles, 2.7× the core's, most of it A packing (94%).
+The core does 100.0% of the network's MACs in 197,924 cycles. Per inference the host writes 499,968 bytes (A packing, im2col fused into it by gml_pack_a_conv; weights, B packing and the epilogue tables are offline) and does 32,768 element ops (residual adds, average pool). At an assumed scalar host rate of one byte, MAC or element op per cycle that is about 532,736 host cycles, 2.7× the core's, most of it A packing (94%).
 
 ### T = 4 (16 MACs/cycle), default build
 
@@ -88,25 +88,25 @@ Bit-exact with TFLite: **yes**, 48 tensors over 3 inputs.
 
 | # | Op | Runs on | GEMM m × n × k | MACs | Walk | Rounding | Core cycles | Utilization | Host bytes (pack A) | Host MACs | Host element ops |
 | --- | --- | --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 0 | conv 3×3 | core | 1024 × 16 × 27 | 442,368 | cols | double | 32,817 | 84.2% | 32,768 | 0 | 0 |
-| 1 | conv 3×3 | core | 1024 × 16 × 144 | 2,359,296 | cols | double | 147,505 | 100.0% | 147,456 | 0 | 0 |
-| 2 | conv 3×3 | core | 1024 × 16 × 144 | 2,359,296 | cols | double | 147,505 | 100.0% | 147,456 | 0 | 0 |
+| 0 | conv 3×3 | core | 1024 × 16 × 27 | 442,368 | cols | double | 32,818 | 84.2% | 32,768 | 0 | 0 |
+| 1 | conv 3×3 | core | 1024 × 16 × 144 | 2,359,296 | cols | double | 147,506 | 100.0% | 147,456 | 0 | 0 |
+| 2 | conv 3×3 | core | 1024 × 16 × 144 | 2,359,296 | cols | double | 147,506 | 100.0% | 147,456 | 0 | 0 |
 | 3 | add | host | – | 0 | – | – | – | – | 0 | 0 | 16,384 |
-| 4 | conv 3×3 s2 | core | 256 × 32 × 144 | 1,179,648 | cols | double | 73,797 | 99.9% | 36,864 | 0 | 0 |
-| 5 | conv 3×3 | core | 256 × 32 × 288 | 2,359,296 | cols | double | 147,525 | 100.0% | 73,728 | 0 | 0 |
-| 6 | conv 1×1 s2 | core | 256 × 32 × 16 | 131,072 | cols | double | 8,261 | 99.2% | 4,096 | 0 | 0 |
+| 4 | conv 3×3 s2 | core | 256 × 32 × 144 | 1,179,648 | cols | double | 73,798 | 99.9% | 36,864 | 0 | 0 |
+| 5 | conv 3×3 | core | 256 × 32 × 288 | 2,359,296 | cols | double | 147,526 | 100.0% | 73,728 | 0 | 0 |
+| 6 | conv 1×1 s2 | core | 256 × 32 × 16 | 131,072 | cols | double | 8,264 | 99.1% | 4,096 | 0 | 0 |
 | 7 | add | host | – | 0 | – | – | – | – | 0 | 0 | 8,192 |
-| 8 | conv 3×3 s2 | core | 64 × 64 × 288 | 1,179,648 | cols | double | 73,837 | 99.9% | 18,432 | 0 | 0 |
-| 9 | conv 3×3 | core | 64 × 64 × 576 | 2,359,296 | cols | double | 147,565 | 99.9% | 36,864 | 0 | 0 |
-| 10 | conv 1×1 s2 | core | 64 × 64 × 32 | 131,072 | cols | double | 8,301 | 98.7% | 2,048 | 0 | 0 |
+| 8 | conv 3×3 s2 | core | 64 × 64 × 288 | 1,179,648 | cols | double | 73,838 | 99.9% | 18,432 | 0 | 0 |
+| 9 | conv 3×3 | core | 64 × 64 × 576 | 2,359,296 | cols | double | 147,566 | 99.9% | 36,864 | 0 | 0 |
+| 10 | conv 1×1 s2 | core | 64 × 64 × 32 | 131,072 | cols | double | 8,302 | 98.7% | 2,048 | 0 | 0 |
 | 11 | add | host | – | 0 | – | – | – | – | 0 | 0 | 4,096 |
 | 12 | average pool | host | – | 0 | – | – | – | – | 0 | 0 | 4,096 |
 | 13 | reshape | host | – | 0 | – | – | – | – | 0 | 0 | 0 |
-| 14 | fully connected | core | 1 × 10 × 64 | 640 | rows | single | 167 | 24.0% | 128 | 0 | 0 |
+| 14 | fully connected | core | 1 × 10 × 64 | 640 | rows | single | 169 | 23.7% | 128 | 0 | 0 |
 | 15 | softmax | host | – | 0 | – | – | – | – | 0 | 0 | 0 |
-| | **total** | | | 12,501,632 | | | **787,280** | **99.2%** | 499,840 | 0 | 32,768 |
+| | **total** | | | 12,501,632 | | | **787,293** | **99.2%** | 499,840 | 0 | 32,768 |
 
-The core does 100.0% of the network's MACs in 787,280 cycles. Per inference the host writes 499,840 bytes (A packing, im2col fused into it by gml_pack_a_conv; weights, B packing and the epilogue tables are offline) and does 32,768 element ops (residual adds, average pool). At an assumed scalar host rate of one byte, MAC or element op per cycle that is about 532,608 host cycles, 0.7× the core's, most of it A packing (94%).
+The core does 100.0% of the network's MACs in 787,293 cycles. Per inference the host writes 499,840 bytes (A packing, im2col fused into it by gml_pack_a_conv; weights, B packing and the epilogue tables are offline) and does 32,768 element ops (residual adds, average pool). At an assumed scalar host rate of one byte, MAC or element op per cycle that is about 532,608 host cycles, 0.7× the core's, most of it A packing (94%).
 
 ## Depthwise convolution offload via block-diagonal B (`gml_depthwise_run`)
 
@@ -114,8 +114,8 @@ Optional 100%-compute offload for MCU targets (`sw/gml.c` `gml_depthwise_run`): 
 
 | Tile | Engine + depthwise ops on core | Bit-exact vs TFLite | Depthwise core cycles (4 ops) | Total core cycles (all 10 MAC ops) | Scalar RV32IMC depthwise (~8 cyc/MAC + requant) |
 | --- | ---: | --- | ---: | ---: | ---: |
-| T = 8 | 10 / 10 (100% MACs) | yes (39 tensors) | 33,024 | 71,381 | ~3,072,000 |
-| T = 4 | 10 / 10 (100% MACs) | yes (39 tensors) | 77,440 | 228,506 | ~3,072,000 |
+| T = 8 | 10 / 10 (100% MACs) | yes (39 tensors) | 33,088 | 71,452 | ~3,072,000 |
+| T = 4 | 10 / 10 (100% MACs) | yes (39 tensors) | 77,568 | 228,641 | ~3,072,000 |
 
 ## Notes
 
