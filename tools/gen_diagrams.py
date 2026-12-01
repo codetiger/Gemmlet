@@ -565,7 +565,7 @@ def generate_architecture_diagram() -> None:
     # Top-left callout box (matching the "Local Register File" position in reference)
     c.rounded_box(228, 356, 244, 52, r=6, fc=C_BADGE_FILL, ec=C_SLATE_BORDER, lw=2.0)
     c.text(350, 373, "No Vector RF · No Crossbar", size=12.5, bold=True, color=C_SLATE_TEXT)
-    c.text(350, 393, "~6.5 Kbit Arch State (8,653 FFs)", size=10.8, bold=False, color=C_SLATE_SUB)
+    c.text(350, 393, "~6.5 Kbit Arch State (8,666 FFs)", size=10.8, bold=False, color=C_SLATE_SUB)
 
     # =========================================================================
     # 6. QB OPERAND FIFO (Top Gold Buffer feeding Columns)
@@ -1326,7 +1326,7 @@ def generate_arity_overlap_diagram() -> None:
         ("99.2% Peak Util on 64³ GEMM", "4,130 vs 4,096 ideal cycles (0-cycle SWAP_C)", C_GREEN_FILL, C_GREEN_BORDER),
         ("4 MACs / Byte Loaded", "64 MACs per 16 B vector (no operand RF)", C_GOLD_FILL, C_GOLD_BORDER),
         ("Drain Hidden for Kp ≥ 24", "16-cycle int32 write-back (8 cyc in int8 mode)", "#dcebfb", "#2563eb"),
-        ("ASAP7 7nm: 2.64 TOPS/W Real", "1,030 MHz · 10,298 µm² (177 kGE) · 0.76 pJ/MAC", C_PURPLE_UNIT, C_PURPLE_BORDER),
+        ("ASAP7 7nm: 2.59 TOPS/W Real", "1,052 MHz · 10,276 µm² (176 kGE) · 0.77 pJ/MAC", C_PURPLE_UNIT, C_PURPLE_BORDER),
     ]
     for idx, (ktitle, ksub, kfc, kec) in enumerate(kpis):
         ky = 418 + idx * 45
@@ -1443,30 +1443,30 @@ def generate_silicon_ppa_diagram() -> None:
             24,
             18,
             "ASAP7 7nm FinFET  ·  gml_top (T = 8)",
-            "120.0 × 120.0 µm Die  ·  1,030.3 MHz Post-Route  ·  0 DRC",
+            "119.9 × 119.9 µm Die  ·  1,051.8 MHz Post-Route  ·  0 DRC",
             ROOT / "ui" / "data" / "chip_asap7.js",
             C_PURPLE_BG,
             C_PURPLE_BORDER,
             [
-                ("Cell / Core Area", "10,298 / 13,883 µm²  (74.2% density)"),
-                ("Gate Count & State", "176.6 kGE  ·  8,653 Flip-Flops (135 / MAC)"),
-                ("Energy / MAC", "0.63–2.11 pJ  (0.97 pJ geomean)"),
-                ("Efficiency & Peak", "2.05 TOPS/W geomean  ·  12.81 TOPS/mm²"),
+                ("Cell / Core Area", "10,276 / 13,871 µm²  (74.1% density)"),
+                ("Gate Count & State", "176.2 kGE  ·  8,666 Flip-Flops (135 / MAC)"),
+                ("Energy / MAC", "0.63–2.11 pJ  (0.98 pJ geomean)"),
+                ("Efficiency & Peak", "2.05 TOPS/W geomean  ·  13.10 TOPS/mm²"),
             ],
         ),
         (
             496,
             18,
             "Sky130HD 130nm  ·  gml_top (T = 8)",
-            "1,050.3 × 1,050.3 µm Die  ·  108.0 MHz Post-Route  ·  0 DRC",
+            "1,052.3 × 1,052.3 µm Die  ·  109.1 MHz Post-Route  ·  0 DRC",
             ROOT / "ui" / "data" / "chip_sky130hd.js",
             C_DEC_FILL,
             C_SLATE_BORDER,
             [
-                ("Cell / Core Area", "0.688 / 1.094 mm²  (63.0% density)"),
-                ("Gate Count & State", "183.4 kGE  ·  8,653 Flip-Flops (135 / MAC)"),
-                ("Energy (Engine Only)", "15.9–43.1 pJ/MAC  (22.8 pJ geomean)"),
-                ("Energy (+ OpenRAM)", "29.3 pJ/MAC geomean  (0.068 TOPS/W)"),
+                ("Cell / Core Area", "0.686 / 1.099 mm²  (62.5% density)"),
+                ("Gate Count & State", "182.9 kGE  ·  8,666 Flip-Flops (135 / MAC)"),
+                ("Energy (Engine Only)", "15.9–42.8 pJ/MAC  (22.7 pJ geomean)"),
+                ("Energy (+ OpenRAM)", "29.2 pJ/MAC geomean  (0.069 TOPS/W)"),
             ],
         ),
     ]
@@ -1640,7 +1640,7 @@ def generate_silicon_ppa_diagram() -> None:
     ablations = [
         (
             "Clock Gating (gml_cg vs CLK_GATE = 0)",
-            "−38.1% energy/MAC  ·  −9.1% cell area (sky130hd)",
+            "−38.0% energy/MAC  ·  −8.6% cell area (sky130hd)",
             C_GREEN_FILL,
             C_GREEN_BORDER,
         ),
@@ -1652,13 +1652,13 @@ def generate_silicon_ppa_diagram() -> None:
         ),
         (
             "Gemmlet t8_axi vs Gemmini 8×8 (sky130hd)",
-            "3.9× smaller area · 3.0× Fmax · 4.3× lower pJ/MAC",
+            "3.9× smaller area · 3.0× Fmax · 4.2× lower pJ/MAC",
             "#dcebfb",
             "#2563eb",
         ),
         (
             "Scale-Up Tile (T = 16, 256 MACs on ASAP7)",
-            "779 MHz  ·  33,428 µm²  ·  0.447 MAC/cyc/kGE",
+            "789 MHz  ·  32,348 µm²  ·  0.462 MAC/cyc/kGE",
             C_PURPLE_UNIT,
             C_PURPLE_BORDER,
         ),

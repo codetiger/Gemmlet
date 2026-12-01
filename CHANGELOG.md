@@ -9,10 +9,9 @@ All notable changes to the Gemmlet project. This format follows
 
 ## [Unreleased]
 
-Cleanup after the `v0.3.0` freeze. `make equiv` proves the RTL logically equal to `9cd0d99` on `t8_cpa`,
-`t8_epi2`, `t8_mcu`, `t8_d2` and `t16_cpa`, so those `v0.3.0` layout records still describe it (for
-`t16_cpa` only the clock-gate structure changed, see below). `t8_axi` changed (R6): three flag flops
-and an OR into its register read data.
+Changes after the first `v0.3.0` freeze (`9cd0d99`). The unpublished `v0.3.0` is re-frozen at `799864d`:
+all 27 layout records in `flow/records/` (13 configurations on sky130hd, 14 on ASAP7) were placed and
+routed at that commit, and `flow/LAYOUT_LOCK.json` locks them.
 
 - **Removed (breaking, before any public release):**
   - The C driver has one function per operation (79 → 52). Every function that needs the core's geometry
@@ -66,9 +65,9 @@ and an OR into its register read data.
   `gml_top_axi`'s ports are unchanged, and the other tops read 0 there as before.
 - **No clock-gate split at T ≥ 16:** the product register and the accumulator banks keep one clock
   gate per quadrant (plane) at every T. At v0.3.0 the split doubled asap7 `t16_cpa` clock power
-  (21.0 → 40.3 mW on gemm64) for +0.5% Fmax. The logic is unchanged at every T (`make equiv`). A new asap7 `t16_cpa` layout (not yet a record) measures
-  0.632 pJ/MAC on gemm64 (v0.3.0: 0.758) and −16.2% energy per MAC (geometric mean of the six record
-  workloads), back to the v0.2 level, at 767.0 MHz post-route (v0.3.0: 778.8 MHz).
+  (21.0 → 40.3 mW on gemm64) for +0.5% Fmax. The logic is unchanged at every T (`make equiv`). The `799864d` asap7 `t16_cpa` record measures
+  0.630 pJ/MAC on gemm64 (`9cd0d99`: 0.758) and −15.4% energy per MAC (geometric mean of the six record
+  workloads), back to the v0.2 level, at 789.1 MHz post-route (`9cd0d99`: 778.8 MHz).
 - **Regression:** 4,266 cases in 73 configurations (`t8_acc_csa`, `t8_mac1_csa_shared` and
   `t8_d2_csa_shared` retired; `t8_chain_epi` and `t8_mac3` now build the plain adder).
 - **Tooling and docs:**
@@ -90,6 +89,11 @@ and an OR into its register read data.
     instead of calling it missing. `release_layout.py --relock` and `check_lock.py` allow a new lock at
     the same version while it is unpublished. asap7 builds repair to 90 ps setup / 5 ps hold (the
     platform's, not per configuration), and a `t16_mac3` profile targets T = 16 at 1 GHz.
+  - Records keep the post-CTS repair outcome (`cts_repair`: cells resized, buffers inserted, endpoints
+    left below the margin), which `batch.py status` prints. `fmax_reg2reg_hz` is now `core_clock`'s
+    figure: ORFS's bare `finish__timing__fmax` is the virtual I/O clock's. `flow/results.md` notes that
+    sky130hd energy per MAC varies by up to about ±5% between layouts of near-identical netlists.
+  - `flow/gl_power_check.py` drives `gml_top`'s current ports (`idle_o`).
   - The 3D layout bundles (`ui/data/chip_*.js`, `detail_*.js`, 16 MB per release) are no longer tracked:
     they are generated from the routed layouts, `make dist` ships the ones present, and
     `flow/check_lock.py` checks them against `LAYOUT_LOCK.json` when present.

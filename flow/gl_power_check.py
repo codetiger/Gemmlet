@@ -366,14 +366,11 @@ module tb;
   reg [11:0] reg_addr_i = 0;
   reg [31:0] reg_wdata_i = 0;
   reg [127:0] rd_rdata_i = 0;
-  wire reg_gnt_o, reg_rvalid_o, irq_o, rd_req_o, wr_req_o, flush_o;
+  wire reg_gnt_o, reg_rvalid_o, irq_o, rd_req_o, wr_req_o, flush_o, idle_o;
   wire [31:0] reg_rdata_o, rd_addr_o, wr_addr_o;
-  wire [15:0] wr_be_o, mem_attr_o;
+  wire [15:0] wr_be_o;
   wire [127:0] wr_wdata_o;
-  wire [0:0] mem_user_o;
 
-  // the ports of the v0.3.0 (9cd0d99) netlists this check replays; gml_top since has idle_o
-  // in place of mem_attr_o / mem_user_o (gml_attr_regs moved them into gml_top_axi)
   gml_top dut (
     .clk_i(clk_i), .rst_ni(rst_ni),
     .reg_req_i(reg_req_i), .reg_gnt_o(reg_gnt_o), .reg_addr_i(reg_addr_i),
@@ -383,7 +380,7 @@ module tb;
     .rd_rvalid_i(rd_rvalid_i), .rd_rdata_i(rd_rdata_i),
     .wr_req_o(wr_req_o), .wr_addr_o(wr_addr_o), .wr_be_o(wr_be_o), .wr_wdata_o(wr_wdata_o),
     .wr_gnt_i(1'b1), .wr_done_i(1'b0), .bus_err_i(1'b0), .flush_o(flush_o),
-    .mem_attr_o(mem_attr_o), .mem_user_o(mem_user_o), .ext_pending_i(1'b0), .test_en_i(1'b0)
+    .idle_o(idle_o), .ext_pending_i(1'b0), .test_en_i(1'b0)
   );
 
   integer fd, rc, cyc, errs;

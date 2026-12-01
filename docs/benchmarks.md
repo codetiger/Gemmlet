@@ -82,61 +82,61 @@ Source: `bench/amx/results.md` and `bench/amx/ablation.md`. AMX is fp32 at 256 M
 
 The second bank removes the per-tile drain stall that a production outer-product engine measurably pays. Spec §7.2 explains why this advantage depends on 1-cycle integer accumulation and doesn't carry over to floating point.
 
-## 5. Place and route, T = 8 and T = 16 (RTL `9cd0d99`)
+## 5. Place and route, T = 8 and T = 16 (RTL `799864d`)
 
-Source: `flow/results.md` (`flow/results.py`, from runs of `flow/ppa.py` and `flow/power.py`). OpenROAD-flow-scripts `d0e5b3c13`, typical corner, post-route STA and extracted parasitics; all 28 Gemmlet records (14 configurations on each platform) are from RTL commit `9cd0d99` with zero DRC errors and positive setup/hold slack, each at its own target clock and utilization (`flow/results.md`, columns *Clock* and *Util*). Power comes from simulating each workload in Verilator (checked against the model) on **real quantized MLPerf Tiny tensors** (`dscnn_conv_real`, `resnet8_conv32_real`), synthetic post-ReLU operands (`resnet8_conv32_relu`), 4-bit weights (`gemm64_w4`, W4A8), and uniform random int8 operands (upper-bound switching). Reference queues: operand FIFOs of depth 4 and a 3-entry MAC command queue (enough for an SRAM with up to 3 cycles of read latency, `L ≤ 3` / model `mem_latency ≤ 4`, with no cycle lost), plain-adder accumulator, clock gating on. Engine only unless stated.
+Source: `flow/results.md` (`flow/results.py`, from runs of `flow/ppa.py` and `flow/power.py`). OpenROAD-flow-scripts `d0e5b3c13`, typical corner, post-route STA and extracted parasitics; all 27 Gemmlet records (13 configurations on sky130hd, 14 on ASAP7) are from RTL commit `799864d` with zero DRC errors and positive setup/hold slack, each at its own target clock and utilization (`flow/results.md`, columns *Clock* and *Util*). Power comes from simulating each workload in Verilator (checked against the model) on **real quantized MLPerf Tiny tensors** (`dscnn_conv_real`, `resnet8_conv32_real`), synthetic post-ReLU operands (`resnet8_conv32_relu`), 4-bit weights (`gemm64_w4`, W4A8), and uniform random int8 operands (upper-bound switching). Reference queues: operand FIFOs of depth 4 and a 3-entry MAC command queue (enough for an SRAM with up to 3 cycles of read latency, `L ≤ 3` / model `mem_latency ≤ 4`, with no cycle lost), plain-adder accumulator, clock gating on. Engine only unless stated.
 
-**Real quantized network layers (`t8_epi2`, 2-lane TFLite epilogue, RTL `9cd0d99`):**
+**Real quantized network layers (`t8_epi2`, 2-lane TFLite epilogue, RTL `799864d`):**
 
 | | sky130hd, `t8_epi2` (100 MHz, 55% util) | ASAP7, `t8_epi2` (1 GHz, 70% util) |
 | --- | --- | --- |
-| Cell area / core area | 0.956 mm² / 1.535 mm² (254.8 kGE) | 14,331 µm² / 19,508 µm² (245.7 kGE) |
-| Flip-flops | 10,247 | 10,247 |
-| Fmax (post-route) | 105.3 MHz (+500 ps slack) | 1,000.1 MHz (+0.1 ps slack) |
-| **ResNet-8 conv `256×32×288` (real TFLite weights & activations, 99.5% util)** | **17.7 pJ/MAC** (0.113 TOPS/W; **20.6 pJ** with OpenRAM) | **0.76 pJ/MAC (2.64 TOPS/W)** |
-| **DS-CNN conv `125×64×64` (real TFLite weights & activations, 95.5% util)** | **20.0 pJ/MAC** (0.100 TOPS/W; **23.2 pJ** with OpenRAM) | **0.87 pJ/MAC (2.31 TOPS/W)** |
-| Dense 64³ GEMM with TFLite int8 epilogue (`gemm64_epi`, 89.5% util) | 21.9 pJ/MAC (25.2 pJ with OpenRAM) | 0.92 pJ/MAC (2.17 TOPS/W) |
+| Cell area / core area | 0.973 mm² / 1.554 mm² (259.2 kGE) | 14,272 µm² / 19,418 µm² (244.7 kGE) |
+| Flip-flops | 10,269 | 10,269 |
+| Fmax (post-route) | 100.9 MHz (+90 ps slack) | 1,019.8 MHz (+19 ps slack) |
+| **ResNet-8 conv `256×32×288` (real TFLite weights & activations, 99.5% util)** | **19.2 pJ/MAC** (0.104 TOPS/W; **22.1 pJ** with OpenRAM) | **0.77 pJ/MAC (2.59 TOPS/W)** |
+| **DS-CNN conv `125×64×64` (real TFLite weights & activations, 95.4% util)** | **21.6 pJ/MAC** (0.093 TOPS/W; **24.8 pJ** with OpenRAM) | **0.88 pJ/MAC (2.27 TOPS/W)** |
+| Dense 64³ GEMM with TFLite int8 epilogue (`gemm64_epi`, 89.4% util) | 23.6 pJ/MAC (27.0 pJ with OpenRAM) | 0.94 pJ/MAC (2.13 TOPS/W) |
 
-(`t8_epi4`, 4 epilogue lanes: 1.089 mm² / 290.2 kGE @ 106.9 MHz on sky130hd, 16,052 µm² / 275.2 kGE @ 1,052.8 MHz on ASAP7, 10,782 flip-flops; 0.78–0.90 pJ/MAC on the real layers.)
+(`t8_epi4`, 4 epilogue lanes: 1.068 mm² / 284.6 kGE @ 110.0 MHz on sky130hd, 16,021 µm² / 274.7 kGE @ 1,043.6 MHz on ASAP7, 10,804 flip-flops; 0.79–0.91 pJ/MAC on the real layers.)
 
-**Lean engine (`t8_cpa`, `EPI_LANES = 0`, `LOAD_C = 0`) and scale-up (`t16_cpa`), RTL `9cd0d99`:**
+**Lean engine (`t8_cpa`, `EPI_LANES = 0`, `LOAD_C = 0`) and scale-up (`t16_cpa`), RTL `799864d`:**
 
 | | sky130hd, T = 8 (100 MHz, 55% util) | ASAP7, T = 8 (1 GHz, 70% util) | ASAP7, T = 16 (741 MHz, 70% util) |
 | --- | --- | --- | --- |
-| Cell area / core area | 0.688 mm² / 1.094 mm² (183.4 kGE) | 10,298 µm² / 13,883 µm² (176.6 kGE) | 33,428 µm² / 44,523 µm² (573.2 kGE) |
-| Post-route stdcell density | 63.0% (100.0% row fill) | 74.2% (100.0% row fill) | 75.1% |
-| Flip-flops | 8,653 (135 per MAC) | 8,653 (135 per MAC) | 25,634 (100 per MAC) |
-| Fmax (post-route, all setup checks) | 108.0 MHz (+739 ps slack) | 1,030.3 MHz (+29 ps slack) | 778.8 MHz (closes 741 MHz, +66 ps) |
-| Peak MACs/cycle per kGE | 0.349 | 0.362 | 0.447 |
-| Energy per MAC, 64×64×64 W4A8 (`gemm64_w4`, 96.6% / 86.6% util) | 15.9 pJ (0.125 TOPS/W) | 0.63 pJ (3.17 TOPS/W) | 0.74 pJ (2.70 TOPS/W) |
-| Energy per MAC, 64×64×64 int8 (`gemm64`, 96.6% / 86.6% util) | 16.4 pJ (0.122 TOPS/W) | 0.65 pJ (3.06 TOPS/W) | 0.76 pJ (2.64 TOPS/W) |
-| Energy per MAC, ResNet-8 conv 256×32×288 (99.6% / 98.3%) | 16.0 pJ (0.125 TOPS/W) | 0.64 pJ (3.15 TOPS/W) | 0.73 pJ (2.75 TOPS/W) |
-| Energy per MAC, MobileNetV1 pointwise 2304×16×8 (46.4% / 23.6%) | 24.1 pJ (0.083 TOPS/W) | 1.03 pJ (1.95 TOPS/W) | 1.41 pJ (1.42 TOPS/W) |
-| Energy per MAC, FC-autoencoder GEMV 1×128×640 (16.4% / 8.1%) | 43.1 pJ (0.046 TOPS/W) | 2.11 pJ (0.95 TOPS/W) | 4.21 pJ (0.48 TOPS/W) |
-| Geometric mean of the four uniform-random shapes | 22.8 pJ (0.088 TOPS/W) | 0.97 pJ (2.05 TOPS/W) | 1.35 pJ (1.49 TOPS/W) |
-| ResNet-8 conv with ReLU-like operands (synthetic, half-zero activations) | 13.4 pJ (0.149 TOPS/W) | 0.55 pJ (3.63 TOPS/W) | 0.64 pJ (3.13 TOPS/W) |
-| Engine + operand SRAM, geometric mean (OpenRAM macro, sky130 only) | 29.3 pJ (0.068 TOPS/W) | – | – |
+| Cell area / core area | 0.686 mm² / 1.099 mm² (182.9 kGE) | 10,276 µm² / 13,871 µm² (176.2 kGE) | 32,348 µm² / 44,375 µm² (554.7 kGE) |
+| Post-route stdcell density | 62.5% (100.0% row fill) | 74.1% (100.0% row fill) | 72.9% |
+| Flip-flops | 8,666 (135 per MAC) | 8,666 (135 per MAC) | 25,645 (100 per MAC) |
+| Fmax (post-route, all setup checks) | 109.1 MHz (+837 ps slack) | 1,051.8 MHz (+49 ps slack) | 789.1 MHz (closes 741 MHz, +83 ps) |
+| Peak MACs/cycle per kGE | 0.350 | 0.363 | 0.462 |
+| Energy per MAC, 64×64×64 W4A8 (`gemm64_w4`, 96.6% / 86.3% util) | 15.9 pJ (0.126 TOPS/W) | 0.63 pJ (3.16 TOPS/W) | 0.61 pJ (3.27 TOPS/W) |
+| Energy per MAC, 64×64×64 int8 (`gemm64`, 96.6% / 86.3% util) | 16.3 pJ (0.123 TOPS/W) | 0.66 pJ (3.05 TOPS/W) | 0.63 pJ (3.18 TOPS/W) |
+| Energy per MAC, ResNet-8 conv 256×32×288 (99.6% / 98.3%) | 16.0 pJ (0.125 TOPS/W) | 0.64 pJ (3.14 TOPS/W) | 0.60 pJ (3.34 TOPS/W) |
+| Energy per MAC, MobileNetV1 pointwise 2304×16×8 (46.4% / 23.6%) | 24.0 pJ (0.083 TOPS/W) | 1.03 pJ (1.95 TOPS/W) | 1.26 pJ (1.59 TOPS/W) |
+| Energy per MAC, FC-autoencoder GEMV 1×128×640 (16.4% / 8.1%) | 42.8 pJ (0.047 TOPS/W) | 2.11 pJ (0.95 TOPS/W) | 3.52 pJ (0.57 TOPS/W) |
+| Geometric mean of the four uniform-random shapes | 22.7 pJ (0.088 TOPS/W) | 0.98 pJ (2.05 TOPS/W) | 1.14 pJ (1.76 TOPS/W) |
+| ResNet-8 conv with ReLU-like operands (synthetic, half-zero activations) | 13.3 pJ (0.150 TOPS/W) | 0.55 pJ (3.63 TOPS/W) | 0.51 pJ (3.90 TOPS/W) |
+| Engine + operand SRAM, geometric mean (OpenRAM macro, sky130 only) | 29.2 pJ (0.069 TOPS/W) | – | – |
 
-- **Same-flow comparison against UC Berkeley Gemmini (`8×8 leanConfig`) and TU Wien Vicuna RVV 1.0 (`Zve32x`, sky130hd, ORFS `d0e5b3c13`):** Gemmlet (`T = 8`) and Gemmini (`leanConfig`) have 64 int8 MACs/cycle (`bench/chipyard/gemmini/`, `flow/results.md`), while Vicuna (`vicuna128_p14`, `VLEN = 256`, `VMEM_W = 128`, `bench/rvv/`) matches Gemmlet's 128-bit memory port width with a 1 KiB VRF in flip-flops and 16 `17×17` multiplier blocks (`vle8.v` + `vwmul.vx` + `vwadd.wv`). Gemmini keeps its 16 KB scratchpad and 8 KB accumulator in external black-box SRAM banks (`engine.py`) and outputs scaled int8 C; Gemmlet keeps its 8×8 int32 accumulator in flip-flops inside the engine and runs the 64³ GEMM both as raw int32 (`t8_cpa`) and with its TFLite per-channel int8 epilogue (`gemm64_epi`) on both native ports (`t8_epi2`) and full AXI4-Lite + AXI4 adapters (`t8_axi`; ASAP7 `t8_axi` closes 909 MHz / 914.0 MHz post-route at 14,707 µm², 10,625 flip-flops, 0.79 pJ/MAC on `resnet8_conv32_real`; sky130hd `t8_axi` is laid out at 30% utilization and an 11 ns clock):
+- **Same-flow comparison against UC Berkeley Gemmini (`8×8 leanConfig`) and TU Wien Vicuna RVV 1.0 (`Zve32x`, sky130hd, ORFS `d0e5b3c13`):** Gemmlet (`T = 8`) and Gemmini (`leanConfig`) have 64 int8 MACs/cycle (`bench/chipyard/gemmini/`, `flow/results.md`), while Vicuna (`vicuna128_p14`, `VLEN = 256`, `VMEM_W = 128`, `bench/rvv/`) matches Gemmlet's 128-bit memory port width with a 1 KiB VRF in flip-flops and 16 `17×17` multiplier blocks (`vle8.v` + `vwmul.vx` + `vwadd.wv`). Gemmini keeps its 16 KB scratchpad and 8 KB accumulator in external black-box SRAM banks (`engine.py`) and outputs scaled int8 C; Gemmlet keeps its 8×8 int32 accumulator in flip-flops inside the engine and runs the 64³ GEMM both as raw int32 (`t8_cpa`) and with its TFLite per-channel int8 epilogue (`gemm64_epi`) on both native ports (`t8_epi2`) and full AXI4-Lite + AXI4 adapters (`t8_axi`; ASAP7 `t8_axi` closes 909 MHz / 918.9 MHz post-route at 14,469 µm², 10,649 flip-flops, 0.76 pJ/MAC on `resnet8_conv32_real`; sky130hd `t8_axi` is laid out at 30% utilization and an 11 ns clock):
 
 | Design (sky130hd, 64³ GEMM, 0 DRC) | Boundary & on-core storage | Fmax (post-route) | Cell area (kGE) | Flip-flops | Engine pJ/MAC | Engine + OpenRAM SRAM pJ/MAC (macro accesses) |
 | --- | --- | --- | --- | --- | --- | --- |
-| Gemmlet `t8_cpa` (`gemm64`, int32 out) | `gml_top`, 8×8 int32 acc in flops | 108.0 MHz (+739 ps) | 0.688 mm² (183.4) | 8,653 | 16.4 | 19.9 (5,120) |
-| Gemmlet `t8_epi2` (`gemm64_epi`, int8 out) | `gml_top`, int8 epilogue, acc in flops | 105.3 MHz (+500 ps) | 0.956 mm² (254.8) | 10,247 | 21.9 | 25.2 (4,928) |
-| **Gemmlet `t8_axi` (`gemm64_epi`, int8 out)** | **`gml_top_axi` (AXI4-Lite + AXI4), acc in flops** | **100.9 MHz (+1,094 ps)** | **1.023 mm² (272.4)** | **10,625** | **23.8** | **27.2 (4,928)** |
+| Gemmlet `t8_cpa` (`gemm64`, int32 out) | `gml_top`, 8×8 int32 acc in flops | 109.1 MHz (+837 ps) | 0.686 mm² (182.9) | 8,666 | 16.3 | 19.8 (5,120) |
+| Gemmlet `t8_epi2` (`gemm64_epi`, int8 out) | `gml_top`, int8 epilogue, acc in flops | 100.9 MHz (+90 ps) | 0.973 mm² (259.2) | 10,269 | 23.6 | 27.0 (4,928) |
+| **Gemmlet `t8_axi` (`gemm64_epi`, int8 out)** | **`gml_top_axi` (AXI4-Lite + AXI4), acc in flops** | **99.6 MHz (+963 ps)** | **1.018 mm² (271.3)** | **10,649** | **24.5** | **27.9 (4,928)** |
 | **Gemmini `gemmini8x8_p30` (int8 out)** | **`Gemmini` (RoCC + TileLink DMA), 24 KB SRAM external** | **33.6 MHz (+217 ps)** | **3.946 mm² (1,051.4)** | **43,971** | **100.6** | **116.2 (22,528)** |
 | **Vicuna `vicuna128_p14` (RVV 1.0, int32 out)** | **`vicuna_engine` (CV-X-IF + 128-bit VLSU), 1 KB VRF in flops** | **73.8 MHz (+454 ps)** | **1.305 mm² (347.6)** | **18,718** | **1,143.8** | **1,146.2 (3,072)** |
 
-  Gemmini's 8×8 systolic mesh is only 9.4% of its cell area (0.370 mm², 5,796 registers); 45.2% (1.783 mm², 14,225 registers) is its CISC command/loop reservation station, 16.8% its FP32 accumulator scale path (which limits Fmax to 33.6 MHz), 13.1% its TileLink DMA/TLB, and 37.4% of its power is its ungated clock tree. Vicuna executes the 64³ GEMM in 140,295 cycles (11.7% utilization against 16 int8 MACs/cycle, widening `int8 → int16 → int32`), so `t8_cpa` is 1.9× smaller, 1.46× faster in Fmax, and 57.7× more energy-efficient including SRAM.
+  Gemmini's 8×8 systolic mesh is only 9.4% of its cell area (0.370 mm², 5,796 registers); 45.2% (1.783 mm², 14,225 registers) is its CISC command/loop reservation station, 16.8% its FP32 accumulator scale path (which limits Fmax to 33.6 MHz), 13.1% its TileLink DMA/TLB, and 37.4% of its power is its ungated clock tree. Vicuna executes the 64³ GEMM in 140,295 cycles (11.7% utilization against 16 int8 MACs/cycle, widening `int8 → int16 → int32`), so `t8_cpa` is 1.9× smaller, 1.48× faster in Fmax, and 57.9× more energy-efficient including SRAM.
 
-- **Geometric means** cover the four uniform-random `ppa` workloads: the three dense and pointwise shapes and the port-bound GEMV, which pulls them up (over the three dense/pointwise shapes alone they are 18.5 pJ, 0.75 pJ and 0.92 pJ). The simulated window includes about 100 setup cycles (reset, program load, the regression's register-port checks, counter reads), which only overstates energy per MAC: 2.4% of the T = 8 `gemm64` window, about 8% at T = 16.
-- **Glitch cross-check:** the routed sky130hd `t8_cpa` netlist, replayed at gate level in Icarus (`flow/gl_power_check.py`), matches the RTL at every cycle boundary on `gemm64` and `fcae_fc640_128`. Its zero-delay activity gives −0.4% / −4.9% of the RTL-activity power above; per-cell inertial delays from the post-route SDF, an approximation of glitching rather than full back-annotation, give +21.7% / +11.1%, almost all of it in the multiplier array's logic. The engine figures here can therefore understate dense-GEMM power by up to about a fifth.
+- **Geometric means** cover the four uniform-random `ppa` workloads: the three dense and pointwise shapes and the port-bound GEMV, which pulls them up (over the three dense/pointwise shapes alone they are 18.4 pJ, 0.75 pJ and 0.78 pJ). The simulated window includes about 100 setup cycles (reset, program load, the regression's register-port checks, counter reads), which only overstates energy per MAC: 2.4% of the T = 8 `gemm64` window, about 8% at T = 16.
+- **Glitch cross-check:** the routed sky130hd `t8_cpa` netlist, replayed at gate level in Icarus (`flow/gl_power_check.py`), matches the RTL at every cycle boundary on `gemm64` and `fcae_fc640_128`. Its zero-delay activity gives −0.6% / −4.1% of the RTL-activity power above; per-cell inertial delays from the post-route SDF, an approximation of glitching rather than full back-annotation, give +22.6% / +9.5%, almost all of it in the multiplier array's logic. The engine figures here can therefore understate dense-GEMM power by up to about a fifth.
 - **Idle-logic power:** the drain's output-mode isolation, the lazy accumulator clear and the two-level program/`CFG` clock gates (spec §10.8) minimize idle switching without changing any cycle count. The multiplier inputs already change only when a beat consumes operands, so operand isolation has nothing to remove there.
-- **Clock gating** (`CLK_GATE = 0` for comparison) cuts power by 25–54%, cell area by 9.1% and energy per MAC by 38.1% (sky130hd; ASAP7: 25–48%, 10.8% and 35.2%), at essentially the same clock. The relative power saving is larger at lower utilization because the gated clock trees and registers stop switching. What remains is mostly the multiplier array's switching, which follows the operand data.
+- **Clock gating** (`CLK_GATE = 0` for comparison) cuts power by 25–54%, cell area by 8.6% and energy per MAC by 38.0% (sky130hd; ASAP7: 26–47%, 10.7% and 35.4%), at essentially the same clock. The relative power saving is larger at lower utilization because the gated clock trees and registers stop switching. What remains is mostly the multiplier array's switching, which follows the operand data.
 - **Accumulator form:** against the carry-save form (retired after `v0.3.0` for these figures), the plain adder uses 17.9% less cell area, has 31.4% fewer flip-flops and uses 15.9% less energy per MAC on sky130hd (ASAP7: 17.1%, 31.4%, 15.2%), at the same clock on sky130hd; carry-save closes 2.7% higher on ASAP7, where the plain adder already meets 1 GHz (spec §10.2).
-- **Fmax** counts every setup check, clock-gating and I/O checks included: 1 ÷ (period − worst slack). OpenROAD's register-to-register figure, which skips the clock-gating checks, is higher (109.1 MHz, 1,107 MHz and 816 MHz) and is kept in the records as `fmax_reg2reg_hz`.
+- **Fmax** counts every setup check, clock-gating and I/O checks included: 1 ÷ (period − worst slack). OpenROAD's own core-clock figure, kept in the records as `fmax_reg2reg_hz`, agrees with it.
 - **SRAM line:** each workload's reads and writes times the access energy of ORFS's OpenRAM macro `sky130_sram_1rw1r_128x256_8` (179.1 pJ per access from its liberty, which charges every clock edge the same), plus leakage; it adds 2.8–8.4 pJ per MAC to the GEMMs/W4A8 and 16.9 pJ to the GEMV, which has the least operand reuse. ASAP7 has only placeholder SRAM models, so it has no SRAM line.
-- **Other profiles:** `flow/results.md` also records `t8_d2` (`K_DEPTH = 2`), `t8_mac1` / `t8_mac3` (`MAC_PIPE = 1` / `3`), the single-bank `t8_mcu` / `t8_mcu_mac1` / `t4_mcu`, and `t8_panel1k`. `t8_panel1k` keeps its 1 KiB panel buffer in an SRAM macro inside the engine (49.7% of its sky130hd cell area); its engine power includes the macro at its liberty's per-edge energy (18.0 mW of 128.1 mW on sky130hd `gemm64`), and its IR drop is not analysed. `t4_mcu`'s 64-bit port still takes a whole 128-bit OpenRAM macro, so its engine + SRAM figures are an upper bound.
+- **Other profiles:** `flow/results.md` also records `t8_d2` (`K_DEPTH = 2`), `t8_mac1` / `t8_mac3` (`MAC_PIPE = 1` / `3`), the single-bank `t8_mcu` / `t8_mcu_mac1` / `t4_mcu`, and `t8_panel1k`. `t8_panel1k` keeps its 1 KiB panel buffer in an SRAM macro inside the engine (49.9% of its sky130hd cell area); its engine power includes the macro at its liberty's per-edge energy (18.0 mW of 132.4 mW on sky130hd `gemm64`), and its IR drop is not analysed. `t4_mcu`'s 64-bit port still takes a whole 128-bit OpenRAM macro, so its engine + SRAM figures are an upper bound.
 - **Layout signature:** each layout carries "codetiger.in" in physical-only cells at the bottom of the core (`flow/tcl/logo.tcl`, `NOTICE`); the netlist is unchanged and the cells are left out of the cell area and count.
 
 ## 6. SoC integration (Chipyard Rocket)

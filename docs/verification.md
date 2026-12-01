@@ -93,9 +93,9 @@ user wrapper or larger `BURST_BEATS` values (which are covered by simulation).
 `sky130hd` baselines in `bench/chipyard/gemmini/records/` and `bench/rvv/records/`). Each record names the RTL
 baseline, ORFS commit, platform, utilization, clock, and that it was collected from a post-route run
 with activity-based power. `flow/check_lock.py` verifies the records and the locked 3D layouts. All
-28 Gemmlet records currently in `flow/records/` (14 configurations on each platform) come from the same RTL commit (`9cd0d99`) and a clean checkout, and the
+27 Gemmlet records currently in `flow/records/` (13 configurations on sky130hd, 14 on ASAP7) come from the same RTL commit (`799864d`) and a clean checkout, and the
 bundle (including the sky130hd Gemmini 8×8 and Vicuna baselines) is locked as `v0.3.0`; the gating, epilogue, bus-adapter and accumulator deltas are therefore same-RTL comparisons.
-Fmax counts every setup check, clock-gating checks included. Configurations that cannot close the platform clock are recorded at one they close (`flow/results.md`, column *Clock*): on ASAP7 `t8_axi` at 909 MHz (914 MHz post-route), `t8_mac3` at 1,075 MHz, `t8_mcu_mac1` and T = 16 at 741 MHz (778 and 779 MHz post-route); on sky130hd `t8_mac1` at 77 MHz, `t8_mcu_mac1` at 83 MHz and `t8_axi` at 91 MHz. T = 32 has no PPA record.
+Fmax counts every setup check, clock-gating checks included. Configurations that cannot close the platform clock are recorded at one they close (`flow/results.md`, column *Clock*): on ASAP7 `t8_axi` at 909 MHz (919 MHz post-route), `t8_mac3` at 1,075 MHz, `t8_mcu_mac1` and T = 16 at 741 MHz (773 and 789 MHz post-route); on sky130hd `t8_mac1` at 77 MHz, `t8_mcu_mac1` at 83 MHz and `t8_axi` at 91 MHz. T = 32 has no PPA record.
 
 ## 5. What is not covered yet
 

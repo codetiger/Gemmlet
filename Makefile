@@ -84,10 +84,10 @@ quick: rtl-lint
 # CI job except the long formal proofs, which `make formal` / `make formal-nightly` keep.
 gate: model-test sw-test e2e-test spdx-check lock-check doc-check results-check quick synth-check
 
-# Proves the working tree's RTL elaborates to the same logic as the v0.3.0 freeze (9cd0d99) for
-# t8_cpa, t8_epi2, t8_mcu, t8_d2 and t16_cpa (t8_axi changed: tools/netlist_equiv.py), so a cleanup keeps that release's layout records valid
+# Proves the working tree's RTL elaborates to the same logic as the v0.3.0 freeze (799864d) for
+# t8_cpa, t8_epi2, t8_mcu, t8_d2, t16_cpa and t8_axi, so a cleanup keeps that release's layout records valid
 # (tools/netlist_equiv.py; ~15 min). EQUIV_BASE=<commit> compares against another commit.
-EQUIV_BASE ?= 9cd0d99
+EQUIV_BASE ?= 799864d
 equiv:
 	$(PYTHON) tools/netlist_equiv.py --base $(EQUIV_BASE)
 

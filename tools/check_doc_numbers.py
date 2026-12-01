@@ -78,6 +78,9 @@ def main() -> int:
     # 1. flip-flop counts
     num = r"(\d{1,3}(?:,\d{3})+)"
     flops = {row["Flops"] for rows in res.values() for row in rows if re.fullmatch(num, row.get("Flops", ""))}
+    # the retired carry-save form's own count (flow/records/retired/) is quoted where the docs describe it
+    import json
+    flops |= {f"{json.loads(f.read_text())['flops']:,}" for f in (ROOT / "flow" / "records" / "retired").glob("*/t8_csa.json")}
     for rel in FLOP_FILES:
         text = (ROOT / rel).read_text()
         found = re.findall(num + r"\**\s+(?:flip-flops|FFs)\b", text)
@@ -106,7 +109,6 @@ def main() -> int:
         want["cg"].append({f"{a}–{b}%" for a in (math.floor(lo), round(lo)) for b in (math.floor(hi), round(hi))})
         want["cg"] += [f"{pct(cg8[k]):.1f}%" for k in ("Cell area", "Energy per MAC (geometric mean)")]
     # §10.2 quotes both forms' ASAP7 Fmax from the retired pair (flow/records/retired/, one RTL commit)
-    import json
     retired = {f.stem: json.loads(f.read_text()) for f in (ROOT / "flow" / "records" / "retired" / "asap7").glob("*.json")}
     want["acc_spec"] = [f"{retired[c]['fmax_hz'] / 1e6:,.1f} MHz" if c in retired else "?" for c in ("t8_cpa", "t8_csa")]
 
