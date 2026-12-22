@@ -11,8 +11,8 @@ enforce security properties without your own wrappers and review.
 
 | Version | Supported |
 | --- | --- |
-| `0.3.x` | Yes |
-| `< 0.3` | No |
+| `1.x` | Yes |
+| `< 1.0` | No |
 
 ## Reporting a vulnerability
 

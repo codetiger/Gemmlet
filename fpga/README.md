@@ -21,9 +21,8 @@ Synthesis at T = 8 (`EPI_LANES = 0` baseline, Yosys 0.70+post):
 | --- | --- | --- | --- | --- | --- |
 | `t8_cpa` | plain 32-bit adder | 18,948 | 8,563 | 2,341 | 64 |
 | `t8_shared` | `SHARED_PORT=1` | 18,423 | 8,564 | 2,340 | 64 |
-| `t8_csa` | carry-save accumulator (retired after `v0.3.0`) | 33,314 | 12,531 | 853 | 64 |
 
-`t8_cpa` is 23% of the 85F's 83,640 LUT4 and 41% of its 156 multipliers, with one `MULT18X18D` per 9×9 multiplier (historical v0.1 synthesis check). Carry-save costs 14,366 more LUT4 and 3,968 more flip-flops than the default adder, one reason the carry-save form was retired (spec §10.2).
+`t8_cpa` uses 23% of the 85F's 83,640 LUT4 and 41% of its 156 multipliers, with one `MULT18X18D` per 9×9 multiplier.
 
 These are synthesis-only figures: `nextpnr-ecp5` place and route has not been run, so there is no Fmax or utilization result here yet. They are not area, power or a board result.
 

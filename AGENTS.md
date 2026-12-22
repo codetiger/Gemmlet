@@ -11,7 +11,7 @@ The goal is a **simple, efficient RTL matrix coprocessor for RISC-V**, inspired 
 
 ## Current state
 
-RTL v0.3.0 matches the model cycle for cycle. **Gemmlet** is an int8 outer-product engine: a T×T int32 accumulator tile, T²·D 9×9 multipliers and one 2·T·D-byte SRAM read port. T is a parameter; the spec's design point and all spec figures are T = 8, D = 1 (64 MACs, 128-bit port). The details live in each directory's README; this table says where to look.
+RTL v1.0.0 matches the model cycle for cycle. **Gemmlet** is an int8 outer-product engine: a T×T int32 accumulator tile, T²·D 9×9 multipliers and one 2·T·D-byte SRAM read port. T is a parameter; the spec's design point and all spec figures are T = 8, D = 1 (64 MACs, 128-bit port). The details live in each directory's README; this table says where to look.
 
 | Path | Contents | Details |
 | --- | --- | --- |
@@ -55,7 +55,7 @@ make rtl-test         # cocotb regression, 4,266 cases in 73 configurations (~32
 make rtl-test-par     # the same regression, one test per process in parallel (tools/rtl_par.py; wall time = the longest test)
 make quick            # while RTL changes: lint, CG pattern, rtl-test-par, the seconds-long block proofs, gml_core.sby epi + split_bmc (depth 16); make formal + flows stay the gate before a freeze; split_bmc cannot see PDR slowdowns, so run the unbounded `gml_core.sby split` after any edit in the core proof's cone, even one that only restructures equal logic
 make gate             # the local gate: model, driver, e2e, SPDX, lock, doc and results checks, `make quick`, synth-check
-make equiv            # proves the RTL equal to the v0.3.0 freeze (799864d) on t8_cpa/t8_epi2/t8_mcu/t8_d2/t16_cpa/t8_axi, so a cleanup keeps its layout records (tools/netlist_equiv.py, ~15 min)
+make equiv            # proves the RTL equal to the layout-freeze commit (799864d) on t8_cpa/t8_epi2/t8_mcu/t8_d2/t16_cpa/t8_axi, so a cleanup keeps its layout records (tools/netlist_equiv.py, ~15 min)
 python3 -m pytest verif -q -k t8_default    # one RTL configuration
 make rtl-coverage     # regression with Verilator line + toggle coverage (build/rtl-cov/, tools/rtl_coverage.py)
 make formal           # SymbiYosys: clock-gating template (check_cg_pattern.py + gml_cg.sby), FIFO (gml_fifo.sby), AXI4-Lite/APB/CV-X-IF/RoCC/OBI adapters, AXI4 master (gml_axi_mem.sby cover/burst/prove/narrow_prove/wburst_prove/burst_prove, and ids_cover/ids/ids_prove including read data at MAX_OUT = 3; ~2.5 min), lazy accumulator clear across BANKS = 1/2, K_DEPTH = 1/2, MAC_PIPE = 1/2/3 (gml_mac_array.sby cpa2/cpa2_b1/cpa2_d2/cpa3/cpa1/cpa1_b1), epilogue lane equal to TFLite's output stage in both roundings (gml_requant.sby pre/post, ~1 min), unbounded core proofs with epilogue live (gml_core.sby epi_nw/epi, k-induction) split port (gml_core.sby split, PDR), registered shape selects equal to the queue-head decode (gml_core.sby shape, PDR)

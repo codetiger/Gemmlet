@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 Harishankar Narayanan
+# SPDX-License-Identifier: Apache-2.0
+#
+# Fast verification gate on pushes to main and pull requests.
+# Full RTL regression and formal proofs run in release.yml on v* tags.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "ci-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Model, Driver, Packaging, Lint & Synth
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: YosysHQ/setup-oss-cad-suite@c7845bc0d335c8076aa22047e85972caa8a916df # v4
+        with:
+          version: "2026-11-11"
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: pip install -r requirements.txt
+      - name: Python model, C driver & TFLite e2e tests
+        run: make model-test sw-test e2e-test
+      - name: SPDX, version, packaging, ISA, lock & doc checks
+        run: make spdx-check lock-check doc-check
+      - name: RTL lint & generic Yosys synthesis
+        run: make rtl-lint synth-check

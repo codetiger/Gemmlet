@@ -1,5 +1,5 @@
 {
-  "release_version": "v0.3.0",
+  "release_version": "v1.0.0",
   "orfs_commit": "d0e5b3c13",
   "rtl_commit": "799864d",
   "platforms": {
@@ -69,7 +69,7 @@
     "flow/records/sky130hd/t8_shared.json": "897872754f30886ff86a7f4d20e4cc3f07153769a28a0062a8e0ac9ce59f88a5",
     "bench/chipyard/gemmini/records/sky130hd.json": "105b617f588d3d018039240cb8a57557d853662e764a38c53a9e9d287d41e1e1",
     "bench/rvv/records/sky130hd.json": "faad5c8e96891c7e67af21fffb59de9b89af3c9b6f0a526924ac263ee9c3eb84",
-    "ui/data/chip_asap7.js": "a7e1a1b2617e00a324a6cd98406871e0e3e401683405f0fe3f9e1c14efb4f42a",
-    "ui/data/chip_sky130hd.js": "b7e54b5e98fac6fe912407088383a38b50b71696b61ecdd6cebec07decfadc41"
+    "ui/data/chip_asap7.js": "0769726f3eba83b087b04e10d3d7785a03bc4a6b663b948ec6468b1b0a2a3249",
+    "ui/data/chip_sky130hd.js": "915564a5575e39595d6639f837ccb997ff7ebbecb4b95fcdb567621d6c5775ec"
   }
 }

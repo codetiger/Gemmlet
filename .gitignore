@@ -61,9 +61,6 @@ verif/formal/gml_mac_array_*/
 verif/formal/gml_requant/
 verif/formal/gml_requant_*/
 
-# Private planning notes (roadmap, decision records, metrics, history): local only
-private/
-
 # C driver build outputs
 sw/*.o
 sw/*.a

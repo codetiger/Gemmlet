@@ -57,24 +57,11 @@ python3 flow/check_lock.py                           # verify SHA-256 lock (run 
 
 `collect` refuses a run whose synthesis is older than `rtl/`, or when `rtl/` has uncommitted changes, so a record always names the RTL commit it was built from. A run made before an RTL change that cannot affect its netlist (a comment, or the default of a parameter the configuration sets) can be recorded with `--force`; say so in the commit.
 
-### On a second machine
-
-`tools/remote.sh` runs long jobs on another Mac over SSH. The checkout and the ORFS checkout must sit at the same paths relative to `$HOME` on both machines. Copy the ORFS checkout with its built `tools/install/` rather than rebuilding it, so the binaries are identical. Then reproduce one existing record there before collecting anything it runs.
-
-```
-git config --local gml.remote <ssh-host>                    # once (or set GML_REMOTE)
-tools/remote.sh push                                       # working tree, uncommitted changes included, no build/
-tools/remote.sh run t8 python3 flow/ppa.py run sky130hd t8_cpa
-tools/remote.sh status                                     # or: wait t8, log t8
-tools/remote.sh pull build/orfs_native/sky130hd/t8_cpa     # then power.py / results.py collect here
-```
-
 ## How the numbers are produced
 
 - **Area:** post-route standard-cell area of `gml_top` (logic, flops, clock tree, buffers, taps; no fill). The operand SRAM is outside `gml_top`, so this is the engine only. kGE divides it by the PDK's smallest NAND2 (`NAND2_UM2` in `results.py`).
 - **Clock gates:** the RTL's `gml_icg` cells (`CLK_GATE = 1`) become the platform's integrated clock-gating cell through ORFS's `OPENROAD_CLKGATE` map (`-DOPENROAD_CLKGATE`): `sky130_fd_sc_hd__dlclkp_1`, `ICGx1_ASAP7_75t_R`. CTS builds a subtree below each gate.
-- **Timing:** post-route STA at the target clock in `PLATFORMS`, typical corner of the platform. Fmax is 1 ÷ (period − worst setup slack), from ORFS. `ppa.py sweep` reruns a config at other periods (work directories `<config>_p<period>`, never recorded) to find the fastest period that closes.
-  On sky130hd the flow repairs setup with a 0.5 ns margin (`SETUP_SLACK_MARGIN`, `PLATFORMS["sky130hd"]["extra"]`): repair otherwise stops near 0 slack after global routing, and detailed routing then costs 0.15–0.56 ns, which left every configuration short of 100 MHz. With it, repair buffers are 3.3% of `t8_cpa`'s cell area at `v0.3.0` (without it: 4.7% at `v0.2.0`). `t8_axi`, the most congested build, gets 0.8 ns (`EXTRA_OVERRIDE`): at 0.5 ns detailed routing took it from +0.505 ns after global routing to −24 ps on one endpoint; at 0.8 ns it finishes at +0.456 ns. On asap7 the flow repairs with a 15 ps margin (1.5% of the 1 GHz period): without one, detailed routing cost 5–31 ps after global routing and the worst path moved between builds (t8_csa −1.9 ps, then −19 ps on another path; t16_cpa −0.6 ps at its 1,350 ps clock); with it every asap7 configuration closes.
+- **Timing:** post-route STA at the target clock in `PLATFORMS`, typical corner of the platform. Fmax is 1 ÷ (period − worst setup slack), from ORFS. `ppa.py sweep` reruns a config at other periods (work directories `<config>_p<period>`, never recorded) to find the fastest period that closes. Setup repair uses a per-platform slack margin (`SETUP_SLACK_MARGIN`: 0.5 ns on sky130hd, 0.8 ns for `t8_axi`; 15 ps on asap7) so detailed-routing detours do not introduce post-route violations.
 - **Power:** OpenSTA with SAIF from an RTL simulation of the workload. Nets that kept their RTL names are annotated from the SAIF, and every register's output pin is annotated by its cell name (the RTL bit plus a Yosys suffix), with the duty inverted on `QN`. That covers flops whose named net is gone, such as asap7's QN-only flops after ABC absorbs the inverter. Other combinational nets are propagated by OpenSTA. Operands are uniform random int8, which switches more than real data. The SAIF is re-simulated whenever the RTL is newer.
 - **Clock-gate enables** are annotated from the simulated `en_i` of each `gml_cg` instance. OpenSTA scales the gated clock's activity by the enable's duty, so the gated subtree and its flops' clock pins are charged only for the cycles the gate is open.
 - **Power per block** (`power_blocks_w` in records made since the field was added): the power of every cell, summed by block. Registers and clock gates keep their RTL names in the flattened netlist and are classified by them (`blocks.py`). Combinational cells lose theirs in synthesis, so each takes the block of the nearest register or clock gate it drives: the product register's input cone is the operand select and the multipliers, the banks' cone the accumulate adders, the drain staging register's cone the array read mux and requantization. Clock buffers are their own block, and logic that reaches only output ports is `io`. `power.py` keeps the split only if it adds up to the total within 0.1%.

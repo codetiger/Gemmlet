@@ -1,7 +1,7 @@
 CAPI=2:
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
 # SPDX-License-Identifier: Apache-2.0
-name: gemmlet:ip:gemmlet:0.3.0
+name: gemmlet:ip:gemmlet:1.0.0
 description: Simple, efficient open-source int8 matrix coprocessor for RISC-V SoCs
 
 filesets:

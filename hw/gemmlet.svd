@@ -4,7 +4,7 @@
 <device schemaVersion="1.3" xmlns:xs="http://www.w3.org/2001/XMLSchema-instance" xs:noNamespaceSchemaLocation="CMSIS-SVD.xsd">
   <vendor>Gemmlet</vendor>
   <name>GEMMLET_SOC</name>
-  <version>0.3.0</version>
+  <version>1.0.0</version>
   <description>Gemmlet parameterized int8 outer-product matrix coprocessor for RISC-V</description>
   <addressUnitBits>8</addressUnitBits>
   <width>32</width>

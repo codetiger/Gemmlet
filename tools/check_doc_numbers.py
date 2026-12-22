@@ -10,8 +10,8 @@ This script fails when a hand-maintained file quotes a value that is no longer i
 
   1. Every flip-flop count ("N flip-flops", "N FFs", a "Flip-flops" table row) in the public docs
      and the diagram generator is one of the recorded flop counts.
-  2. The accumulator-form and clock-gating paragraphs of the spec (§10.2, §10.8) and
-     `docs/benchmarks.md` §5 quote the comparison rows of `flow/results.md` for both platforms.
+  2. The clock-gating paragraphs of the spec (§10.8) and `docs/benchmarks.md` §1 quote the
+     comparison rows of `flow/results.md` for both platforms.
   3. Every "N MHz post-route" clock is a recorded post-route Fmax (to the quoted precision).
   4. Every regression size ("N cases", "N configurations") is the one `verif/test_rtl.py` defines;
      a line that names `v0.3.0` quotes that release and is skipped.
@@ -91,32 +91,24 @@ def main() -> int:
                 errors.append(f"{rel}: {n} flip-flops is not a recorded flop count "
                               f"({', '.join(sorted(flops))}, flow/results.md)")
 
-    # 2. comparison paragraphs
+    # 2. comparison paragraphs (clock gating)
     spec = (ROOT / "docs" / "specification.md").read_text()
     bench = (ROOT / "docs" / "benchmarks.md").read_text()
-    want: dict[str, list[str]] = {"acc": [], "cg": []}
+    want_cg: list[str | set[str]] = []
     for p in PLATFORMS:
-        acc = res.get((p, "Accumulator form: plain adder (cpa) against carry-save (csa)"), [])
         cg = res.get((p, "Clock gating: gated against ungated (CLK_GATE = 0)"), [])
-        acc8 = next((r for r in acc if r.get("T") == "8"), None)
         cg8 = next((r for r in cg if r.get("Config") == "t8_cpa"), None)
-        if not acc8 or not cg8:
-            errors.append(f"flow/results.md: no T = 8 comparison rows for {p}")
+        if not cg8:
+            errors.append(f"flow/results.md: no T = 8 clock-gating comparison row for {p}")
             continue
-        want["acc"] += [f"{pct(acc8[k]):.1f}%" for k in ("Cell area", "Flops", "Energy per MAC (geometric mean)")]
         powers = [pct(v) for k, v in cg8.items() if k.startswith("Power, ")]
         lo, hi = min(powers), max(powers)
-        want["cg"].append({f"{a}–{b}%" for a in (math.floor(lo), round(lo)) for b in (math.floor(hi), round(hi))})
-        want["cg"] += [f"{pct(cg8[k]):.1f}%" for k in ("Cell area", "Energy per MAC (geometric mean)")]
-    # §10.2 quotes both forms' ASAP7 Fmax from the retired pair (flow/records/retired/, one RTL commit)
-    retired = {f.stem: json.loads(f.read_text()) for f in (ROOT / "flow" / "records" / "retired" / "asap7").glob("*.json")}
-    want["acc_spec"] = [f"{retired[c]['fmax_hz'] / 1e6:,.1f} MHz" if c in retired else "?" for c in ("t8_cpa", "t8_csa")]
+        want_cg.append({f"{a}–{b}%" for a in (math.floor(lo), round(lo)) for b in (math.floor(hi), round(hi))})
+        want_cg += [f"{pct(cg8[k]):.1f}%" for k in ("Cell area", "Energy per MAC (geometric mean)")]
 
     checks = [
-        ("docs/specification.md §10.2", paragraph(spec, "**Accumulator form (settled"), want["acc"] + want["acc_spec"]),
-        ("docs/specification.md §10.8", paragraph(spec, "**Clock gating (settled"), want["cg"]),
-        ("docs/benchmarks.md §5 accumulator form", paragraph(bench, "**Accumulator form:**"), want["acc"]),
-        ("docs/benchmarks.md §5 clock gating", paragraph(bench, "**Clock gating**"), want["cg"]),
+        ("docs/specification.md §10.8", paragraph(spec, "**Clock gating (settled"), want_cg),
+        ("docs/benchmarks.md clock gating", paragraph(bench, "**Clock gating**"), want_cg),
     ]
     for where, para, needles in checks:
         if not para:
