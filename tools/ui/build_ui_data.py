@@ -396,14 +396,13 @@ def main():
             f"util={sc['stats']['utilization']*100:.1f}%"
         )
 
-    print("[ui-pipeline] 2/2 Verifying locked 3D Silicon Die & Detail bundles (never overwritten here)...")
+    print("[ui-pipeline] 2/2 Checking optional 3D Silicon Die & Detail bundles (never overwritten here)...")
     for chip_file in ("chip_asap7.js", "chip_sky130hd.js", "detail_asap7.js", "detail_sky130hd.js"):
         p = OUT_DIR / chip_file
         if not p.exists():
-            raise FileNotFoundError(
-                f"Missing layout bundle {p.relative_to(ROOT)}; run flow/release_layout.py or extract_detail.py."
-            )
-        print(f"  - {chip_file}: present ({p.stat().st_size:,} bytes, read-only)")
+            print(f"  - {chip_file}: not present (optional, not tracked in git)")
+        else:
+            print(f"  - {chip_file}: present ({p.stat().st_size:,} bytes, read-only)")
 
     (OUT_DIR / "traces_data.js").write_text(
         "window.GEMMLET_SCENARIOS = " + json.dumps(scenarios, sort_keys=True, separators=(",", ":")) + ";\n"

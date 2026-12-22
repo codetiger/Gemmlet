@@ -137,11 +137,10 @@ gml_cmsis_nn_status gml_cmsis_convolve_s8(const gml_cmsis_nn_context *ctx,
         size_t b_bytes = align_sz((size_t)k * (size_t)oc, 16u);
         size_t bias_bytes = align_sz(4u * (size_t)oc, 16u);
         if (ws_need > 0u && align_sz(ws_need, al) + b_bytes + bias_bytes + al <= (size_t)ctx->size) {
-            uintptr_t raw = (uintptr_t)ctx->buf;
-            uintptr_t aligned = (raw + (uintptr_t)al - 1u) & ~((uintptr_t)al - 1u);
-            uint32_t pad_delta = (uint32_t)(aligned - raw);
-            uint8_t *ws = (uint8_t *)aligned;
-            uint32_t ws_addr = g_cmsis_dev->ws_addr + pad_delta;
+            uint32_t raw_addr = g_cmsis_dev->ws_addr;
+            uint32_t pad_delta = (al - (raw_addr & (al - 1u))) & (al - 1u);
+            uint8_t *ws = (uint8_t *)ctx->buf + pad_delta;
+            uint32_t ws_addr = raw_addr + pad_delta;
             int8_t *b_trans = (int8_t *)(ws + align_sz(ws_need, al));
             int32_t *folded_bias = (int32_t *)(void *)((uint8_t *)b_trans + b_bytes);
 
@@ -264,11 +263,10 @@ static gml_cmsis_nn_status fc_impl(const gml_cmsis_nn_context *ctx,
         size_t q_bytes = align_sz(4u * (size_t)n, 16u) * (mult_arr ? 1u : 3u);
         size_t ws_full = gml_layer_workspace_bytes(m, n, k, info, 0u);
         if (ws_full > 0u && align_sz(ws_full, al) + b_bytes + q_bytes + al <= (size_t)ctx->size) {
-            uintptr_t raw = (uintptr_t)ctx->buf;
-            uintptr_t aligned = (raw + (uintptr_t)al - 1u) & ~((uintptr_t)al - 1u);
-            uint32_t pad_delta = (uint32_t)(aligned - raw);
-            uint8_t *ws = (uint8_t *)aligned;
-            uint32_t ws_addr = g_cmsis_dev->ws_addr + pad_delta;
+            uint32_t raw_addr = g_cmsis_dev->ws_addr;
+            uint32_t pad_delta = (al - (raw_addr & (al - 1u))) & (al - 1u);
+            uint8_t *ws = (uint8_t *)ctx->buf + pad_delta;
+            uint32_t ws_addr = raw_addr + pad_delta;
             int8_t *b_trans = (int8_t *)(ws + align_sz(ws_full, al));
             int32_t *folded_bias = (int32_t *)(void *)((uint8_t *)b_trans + b_bytes);
             const int32_t *m0_ptr = mult_arr;
@@ -396,11 +394,10 @@ gml_cmsis_nn_status gml_cmsis_depthwise_conv_s8(const gml_cmsis_nn_context *ctx,
         size_t ws_need = gml_depthwise_workspace_bytes(oh, ow, kh, kw, info);
         size_t bias_bytes = align_sz(4u * (size_t)oc, 16u);
         if (ws_need > 0u && align_sz(ws_need, al) + bias_bytes + al <= (size_t)ctx->size) {
-            uintptr_t raw = (uintptr_t)ctx->buf;
-            uintptr_t aligned = (raw + (uintptr_t)al - 1u) & ~((uintptr_t)al - 1u);
-            uint32_t pad_delta = (uint32_t)(aligned - raw);
-            uint8_t *ws = (uint8_t *)aligned;
-            uint32_t ws_addr = g_cmsis_dev->ws_addr + pad_delta;
+            uint32_t raw_addr = g_cmsis_dev->ws_addr;
+            uint32_t pad_delta = (al - (raw_addr & (al - 1u))) & (al - 1u);
+            uint8_t *ws = (uint8_t *)ctx->buf + pad_delta;
+            uint32_t ws_addr = raw_addr + pad_delta;
             int32_t *folded_bias = (int32_t *)(void *)(ws + align_sz(ws_need, al));
             gml_fold_input_zp(folded_bias, bias_data, filter_data, oc, kh * kw, oc, zp_in);
             gml_requant rq = {.bias = folded_bias, .m0 = quant_params->multiplier,
