@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Publishes a GitHub Release with the source tarball, golden-vector tarball, and SHA-256 sums
-# when a v* tag is pushed. First runs the full verification suite under read-only permissions,
-# then publishes the artifacts in a separate write-scoped job.
+# when a v* tag is pushed. Runs the full verification suite in parallel jobs under read-only
+# permissions, then publishes the artifacts in a separate write-scoped job.
 
 name: Release
 
@@ -15,10 +15,10 @@ permissions:
   contents: read
 
 jobs:
-  verify:
-    name: Verify release & build artifacts (${{ github.ref_name }})
+  checks:
+    name: Model, Driver, Lint, Synth & Dist (${{ github.ref_name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -34,8 +34,8 @@ jobs:
           version: "2026-11-11"  # last build the full rtl job passed on
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - run: pip install -r requirements.txt
-      - name: Full verification gate (model, sw, spdx, version, lock, lint, synth, formal, rtl)
-        run: make all
+      - name: Model, driver, e2e, SPDX, lock, doc, lint & synth checks
+        run: make model-test sw-test e2e-test spdx-check lock-check doc-check rtl-lint synth-check
       - name: Build reproducible release archives
         run: make dist VERSION="${GITHUB_REF_NAME#v}"
       - name: Release notes from CHANGELOG.md
@@ -57,9 +57,49 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  rtl-test:
+    name: RTL Regression (${{ github.ref_name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: YosysHQ/setup-oss-cad-suite@c7845bc0d335c8076aa22047e85972caa8a916df # v4
+        with:
+          version: "2026-11-11"
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: pip install -r requirements.txt
+      - name: Parallel cocotb + Verilator regression (4,266 cases in 73 configs)
+        run: make rtl-test-par
+
+  formal:
+    name: Formal Proofs (${{ github.ref_name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: YosysHQ/setup-oss-cad-suite@c7845bc0d335c8076aa22047e85972caa8a916df # v4
+        with:
+          version: "2026-11-11"
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: pip install -r requirements.txt
+      - name: SymbiYosys formal suite
+        run: make formal
+
   publish:
     name: Publish GitHub Release (${{ github.ref_name }})
-    needs: verify
+    needs: [checks, rtl-test, formal]
     runs-on: ubuntu-latest
     permissions:
       contents: write
