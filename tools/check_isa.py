@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Check that the ISA constants in the RTL and the C driver equal the model's (`model/gemmlet/isa.py`).
 
 `isa.py` is the source. Checked copies:

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Cycle-level model of the Gemmlet int8 matrix core (docs/specification.md).
 
 The simulator executes the real instruction bytes. The arithmetic is done the way the hardware

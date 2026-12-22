@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """4-bit B (MODE[11], W4A8): B packed two columns per byte, bit-exact against numpy
 with the 4-bit values, in every mode it combines with; decode shapes reach the port's limit."""
 import dataclasses

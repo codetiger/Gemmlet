@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 """cocotb driver for gml_top: register-port host, SRAM model, and transaction monitors.
 
 Timing contract with the cycle model (docs/golden-vectors.md):

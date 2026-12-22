@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0
 //
 // CV32E40X (X_EXT = 1) + Vicuna RVV 1.0 coprocessor (`vicuna_engine u_vicuna`, 128-bit vector
 // memory port, 256-bit VLEN) Verilator SoC harness for the same-flow RVV 1.0 baseline (`bench/rvv/`).

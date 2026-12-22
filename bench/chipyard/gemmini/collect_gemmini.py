@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Condense a finished native Gemmini ORFS + power run into bench/chipyard/gemmini/records/<platform>.json.
 
     python3 bench/chipyard/gemmini/collect_gemmini.py sky130hd [--run gemmini8x8_p30] [--force]

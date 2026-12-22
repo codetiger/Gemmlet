@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Gemmlet ISA: opcodes, config registers, encoder and the reference GEMM kernel.
 
 The ISA does not depend on the tile size T: VOUTER_MAC shapes are encoded as full (T) or half (T/2)

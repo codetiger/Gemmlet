@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0
 //
 // Gemmini baseline for the same-flow comparison (bench/chipyard/gemmini/README.md).
 // Copied into Chipyard's config directory by generate.sh. Base: Gemmini's leanConfig (the one

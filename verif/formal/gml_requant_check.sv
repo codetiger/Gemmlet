@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // Equivalence of the epilogue lane (gml_requant_pre, gml_requant_sum, gml_requant_post,
 // gml_requant_out: four of the five stages of gml_drain, spec 10.1) with TFLite's int8 output stage,

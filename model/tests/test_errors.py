@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Illegal programs stop with the RTL's error codes; edge cases that used to hang or corrupt C
 are well defined (spec 6.1, 6.4)."""
 import numpy as np

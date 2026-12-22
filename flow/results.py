@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 """Physical design results: record finished runs, and write flow/results.md from the records.
 
     python3 flow/results.py collect sky130hd t8_cpa    # record a finished native run + its power

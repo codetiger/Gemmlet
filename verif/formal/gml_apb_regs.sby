@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 #
 # Unbounded proof (k-induction) of the APB3/APB4 register adapter (gml_apb_regs), with and without
 # CHECK_PROT, for any APB master and any OBI register port: PREADY only in ACCESS, PSLVERR only on

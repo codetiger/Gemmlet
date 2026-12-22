@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // AXI4 slave (64-bit data) on the board's SDRAM (gmlb_sdram), plus a byte port for the host bridge.
 // Not part of the core: it is the memory gml_axi_mem talks to in the AXI board design.

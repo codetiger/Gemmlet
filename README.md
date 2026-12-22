@@ -102,6 +102,7 @@ Peak throughput is a parameter, set by tile size and port width. It is not a goa
 | [`ui/`](ui/README.md) | Browser visualizer for the RTL schematic, cycle dataflow and 3D routed silicon layout |
 | [`tools/`](tools/) | SPDX/version/doc-number checks, parallel regression runner, and UI data extractors |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history |
+| [`CITATION.cff`](CITATION.cff) | Citation metadata |
 | [`AGENTS.md`](AGENTS.md) | Shared guidance for AI coding agents working in this repository |
 
 ## Quick start
@@ -109,6 +110,7 @@ Peak throughput is a parameter, set by tile size and port width. It is not a goa
 Python 3.12+ and a C compiler are enough to run the cycle model, C driver, and end-to-end TFLite network tests. RTL targets also need Verilator 5, Yosys, SymbiYosys and Yices:
 
 ```sh
+git clone https://github.com/codetiger/Gemmlet.git && cd Gemmlet
 pip install -r requirements.txt
 
 make model-test sw-test e2e-test  # Python model + C driver + TFLite e2e tests (~35 s, no EDA tools)
@@ -120,4 +122,4 @@ make ui-serve                     # open the interactive RTL & 3D silicon explor
 
 ## License
 
-Copyright 2026 Harishankar Narayanan. All rights reserved; see [LICENSE](LICENSE).
+Copyright 2026 Harishankar Narayanan. Hardware (`rtl/`, `verif/`, `flow/`, `fpga/`) is under the [Solderpad Hardware License 2.1](LICENSE.hardware). Everything else is under the [Apache License 2.0](LICENSE). Each source file carries an SPDX license identifier.

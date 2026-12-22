@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-FileCopyrightText: 2026 Harishankar Narayanan -->
-<!-- SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1408 678" width="1408" height="678">
   <defs>
     <filter id="drop-shadow" x="-5%" y="-5%" width="112%" height="116%">

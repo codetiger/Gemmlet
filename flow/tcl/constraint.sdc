@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 #
 # gml_top timing constraints for OpenROAD-flow-scripts. The clock period comes from the
 # environment (GML_CLK_PERIOD, in the platform's time unit: ns for sky130hd and ihp-sg13g2,

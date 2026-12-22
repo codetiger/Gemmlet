@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 """cocotb test: run GEMM cases on gml_top and check each one against the cycle model.
 
 Cases and the RTL configuration come from environment variables set by verif/test_rtl.py:

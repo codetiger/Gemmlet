@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 """Unit testbenches of single RTL blocks (verif/unit/), built with Verilator --binary.
 
     python3 -m pytest verif -q -k unit

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Merge the Verilator coverage of the RTL regression and summarize it per source file.
 
     GML_COVERAGE=1 python3 -m pytest verif -q    # coverage builds in build/rtl-cov/<config>/

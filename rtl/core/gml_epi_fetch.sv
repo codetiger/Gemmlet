@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // Epilogue parameter fetch (spec 10.1, MODE[9]): when a drain starts on a tile column whose
 // parameters are not loaded, reads that column's EPI_WORDS port words from the parameter table

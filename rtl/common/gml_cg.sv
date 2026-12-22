@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // Clock gate for one register group. Every gated register keeps its own write condition, and
 // the gate removes only the clock edges where that condition is false:

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Gemmini's engine netlist for the same-flow comparison (engine only, SRAM outside).
 
 Takes the SystemVerilog that generate.sh copied to build/gemmini/<config>/gen-collateral/, collects

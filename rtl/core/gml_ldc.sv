@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // OP_LOAD_C fetch and row writer (spec 6.1, LOAD_C = 1): reads a tile's int32 C rows from
 // (C_BASE, C_LD) through the read port and writes them into the active accumulator bank, one row

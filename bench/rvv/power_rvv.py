@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Vicuna RVV 1.0 activity-based power and energy per MAC on its routed engine (`bench/rvv/`).
 
     python3 bench/rvv/power_rvv.py sky130hd [--run vicuna128]

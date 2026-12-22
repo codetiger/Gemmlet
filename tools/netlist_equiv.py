@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Prove that the RTL in the working tree elaborates to the same logic as the RTL of a base commit.
 
     python3 tools/netlist_equiv.py                       # base 799864d (v0.3.0 freeze), default profiles

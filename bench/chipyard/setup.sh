@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 #
 # Chipyard inside an arm64 Ubuntu container (sourced by bench/chipyard/gemmini/generate.sh and
 # bench/chipyard/gemmlet/run.sh; the repository is mounted at /gml, the Docker volume at /work).

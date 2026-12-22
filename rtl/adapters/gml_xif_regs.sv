@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // CV-X-IF coprocessor adapter to the Gemmlet register port (spec 6.4): two custom
 // instructions give a CVA6 / CV32E40X-class core register access without a bus.

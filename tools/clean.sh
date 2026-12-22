@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 #
 # Clean recreatable build outputs, formal work directories, simulator artifacts,
-# and temporary caches while preserving tracked files and private/ planning notes.
+# and temporary caches while preserving tracked files.
 #
 #   ./tools/clean.sh              # remove all build, formal, dist, and cache files
 #   ./tools/clean.sh --dry-run    # preview paths and disk usage without deleting
@@ -22,7 +22,7 @@ Usage: ./tools/clean.sh [OPTIONS]
 
 Remove recreatable build outputs, formal verification directories, release
 tarballs, compiled driver/benchmark binaries, and temporary caches.
-Never touches tracked source/data files or private/.
+Never touches tracked source/data files.
 
 Options:
   -n, --dry-run    Show what would be removed and its size without deleting
@@ -121,7 +121,7 @@ do
   add_target "$f"
 done
 
-# 4. Stray simulator outputs at root (outside build/ and private/)
+# 4. Stray simulator outputs at root (outside build/)
 for f in obj_dir sim_build results.xml trace_hart_*.dasm .coverage htmlcov; do
   add_target "$f"
 done

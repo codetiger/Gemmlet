@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0
 /**
  * Visual Controller for Gemmlet GEMM RTL-to-Silicon Showcase.
  * Streamlined low-text, high-visual density across:

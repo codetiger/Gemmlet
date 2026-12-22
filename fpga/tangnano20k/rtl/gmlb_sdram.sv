@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // SDR SDRAM controller for the Tang Nano 20K's in-package SDRAM (GW2AR-18: 64 Mbit, 2M x 32, 4
 // banks x 2,048 rows x 256 columns). Not part of the core: the AXI board design

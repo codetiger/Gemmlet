@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // Ring-buffer FIFO: one push and up to two pops per cycle. The two oldest entries are visible
 // combinationally. A push into a full FIFO is allowed in the same cycle as a pop (the popped

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 """Switching activity for power analysis: run one workload on gml_top in Verilator and dump SAIF.
 
     python3 flow/activity.py t8_csa gemm64          # -> build/activity/t8_csa/gemm64.saif

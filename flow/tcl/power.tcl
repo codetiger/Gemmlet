@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 #
 # Activity-based power of the routed design. Run by flow/power.py through ORFS `make run`.
 # Inputs (environment): GML_SAIF (flattened, scaled to the flow clock), GML_REGS (register bit

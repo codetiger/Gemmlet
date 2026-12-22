@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // gml_axi_mem read channel (spec 6.3): the core's W-byte read port as AXI4 reads on the internal
 // wide (W*8-bit) AXI interface. BURST_BEATS = 1: one single-beat INCR read per port word, at most

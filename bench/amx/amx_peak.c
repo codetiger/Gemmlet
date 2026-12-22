@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0
 // Apple AMX peak-throughput microbenchmark (M1-M3).
 // AMX is undocumented. Encodings follow the community reverse-engineering at github.com/corsix/amx.
 // The kernels issue outer-product ops with no loads, so they measure pure compute peak.

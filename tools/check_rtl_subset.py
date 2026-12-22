@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Reject RTL constructs that Yosys versions in use parse differently from Verilator.
 
     python3 tools/check_rtl_subset.py          # part of make rtl-lint

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 #
 # The clock-gating template with the gml_icg latch model is equivalent to an enable flop
 # (gml_cg_env.sv): k-induction with multiclock on (clk2fflogic), so the latch and the gated

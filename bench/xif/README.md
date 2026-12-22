@@ -1,5 +1,5 @@
 <!-- SPDX-FileCopyrightText: 2026 Harishankar Narayanan -->
-<!-- SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 
 # Gemmlet with OpenHW CV32E40X and CVA6 (CORE-V-XIF v1.0)
 

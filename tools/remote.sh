@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 #
 # Run long jobs (ORFS flows, Yosys, power runs) on a second machine over SSH.
 # The remote checkout sits at the same path relative to $HOME, and so does ORFS

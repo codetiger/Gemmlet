@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 #
 # Per-master horizontal cell padding (1 site on the right) for sequential, mux, and full-adder
 # cells on 5-metal sky130hd. Sourced at POST_DETAIL_PLACE_TCL (after DPO wirelength optimization)

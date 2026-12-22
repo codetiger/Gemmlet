@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Vicuna RVV 1.0 (`Zve32x`) coprocessor through the reference native ORFS flow (`bench/rvv/`).
 
 Same ORFS commit (`d0e5b3c13`), platforms, clock, floorplan utilization, thread count, and seeds

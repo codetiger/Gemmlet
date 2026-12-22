@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // UART command bridge of the Tang Nano 20K board design (fpga/tangnano20k/host/gml_board.py is the host side):
 // framed requests to the core's register port and to the board's operand memory. A frame is

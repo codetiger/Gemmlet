@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 #
 # Build and run the OpenHW CV-X-IF Verilator co-simulations:
 #   CORE=cv32e40x  OpenHW CV32E40X (RV32IM, X_ISSUE_REGISTER_SPLIT = 0) + gml_top_xif + gml_obi_mem

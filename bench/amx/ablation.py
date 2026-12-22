@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Precision-independent test of the double-bank claim.
 
 1. Ablation: the Gemmlet simulator with 1 vs 2 accumulator banks (same int8 engine, same model).

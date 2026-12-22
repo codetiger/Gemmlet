@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 """Phase 0 of the Tang Nano 20K bring-up: the UART link through the BL616 bridge, against the
 echo design (fpga/tangnano20k/rtl/gmlb_smoke.sv; load it with board.py load smoke).
 

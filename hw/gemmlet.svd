@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-FileCopyrightText: 2026 Harishankar Narayanan -->
-<!-- SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 <device schemaVersion="1.3" xmlns:xs="http://www.w3.org/2001/XMLSchema-instance" xs:noNamespaceSchemaLocation="CMSIS-SVD.xsd">
   <vendor>Gemmlet</vendor>
   <name>GEMMLET_SOC</name>

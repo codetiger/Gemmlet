@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 version = 1
 
 [[annotations]]
@@ -9,7 +9,7 @@ path = [
     "flow/records/**/*.json",
 ]
 SPDX-FileCopyrightText = "2026 Harishankar Narayanan"
-SPDX-License-Identifier = "LicenseRef-Gemmlet-Proprietary"
+SPDX-License-Identifier = "Apache-2.0 WITH SHL-2.1"
 
 [[annotations]]
 path = [
@@ -31,7 +31,7 @@ path = [
     ".gitignore",
 ]
 SPDX-FileCopyrightText = "2026 Harishankar Narayanan"
-SPDX-License-Identifier = "LicenseRef-Gemmlet-Proprietary"
+SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
 # Weights, quantization and reference tensors derived from MLCommons' MLPerf Tiny keyword-spotting

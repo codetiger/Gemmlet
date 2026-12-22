@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // gml_top with an AMBA APB3/APB4 register port (gml_apb_regs). The memory ports stay native
 // (OBI-style, W bytes, spec 6.3), for tightly coupled SRAM, gml_obi_mem, or gml_axi_mem.

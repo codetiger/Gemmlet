@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0
 //
 // Drop-in CMSIS-NN / TFLite Micro int8 operator wrappers for Gemmlet:
 //   * CONV_2D             (`gml_cmsis_convolve_s8`)

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Int8 TFLite layers for the end-to-end run: lowering of CONV_2D and FULLY_CONNECTED to a GEMM
 plus the core's epilogue (MODE[9]), and host reference kernels for the ops the core does not run
 (DEPTHWISE_CONV_2D, ADD, AVERAGE_POOL_2D, RESHAPE). Transcribed from TFLite's reference integer

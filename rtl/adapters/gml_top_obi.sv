@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // gml_top for a pure-OBI RISC-V SoC (CV32E40P, CV32E40X, Ibex, PULP): 32-bit OBI register slave
 // and a single unified OBI_DATA_W-bit OBI memory master (gml_obi_mem, default 32-bit). Builds the

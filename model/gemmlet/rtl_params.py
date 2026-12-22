@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Model `Params` fields for an RTL build: the one mapping from gml_top (or adapter top) parameters
 to the cycle model, used by the PPA flow (flow/activity.py) and checked against every RTL regression
 configuration (verif/test_rtl.py).

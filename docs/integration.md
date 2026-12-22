@@ -1,5 +1,5 @@
 <!-- SPDX-FileCopyrightText: 2026 Harishankar Narayanan -->
-<!-- SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 
 # Integrating the Gemmlet core into an SoC
 

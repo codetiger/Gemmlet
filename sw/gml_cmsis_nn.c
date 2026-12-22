@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0
 //
 // CMSIS-NN / TFLite Micro int8 operator wrappers for Gemmlet with bit-exact scalar fallback.
 // Pure 32/64-bit integer arithmetic (no division, no floating-point, zero libgcc on RV32I/IMC).

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 """Out-of-context FPGA build of gml_top on a Lattice ECP5 (open tools: Yosys + nextpnr-ecp5).
 
 An Fmax sanity check and resource count, not a PPA result: FPGA numbers are never mixed with

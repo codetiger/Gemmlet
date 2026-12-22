@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // Multiplier array and double-banked accumulator (spec sections 3, 4.1, 2.1).
 // Model: GemmletCore.do_beat (model/gemmlet/core.py).

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Golden test vectors for RTL: memory images, program, expected result, and the event trace.
 
     python3 -m gemmlet.vectors --m 16 --n 16 --k 16 -o vectors/16x16x16

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 """Functional blocks of gml_top, shared by the toggle census (flow/census.py), the per-block
 power split (flow/power.py), and fine-grained control / clock-subtree diagnostics:
 

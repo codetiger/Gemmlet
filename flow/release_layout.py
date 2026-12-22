@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 """Publish and lock a versioned Silicon Layout & PPA Release in `flow/LAYOUT_LOCK.json`.
 
     python3 flow/release_layout.py --version v0.1.0 --init          # initial lock creation

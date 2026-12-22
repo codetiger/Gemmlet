@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // TFLite epilogue lane, stage 4 of gml_drain (spec 10.1; model: requant.mbqm / requantize), from
 // x = xs * M0 + nudge (gml_requant_sum). Double rounding (single_i = 0, TFLite's default):

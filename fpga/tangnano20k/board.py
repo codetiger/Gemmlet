@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 """Board builds for the Sipeed Tang Nano 20K (GW2AR-LV18QN88C8/I7) with the open Gowin flow:
 Yosys synth_gowin, nextpnr-himbaechel, gowin_pack (Apicula), openFPGALoader.
 

@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 #
 # Activity-based power of the routed Vicuna RVV 1.0 coprocessor (`bench/rvv/power_rvv.py`),
 # identical to `flow/tcl/power.tcl` (`gml_top`) and `bench/chipyard/gemmini/orfs/power.tcl`.

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0
 //
 // Gemmlet in a Chipyard SoC (bench/chipyard/gemmlet/README.md):
 //   1. Peripheral attachment (GemmletRocketConfig, GemmletFbusConfig, GemmletOneIdConfig):

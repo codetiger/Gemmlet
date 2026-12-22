@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Compare measured Apple AMX utilization (M2 Pro) with Gemmlet cycle model.
 
 Run after amx_peak / amx_gemm / sgemm_sweep have written their CSVs:

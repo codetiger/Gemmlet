@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // gml_top attached to a Rocket / BOOM / Shuttle tile through RoCC (gml_rocc_regs): registers are
 // reached with custom-0 gml.wr / gml.rd / gml.irq instructions. The memory ports stay native

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """RTL lint matrix: Verilator -Wall and Yosys elaboration, warning-free, in parallel.
 
     python3 tools/rtl_lint.py            # every entry (make rtl-lint)

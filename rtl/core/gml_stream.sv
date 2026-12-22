@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // Stream engine and memory-port arbitration (spec 5.1, 5.2, 6.3).
 // Model: GemmletCore._read_candidate / _issue_read / step_port (model/gemmlet/core.py).

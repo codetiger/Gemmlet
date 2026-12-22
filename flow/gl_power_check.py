@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 """Gate-level and post-route-delay power cross-check (`flow/gl_power_check.py`).
 
     python3 flow/gl_power_check.py sky130hd [--config t8_cpa] [gemm64 fcae_fc640_128]

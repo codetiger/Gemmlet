@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 #
 # Layout signature: "codetiger.in" drawn in physical-only cells, placed FIRM (the placers never move
 # them) right after the platform's tap cells (ORFS POST_TAPCELL_TCL, before any logic is placed).

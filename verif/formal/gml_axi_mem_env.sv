@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // Formal environment for gml_axi_mem (verif/formal/gml_axi_mem.sby), W = 4 bytes.
 // Covers native (AXI_DATA_W = 32) and downsized (AXI_DATA_W = 16) buses, single-beat and burst

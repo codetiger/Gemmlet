@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 """RTL regression: build gml_top with Verilator for each configuration and run the cocotb cases.
 
     python3 -m pytest verif -q                 # all configurations

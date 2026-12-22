@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // AXI4-Lite slave to the Gemmlet register port (spec 6.4, decision: register port + thin
 // adapters). 32-bit data; the low 12 address bits select the register.

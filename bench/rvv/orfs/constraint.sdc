@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 #
 # Vicuna RVV 1.0 coprocessor (`vicuna_engine`) timing constraints for ORFS, matching
 # `flow/tcl/constraint.sdc` (`gml_top`) and `bench/chipyard/gemmini/orfs/constraint.sdc`:

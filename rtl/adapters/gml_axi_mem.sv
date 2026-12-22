@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // AXI4 master for the core's two memory ports (spec 6.3).
 //   * Read channel: single-beat INCR per W-byte port word (BURST_BEATS = 1, default) or a

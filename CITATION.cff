@@ -1,16 +1,19 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 cff-version: 1.2.0
 message: "If you use Gemmlet in academic work, please cite this repository."
 title: "Gemmlet: Compact SystemVerilog GEMM and Int8 Tensor Coprocessor for RISC-V"
 abstract: >-
-  Gemmlet is a lightweight, Chisel-free int8/W4A8 matrix-multiply
+  Gemmlet is a lightweight, Chisel-free open-source int8/W4A8 matrix-multiply
   (GEMM) coprocessor in parameterized SystemVerilog for RISC-V SoCs. It computes outer products
   with variable-arity quadrant folding into a double-banked accumulator tile, runs autonomously
   from a 10-byte hardware-looped program with optional TFLite-exact per-channel int8 requantization,
   and is verified cycle-for-cycle against a bit-exact Python model and SymbiYosys formal proofs.
 version: "0.3.0"
 date-released: "2026-11-26"
+license:
+  - "Apache-2.0"
+  - "Apache-2.0 WITH SHL-2.1"
 repository-code: "https://github.com/codetiger/Gemmlet"
 url: "https://github.com/codetiger/Gemmlet"
 keywords:

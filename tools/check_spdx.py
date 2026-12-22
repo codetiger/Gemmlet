@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Check that every tracked source/config file has an SPDX license and copyright header.
 
-Every file must carry `LicenseRef-Gemmlet-Proprietary` (all rights reserved, `LICENSE`). Non-commentable data
+Hardware files under `rtl/`, `verif/`, `flow/`, and `fpga/` must carry `Apache-2.0 WITH SHL-2.1`;
+software and configuration files elsewhere must carry `Apache-2.0`. Non-commentable data
 and documentation files (`rtl/files.f`, `flow/records/*.json`, `flow/LAYOUT_LOCK.json`,
 `ui/data/*.js`, `bench/**/*.csv`, and Markdown docs) are covered by `REUSE.toml`.
 """
@@ -20,6 +21,7 @@ EXTENSIONS = {
 }
 NAMES = {"Makefile"}
 SKIP_PREFIXES = ("ui/data/",)
+SHL_PREFIXES = ("rtl/", "verif/", "flow/", "fpga/")
 
 
 def tracked_files() -> list[Path]:
@@ -34,7 +36,9 @@ def needs_header(rel: str, p: Path) -> bool:
 
 
 def expected_license(rel: str) -> str:
-    return "SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary"
+    if rel.startswith(SHL_PREFIXES):
+        return "SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1"
+    return "SPDX-License-Identifier: Apache-2.0"
 
 
 def check(rel: str, p: Path) -> str | None:

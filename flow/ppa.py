@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 """Run gml_top through OpenROAD-flow-scripts (ORFS).
 
     python3 flow/ppa.py run sky130hd t8_cpa              # full flow, RTL to routed layout

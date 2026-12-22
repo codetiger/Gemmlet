@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // Rocket Custom Coprocessor (RoCC) adapter to the Gemmlet register port (spec 6.4): lets a
 // Rocket / BOOM / Shuttle tile program and poll Gemmlet with custom-0 instructions without an

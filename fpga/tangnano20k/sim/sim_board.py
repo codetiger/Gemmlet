@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 """The Tang Nano 20K board design (fpga/tangnano20k/rtl/gmlb_board.sv) in Verilator, driven over
 a bit-level UART model by the same protocol code as the board (fpga/tangnano20k/host/gml_board.py), so a
 board failure is a hardware or tool problem, not a logic one.

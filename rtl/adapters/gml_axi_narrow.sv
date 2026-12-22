@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // gml_axi_mem narrow-bus stage (spec 6.3, AXI_DATA_W < W*8): serializes every wide (W*8-bit) AR/R
 // and AW/W beat of the read and write channels across RATIO = W*8 / AXI_DATA_W narrow AXI4 beats,

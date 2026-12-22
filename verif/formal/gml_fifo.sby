@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 #
 # Unbounded proof (k-induction) of gml_fifo: occupancy/pointer invariant, no overflow or underflow
 # under legal use, and ordering + data integrity of every entry. Run: sby -f gml_fifo.sby

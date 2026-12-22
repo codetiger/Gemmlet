@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // Simulation only: the Tang Nano 20K's in-package SDRAM (2M x 32, 4 banks x 2,048 rows x 256
 // columns) as seen by gmlb_sdram, for the Verilator board simulation (fpga/tangnano20k/sim/sim_board.py axi).

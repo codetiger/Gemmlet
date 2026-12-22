@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 
 [build-system]
 requires = ["setuptools>=84,<90"]
@@ -11,13 +11,24 @@ dynamic = ["version"]
 description = "Cycle-level model and host tooling for Gemmlet int8 matrix coprocessor"
 readme = "README.md"
 requires-python = ">=3.12"
-license = "LicenseRef-Gemmlet-Proprietary"
-license-files = ["LICENSE"]
-authors = [{ name = "Harishankar Narayanan" }]
+license = "Apache-2.0"
+license-files = ["LICENSE", "LICENSE.hardware"]
+authors = [{ name = "Harishankar Narayanan", email = "nharishankar@gmail.com" }]
+keywords = ["matrix-multiply", "GEMM", "RISC-V", "accelerator", "int8"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
+]
 dependencies = ["numpy>=2.5,<3"]
 
 [project.optional-dependencies]
 test = ["pytest>=9.2,<10", "cocotb>=2.1,<3"]
+
+[project.urls]
+Homepage = "https://github.com/codetiger/Gemmlet"
+Issues = "https://github.com/codetiger/Gemmlet/issues"
 
 [tool.setuptools]
 package-dir = { "" = "model" }

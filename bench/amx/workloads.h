@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0
 //
 // Reads the GEMM shapes carrying one tag from bench/workloads/gemm.csv (the repo's single
 // workload list), so the AMX programs measure exactly the rows the reports use.

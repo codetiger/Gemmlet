@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 #
 # SkyWater 130 nm HD + OpenRAM (`sky130_sram_1rw1r_128x256_8`) PDN configuration.
 # Extends ORFS `platforms/sky130hd/pdn.tcl` with OpenRAM's lowercase `vdd`/`gnd` macro pins on `met3`

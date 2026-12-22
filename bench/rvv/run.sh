@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 #
 # Build and run the CV32E40X + Vicuna RVV 1.0 (`Zve32x`, VLEN=256, VMEM_W=128) Verilator
 # co-simulation on the 64x64x64 uniform int8 -> int32 GEMM (`bench/rvv/`).

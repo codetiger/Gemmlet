@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Seeded random programs (programs.fuzz_program): the model never crashes or deadlocks. Every
 program ends with a halt or one of the spec's error codes (spec 6.4); the RTL regression runs the
 same generator (t8_fuzz, t8_fuzz_panel_shared, t4_fuzz) and compares the two cycle for cycle."""

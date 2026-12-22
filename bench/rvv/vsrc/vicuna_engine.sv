@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0
 //
 // Thin flat-port wrapper around TU Wien's Vicuna RVV 1.0 coprocessor (vproc_core, Zve32x) so
 // OpenROAD-flow-scripts places and routes standard logic pins rather than SystemVerilog interface

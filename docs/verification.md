@@ -1,5 +1,5 @@
 <!-- SPDX-FileCopyrightText: 2026 Harishankar Narayanan -->
-<!-- SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 
 # Verification scope
 
@@ -99,7 +99,7 @@ Fmax counts every setup check, clock-gating checks included. Configurations that
 
 ## 5. What is not covered yet
 
-- **Simulation coverage.** `make rtl-coverage` (the manually dispatched `nightly.yml` workflow, artifact `rtl-coverage`) reruns the
+- **Simulation coverage.** `make rtl-coverage` reruns the
   regression with Verilator line and toggle coverage across all 73 configurations: **97.2% of line
   points (`664/683`)** and **88.1% of toggle points** under `rtl/` are hit (2026-11-28). The 19
   missed line points cannot be reached: the `CLK_GATE` arm of the `MAC_PIPE = 3` stage's gated
@@ -128,7 +128,6 @@ python3 flow/results.py >/dev/null   # regenerate flow/results.md from records
 ```
 
 The full `make` target runs model, driver, SPDX, lock, lint, regression, formal and synth checks.
-CI (`.github/workflows/ci.yml`) runs the model/driver tests, the results-up-to-date diff, the SPDX
-check, the RTL job (lint, regression, synthesis check) and, as a separate job, `make formal` on every
-push.
-`nightly.yml` runs the long formal proofs on manual dispatch.
+Release CI (`.github/workflows/release.yml`) runs `make all` on `v*` tags before publishing release
+tarballs; `.github/workflows/pages.yml` verifies the layout lock and deploys `ui/` on pushes to
+`main`. `make formal-nightly` runs the longer formal proofs locally on demand.

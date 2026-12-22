@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 #
 # Unbounded proof (k-induction) of the CV-X-IF register adapter, in both CORE-V-XIF v1.0 modes:
 #   prove  X_ISSUE_REGISTER_SPLIT = 1 (decoupled issue / register channels, e.g. CVA6)

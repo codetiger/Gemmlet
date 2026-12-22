@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0
 //
 // Bare-metal RV32IM + Zve32x (RVV 1.0, VLEN = 256, VMEM_W = 128) 64x64x64 int8 -> int32 GEMM
 // benchmark for TU Wien Vicuna (`bench/rvv/`). Holds an 8x16 int32 tile of C in v0..v15 across

@@ -1,5 +1,5 @@
 <!-- SPDX-FileCopyrightText: 2026 Harishankar Narayanan -->
-<!-- SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 
 # Gemmlet Interactive RTL-to-Silicon Showcase (`ui/`)
 
@@ -22,3 +22,7 @@ Open `ui/index.html` directly in any browser, or serve locally:
 ```bash
 make ui-serve     # serves http://localhost:8080
 ```
+
+## GitHub Pages Deployment
+
+Pushes to `main` automatically verify `flow/LAYOUT_LOCK.json`, rebuild deterministic RTL traces via `tools/ui/build_ui_data.py`, and deploy `ui/` to GitHub Pages via [`.github/workflows/pages.yml`](../.github/workflows/pages.yml).

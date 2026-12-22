@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0
 //
 // gml_top_rocc + gml_axi_mem for a Chipyard Rocket SoC (GemmletRoccConfig): custom-0 RoCC
 // instructions reach the register port through gml_rocc_regs, and 4-beat AXI4 bursts reach the

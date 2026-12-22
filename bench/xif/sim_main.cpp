@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0
 //
 // Verilator C++ driver for gml_cv32e40x_soc / gml_cva6_soc (bench/xif/).
 #include <cstdint>

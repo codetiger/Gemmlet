@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // AXI4 bus attribute registers for gml_top_axi (spec 6.4): MEM_ATTR (0x038) and MEM_USER (0x03C),
 // plus their capability bits HAS_MEM_ATTR and USER_W in HW_CONFIG3 (0x034, [4] and [10:5]).

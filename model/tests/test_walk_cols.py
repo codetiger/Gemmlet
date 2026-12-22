@@ -1,5 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Column-major tile walk (Params.walk_cols, MODE[8]): same C, B-panel reuse."""
 import numpy as np
 import pytest

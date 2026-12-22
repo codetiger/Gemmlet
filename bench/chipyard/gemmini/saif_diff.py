@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-# SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+# SPDX-License-Identifier: Apache-2.0
 """Switching activity of a time window as the difference of two SAIF files.
 
     python3 saif_diff.py [--scope NAME] longer.saif shorter.saif out.saif

@@ -1,5 +1,5 @@
 // SPDX-FileCopyrightText: 2026 Harishankar Narayanan
-// SPDX-License-Identifier: LicenseRef-Gemmlet-Proprietary
+// SPDX-License-Identifier: Apache-2.0 WITH SHL-2.1
 //
 // gml_requant_mul (the epilogue lane's partial products, spec 10.1): their sum, aligned as
 // gml_requant_sum aligns them, equals the 64-bit product xs * M0, for every pair of 16 corner values
