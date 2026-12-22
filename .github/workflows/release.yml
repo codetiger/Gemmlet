@@ -2,21 +2,25 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Publishes a GitHub Release with the source tarball, golden-vector tarball, and SHA-256 sums
-# when a v* tag is pushed. Runs the full verification suite in parallel jobs under read-only
-# permissions, then publishes the artifacts in a separate write-scoped job.
+# when triggered manually via workflow_dispatch for an existing v* tag. Runs the full verification
+# suite in parallel jobs under read-only permissions, then publishes in a write-scoped job.
 
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to verify and publish (e.g. v1.0.0)"
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   checks:
-    name: Model, Driver, Lint, Synth & Dist (${{ github.ref_name }})
+    name: Model, Driver, Lint, Synth & Dist (${{ inputs.tag }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -24,6 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag }}
           fetch-depth: 0  # tags, for the release notes' compare link
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -35,20 +40,24 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - run: pip install -r requirements.txt
       - name: Model, driver, e2e, SPDX, lock, doc, lint & synth checks
+        env:
+          GITHUB_REF_NAME: ${{ inputs.tag }}
         run: make model-test sw-test e2e-test spdx-check lock-check doc-check rtl-lint synth-check
       - name: Build reproducible release archives
-        run: make dist VERSION="${GITHUB_REF_NAME#v}"
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: make dist VERSION="${RELEASE_TAG#v}"
       - name: Release notes from CHANGELOG.md
-        # The tag's "## [vX.Y.Z]" section becomes the release body; a tag without one fails here,
-        # before anything is published. Written after `make dist`, so it is not in SHA256SUMS.
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          awk -v h="## [${GITHUB_REF_NAME}]" 'index($0, h) == 1 {f = 1; next} /^## \[/ || /^\[[^]]*\]: / {if (f) exit} f' \
+          awk -v h="## [${RELEASE_TAG}]" 'index($0, h) == 1 {f = 1; next} /^## \[/ || /^\[[^]]*\]: / {if (f) exit} f' \
             CHANGELOG.md > dist/RELEASE_NOTES.md
-          grep -q '[^[:space:]]' dist/RELEASE_NOTES.md || { echo "CHANGELOG.md has no ${GITHUB_REF_NAME} section"; exit 1; }
-          prev=$(git tag --list 'v*' --sort=-v:refname | grep -A1 -x "${GITHUB_REF_NAME}" | sed -n 2p)
+          grep -q '[^[:space:]]' dist/RELEASE_NOTES.md || { echo "CHANGELOG.md has no ${RELEASE_TAG} section"; exit 1; }
+          prev=$(git tag --list 'v*' --sort=-v:refname | grep -A1 -x "${RELEASE_TAG}" | sed -n 2p)
           if [ -n "$prev" ]; then
             printf '\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n' \
-              "$GITHUB_REPOSITORY" "$prev" "$GITHUB_REF_NAME" >> dist/RELEASE_NOTES.md
+              "$GITHUB_REPOSITORY" "$prev" "$RELEASE_TAG" >> dist/RELEASE_NOTES.md
           fi
       - name: Upload release archives
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -58,13 +67,15 @@ jobs:
           if-no-files-found: error
 
   rtl-test:
-    name: RTL Regression (${{ github.ref_name }})
+    name: RTL Regression (${{ inputs.tag }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -78,13 +89,15 @@ jobs:
         run: make rtl-test-par
 
   formal:
-    name: Formal Proofs (${{ github.ref_name }})
+    name: Formal Proofs (${{ inputs.tag }})
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -98,7 +111,7 @@ jobs:
         run: make formal
 
   publish:
-    name: Publish GitHub Release (${{ github.ref_name }})
+    name: Publish GitHub Release (${{ inputs.tag }})
     needs: [checks, rtl-test, formal]
     runs-on: ubuntu-latest
     permissions:
@@ -111,6 +124,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
+          tag_name: ${{ inputs.tag }}
           body_path: dist/RELEASE_NOTES.md
           fail_on_unmatched_files: true
           files: |
