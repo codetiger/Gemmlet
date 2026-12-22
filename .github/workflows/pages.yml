@@ -29,6 +29,19 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+      - name: Fetch locked 3D Silicon layout bundles from GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ver=$(python3 -c 'import json; print(json.load(open("flow/LAYOUT_LOCK.json"))["release_version"])')
+          asset="gemmlet-ui-3d-${ver}.tar.gz"
+          if gh release download "$ver" -R "${{ github.repository }}" -p "$asset" -D /tmp; then
+            tar -xzf "/tmp/${asset}" -C ui/data
+            rm -f "/tmp/${asset}"
+            echo "Fetched and extracted ${asset} into ui/data/"
+          else
+            echo "::warning::Release asset ${asset} not found for ${ver}; deploying without 3D silicon bundles."
+          fi
       - name: Verify Silicon Layout Lock (flow/LAYOUT_LOCK.json)
         run: python flow/check_lock.py
       - name: Generate Cycle-Exact RTL Traces
